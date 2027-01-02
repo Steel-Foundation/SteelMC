@@ -18,12 +18,12 @@ const CHUNK_WIDTH: i32 = 16;
 const ENTITY_Y: f64 = 64.0;
 const BLOCK_CENTER: f64 = 0.5;
 
-struct BenchEntity {
+pub(in crate::entity) struct BenchEntity {
     base: EntityBase,
 }
 
 impl BenchEntity {
-    fn shared(id: i32, position: DVec3) -> SharedEntity {
+    pub(in crate::entity) fn shared(id: i32, position: DVec3) -> SharedEntity {
         WeakSelf::build(|this| Self {
             base: EntityBase::with_uuid(
                 id,
@@ -67,8 +67,8 @@ impl EntityTable for BenchEntity {
 pub fn manager_with_entities(count: usize) -> WorldEntityManager {
     let manager = WorldEntityManager::new();
     let chunk = ChunkPos::new(0, 0);
-    let _ = manager.on_chunk_loaded(chunk);
     let _ = manager.update_chunk_visibility(chunk, EntityVisibility::Ticking);
+    manager.mark_chunk_loaded(chunk);
 
     for index in 0..count {
         let index = i32::try_from(index).expect("benchmark entity count fits in i32");

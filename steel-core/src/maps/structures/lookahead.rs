@@ -125,7 +125,7 @@ mod tests {
         init_globals();
         let fixture = fresh_test_world("map_lookahead_bound");
         let world = &fixture.world;
-        world.chunk_map.stop_generation_refill_loop();
+        world.chunk_map.stop_generation_scheduler();
         let positions = [
             ChunkPos::new(0, 0),
             ChunkPos::new(0, 0),
@@ -159,7 +159,7 @@ mod tests {
                     .unwrap_or(true)
             );
         }
-        world.chunk_map.stop_generation_refill_loop();
+        world.chunk_map.stop_generation_scheduler();
     }
 
     #[test]
@@ -167,7 +167,7 @@ mod tests {
         init_globals();
         let fixture = fresh_test_world("map_lookahead_ready");
         let world = &fixture.world;
-        world.chunk_map.stop_generation_refill_loop();
+        world.chunk_map.stop_generation_scheduler();
         let current = ChunkPos::new(0, 0);
         let sections = (0..world.get_height() / 16)
             .map(|_| ChunkSection::new_empty())
@@ -208,7 +208,7 @@ mod tests {
         drop(loaded);
         drop(lookahead);
         world.chunk_map.advance_scheduling();
-        world.chunk_map.stop_generation_refill_loop();
+        world.chunk_map.stop_generation_scheduler();
     }
 
     #[test]
@@ -232,6 +232,6 @@ mod tests {
         drop(lookahead);
         world.chunk_map.advance_scheduling();
         assert_eq!(world.chunk_map.chunks.len(), 0);
-        world.chunk_map.stop_generation_refill_loop();
+        world.chunk_map.stop_generation_scheduler();
     }
 }

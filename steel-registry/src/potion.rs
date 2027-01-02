@@ -96,7 +96,7 @@ mod tests {
     #[test]
     fn extracted_potions_follow_vanilla_ids_and_effects() {
         init_vanilla_registry();
-        assert_eq!(REGISTRY.potions.len(), 46);
+        assert_eq!(REGISTRY.potions.len(), 48);
         assert_eq!(
             REGISTRY.potions.by_id(0).map(|potion| &potion.key),
             Some(&Identifier::vanilla_static("water"))

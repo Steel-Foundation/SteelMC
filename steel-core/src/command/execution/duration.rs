@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use jiff::{SignedDuration, Timestamp};
 use text_components::TextComponent;
 
 use steel_utils::translations;
@@ -16,7 +16,7 @@ const SECONDS_PER_MONTH: i64 = 30 * SECONDS_PER_DAY;
 /// Leap years are ignored.
 const SECONDS_PER_YEAR: i64 = 365 * SECONDS_PER_DAY;
 
-pub fn parse_duration(reader: &mut StringReader<'_>) -> Result<DateTime<Utc>, CommandSyntaxError> {
+pub fn parse_duration(reader: &mut StringReader<'_>) -> Result<Timestamp, CommandSyntaxError> {
     let value = reader.read_int()?;
     if value < 0 {
         return Err(reader.error(CommandSyntaxErrorKind::Dynamic(Box::new(
@@ -38,11 +38,10 @@ pub fn parse_duration(reader: &mut StringReader<'_>) -> Result<DateTime<Utc>, Co
             ))));
         }
     };
-    let now = Utc::now();
-    let total_seconds = i64::from(value) * seconds_per_unit;
-    let target_ts = now.timestamp().saturating_add(total_seconds);
 
-    DateTime::from_timestamp(target_ts, now.timestamp_subsec_nanos()).ok_or_else(|| {
+    let duration = SignedDuration::from_secs(i64::from(value) * seconds_per_unit);
+
+    Timestamp::now().checked_add(duration).map_err(|_| {
         reader.error(CommandSyntaxErrorKind::Dynamic(Box::new(
             TextComponent::plain("Duration overflow"),
         )))

@@ -236,7 +236,7 @@ impl BlockBehavior for CampfireBlock {
         fluid_state: FluidState,
     ) -> bool {
         if state.try_get_value(WATERLOGGED) != Some(false)
-            || fluid_state.fluid_id != &vanilla_fluids::WATER
+            || !fluid_state.is_source_of_type(&vanilla_fluids::WATER)
         {
             return false;
         }

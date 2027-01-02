@@ -234,7 +234,7 @@ pub(super) fn collect_interpolated_walk(
     inners: &mut Vec<DensityFunction>,
 ) {
     match df {
-        DensityFunction::Marker(m) if m.kind == MarkerType::Interpolated => {
+        DensityFunction::Marker(m) if m.kind == MarkerType::Upscale => {
             // Collect the inner function; do NOT recurse into it
             inners.push((*m.wrapped).clone());
         }
@@ -380,7 +380,7 @@ pub(super) fn has_interpolated_markers(
     visited: &mut BTreeSet<String>,
 ) -> bool {
     match df {
-        DensityFunction::Marker(m) if m.kind == MarkerType::Interpolated => true,
+        DensityFunction::Marker(m) if m.kind == MarkerType::Upscale => true,
         DensityFunction::Marker(m) => has_interpolated_markers(&m.wrapped, registry, visited),
         DensityFunction::TwoArgumentSimple(t) => {
             has_interpolated_markers(&t.argument1, registry, visited)

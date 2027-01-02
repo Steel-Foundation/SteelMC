@@ -112,31 +112,25 @@ fn dye_recolors_an_unsheared_sheep_and_is_used_up() {
     let world_fixture = fresh_test_world("sheep_dye");
     let player = TestPlayerBuilder::new(Arc::clone(&world_fixture.world), "Dyer", 2).build();
     let sheep = sheep(1);
-    let mut dye = ItemStack::new(&vanilla_items::RED_DYE);
+    let hand = InteractionHand::MainHand;
+    let interact_with = |item| {
+        player
+            .inventory
+            .lock()
+            .set_item_in_hand(hand, ItemStack::new(item));
+        let result = sheep.mob().mob_interact(&player, hand);
+        let used_up = player.inventory.lock().get_item_in_hand(hand).is_empty();
+        (result, used_up)
+    };
 
-    let result = ITEM_BEHAVIORS
-        .get_behavior(&vanilla_items::RED_DYE)
-        .interact_living_entity(
-            &mut dye,
-            &player,
-            &sheep.living(),
-            InteractionHand::MainHand,
-        );
-    assert_eq!(result, InteractionResult::Success);
+    let red = &vanilla_items::RED_DYE;
+    assert_eq!(interact_with(red), (InteractionResult::Success, true));
     assert_eq!(sheep.color(), DyeColor::Red);
-    assert!(dye.is_empty());
+    assert_eq!(interact_with(red), (InteractionResult::Consume, false));
 
     sheep.set_sheared(true);
-    let mut blue = ItemStack::new(&vanilla_items::BLUE_DYE);
-    let result = ITEM_BEHAVIORS
-        .get_behavior(&vanilla_items::BLUE_DYE)
-        .interact_living_entity(
-            &mut blue,
-            &player,
-            &sheep.living(),
-            InteractionHand::MainHand,
-        );
-    assert_eq!(result, InteractionResult::Pass);
+    let blue = &vanilla_items::BLUE_DYE;
+    assert_eq!(interact_with(blue), (InteractionResult::Pass, false));
     assert_eq!(sheep.color(), DyeColor::Red);
 }
 

@@ -24,7 +24,7 @@ pub(super) enum EntityQueryEntries<'a> {
     Merged {
         state: &'a ManagerState,
         aabb: Option<WorldAabb>,
-        cursors: SmallVec<[EntityQueryCursor<'a>; MAX_MERGED_QUERY_CELLS]>,
+        cursors: SmallVec<EntityQueryCursor<'a>, MAX_MERGED_QUERY_CELLS>,
     },
     Sorted(IntoIter<&'a EntityEntry>),
 }
@@ -80,7 +80,7 @@ impl<'a> EntityQueryEntries<'a> {
     pub(super) fn new(
         state: &'a ManagerState,
         aabb: Option<&WorldAabb>,
-        cells: SmallVec<[&'a [EntitySlot]; MAX_MERGED_QUERY_CELLS]>,
+        cells: SmallVec<&'a [EntitySlot], MAX_MERGED_QUERY_CELLS>,
     ) -> Self {
         if let [cell] = cells.as_slice() {
             return Self::Single {
