@@ -85,14 +85,20 @@ impl AttributeModifier {
     }
 }
 
+/// A modifier installed on an attribute instance
+struct AppliedModifier {
+    modifier: AttributeModifier,
+    /// `true` means the modifier survives serialization
+    persistent: bool,
+}
+
 /// Runtime state for a single attribute on an entity
 pub struct AttributeInstance {
     attribute: AttributeRef,
     base_value: f64,
     materialized: bool,
-    modifiers: Vec<AttributeModifier>,
-    /// Parallel to `modifiers` `true` means the modifier survives serialization
-    persistent: Vec<bool>,
+    /// Kept in insertion order, which is visible in NBT and sync packets
+    modifiers: Vec<AppliedModifier>,
     cached_value: f64,
 }
 
@@ -104,7 +110,6 @@ impl AttributeInstance {
             base_value,
             materialized: false,
             modifiers: Vec::new(),
-            persistent: Vec::new(),
             cached_value: cached,
         }
     }
@@ -119,6 +124,11 @@ impl AttributeInstance {
     #[must_use]
     pub const fn base_value(&self) -> f64 {
         self.base_value
+    }
+
+    /// Returns an iterator over all applied modifiers (transient and permanent).
+    pub fn modifiers(&self) -> impl Iterator<Item = &AttributeModifier> {
+        self.modifiers.iter().map(|applied| &applied.modifier)
     }
 
     /// Sets the base value and recalculates. Returns `true` if changed
@@ -141,13 +151,21 @@ impl AttributeInstance {
         self.cached_value
     }
 
+    /// Returns a modifier by ID if present.
+    #[must_use]
+    pub fn get_modifier(&self, id: &Identifier) -> Option<&AttributeModifier> {
+        self.modifiers().find(|modifier| modifier.id == *id)
+    }
+
     /// Adds a modifier. Returns `false` if a modifier with this ID already exists
     pub fn add_modifier(&mut self, modifier: AttributeModifier, persistent: bool) -> bool {
-        if self.modifiers.iter().any(|m| m.id == modifier.id) {
+        if self.has_modifier(&modifier.id) {
             return false;
         }
-        self.modifiers.push(modifier);
-        self.persistent.push(persistent);
+        self.modifiers.push(AppliedModifier {
+            modifier,
+            persistent,
+        });
         self.recalculate();
         true
     }
@@ -155,7 +173,7 @@ impl AttributeInstance {
     /// Returns whether a modifier with the given ID exists.
     #[must_use]
     pub fn has_modifier(&self, id: &Identifier) -> bool {
-        self.modifiers.iter().any(|modifier| modifier.id == *id)
+        self.modifiers().any(|modifier| modifier.id == *id)
     }
 
     /// Adds or replaces a modifier. Returns `true` if the value actually changed.
@@ -164,19 +182,24 @@ impl AttributeInstance {
         reason = "exact equality is intentional — we want to skip recalculation when the modifier is identical"
     )]
     pub fn set_modifier(&mut self, modifier: AttributeModifier, persistent: bool) -> bool {
-        if let Some(idx) = self.modifiers.iter().position(|m| m.id == modifier.id) {
-            let existing = &self.modifiers[idx];
-            if existing.amount == modifier.amount
-                && existing.operation == modifier.operation
-                && self.persistent[idx] == persistent
+        let applied = AppliedModifier {
+            modifier,
+            persistent,
+        };
+        if let Some(existing) = self
+            .modifiers
+            .iter_mut()
+            .find(|existing| existing.modifier.id == applied.modifier.id)
+        {
+            if existing.modifier.amount == applied.modifier.amount
+                && existing.modifier.operation == applied.modifier.operation
+                && existing.persistent == applied.persistent
             {
                 return false;
             }
-            self.modifiers[idx] = modifier;
-            self.persistent[idx] = persistent;
+            *existing = applied;
         } else {
-            self.modifiers.push(modifier);
-            self.persistent.push(persistent);
+            self.modifiers.push(applied);
         }
         self.recalculate();
         true
@@ -184,11 +207,10 @@ impl AttributeInstance {
 
     /// Removes a modifier by ID, Returns `true` if it existed
     pub fn remove_modifier(&mut self, id: &Identifier) -> bool {
-        let Some(idx) = self.modifiers.iter().position(|m| m.id == *id) else {
+        let Some(idx) = self.modifiers().position(|m| m.id == *id) else {
             return false;
         };
-        self.modifiers.swap_remove(idx);
-        self.persistent.swap_remove(idx);
+        self.modifiers.remove(idx);
         self.recalculate();
         true
     }
@@ -197,24 +219,16 @@ impl AttributeInstance {
     pub fn permanent_modifiers(&self) -> impl Iterator<Item = &AttributeModifier> {
         self.modifiers
             .iter()
-            .zip(self.persistent.iter())
-            .filter(|&(_, p)| *p)
-            .map(|(m, _)| m)
+            .filter(|applied| applied.persistent)
+            .map(|applied| &applied.modifier)
     }
 
     /// Removes all transient (non-persistent) modifiers. Returns `true` if any were removed
     fn remove_transient_modifiers(&mut self) -> bool {
-        if !self.persistent.iter().any(|&p| !p) {
+        let previous_len = self.modifiers.len();
+        self.modifiers.retain(|applied| applied.persistent);
+        if self.modifiers.len() == previous_len {
             return false;
-        }
-        let mut i = 0;
-        while i < self.modifiers.len() {
-            if self.persistent[i] {
-                i += 1;
-            } else {
-                self.modifiers.swap_remove(i);
-                self.persistent.swap_remove(i);
-            }
         }
         self.recalculate();
         true
@@ -227,7 +241,6 @@ impl AttributeInstance {
         }
 
         self.modifiers.clear();
-        self.persistent.clear();
         self.recalculate();
         true
     }
@@ -238,19 +251,19 @@ impl AttributeInstance {
     /// 3. `ADD_MULTIPLIED_TOTAL`
     fn recalculate(&mut self) {
         let mut base = self.base_value;
-        for m in &self.modifiers {
+        for m in self.modifiers() {
             if m.operation == AttributeModifierOperation::AddValue {
                 base += m.amount;
             }
         }
 
         let mut result = base;
-        for m in &self.modifiers {
+        for m in self.modifiers() {
             if m.operation == AttributeModifierOperation::AddMultipliedBase {
                 result += base * m.amount;
             }
         }
-        for m in &self.modifiers {
+        for m in self.modifiers() {
             if m.operation == AttributeModifierOperation::AddMultipliedTotal {
                 result *= 1.0 + m.amount;
             }
@@ -265,8 +278,7 @@ impl AttributeInstance {
             attribute_id,
             base_value: self.base_value,
             modifiers: self
-                .modifiers
-                .iter()
+                .modifiers()
                 .map(|m| AttributeModifierData {
                     id: m.id.clone(),
                     amount: m.amount,
@@ -381,6 +393,13 @@ impl AttributeMap {
             .map(AttributeInstance::base_value)
     }
 
+    /// Returns all modifier IDs currently applied to an attribute on this entity.
+    #[must_use]
+    pub fn modifier_ids(&self, attribute: AttributeRef) -> Vec<Identifier> {
+        self.get_instance(attribute)
+            .map_or_default(|instance| instance.modifiers().map(|m| m.id.clone()).collect())
+    }
+
     /// Gets a reference to an attribute instance
     #[must_use]
     pub fn get_instance(&self, attribute: AttributeRef) -> Option<&AttributeInstance> {
@@ -491,6 +510,32 @@ impl AttributeMap {
         }
     }
 
+    /// Resets the base value of an attribute to the entity type's default value.
+    /// Returns `false` if the entity does not have this attribute.
+    pub fn reset_base_value(
+        &mut self,
+        entity_type: EntityTypeRef,
+        attribute: AttributeRef,
+    ) -> bool {
+        let Some(id) = attribute.try_id() else {
+            return false;
+        };
+        let Some(instance) = self.materialize(id) else {
+            return false;
+        };
+
+        let default_base = entity_type
+            .default_attributes
+            .iter()
+            .find(|&&(name, _)| Identifier::vanilla_static(name) == attribute.key)
+            .map_or(attribute.default_value, |&(_, base)| base);
+
+        if instance.set_base_value(default_base) {
+            self.mark_dirty(id, attribute);
+        }
+        true
+    }
+
     fn materialize(&mut self, id: usize) -> Option<&mut AttributeInstance> {
         let instance = self.instances.get_mut(id)?.as_mut()?;
         instance.materialized = true;
@@ -562,6 +607,16 @@ impl AttributeMap {
                 }
             }
         }
+    }
+
+    /// Returns a modifier on an attribute by ID if present.
+    #[must_use]
+    pub fn get_modifier(
+        &self,
+        attribute: AttributeRef,
+        modifier_id: &Identifier,
+    ) -> Option<&AttributeModifier> {
+        self.get_instance(attribute)?.get_modifier(modifier_id)
     }
 
     /// Adds a modifier to an attribute. Returns `false` if the modifier ID already exists
@@ -933,6 +988,39 @@ mod tests {
 
         assert!(!destination.has_dirty_updates());
         assert!(!destination.has_dirty_sync());
+    }
+
+    #[test]
+    fn removing_modifiers_preserves_insertion_order() {
+        init_vanilla_registry();
+        let mut attributes = AttributeMap::new_for_entity(&vanilla_entities::PLAYER);
+        let ids = ["a", "b", "c", "d", "e"].map(|name| Identifier::new_static("steel", name));
+        for (index, id) in ids.iter().enumerate() {
+            // `b` is the only transient modifier.
+            assert!(attributes.add_modifier(
+                vanilla_attributes::MAX_HEALTH,
+                AttributeModifier {
+                    id: id.clone(),
+                    amount: 1.0,
+                    operation: AttributeModifierOperation::AddValue,
+                },
+                index != 1,
+            ));
+        }
+        let [a, _, c, d, e] = ids;
+
+        attributes.remove_all_transient();
+        assert_eq!(
+            attributes.modifier_ids(vanilla_attributes::MAX_HEALTH),
+            [a.clone(), c, d.clone(), e.clone()]
+        );
+
+        let removed = Identifier::new_static("steel", "c");
+        assert!(attributes.remove_modifier(vanilla_attributes::MAX_HEALTH, &removed));
+        assert_eq!(
+            attributes.modifier_ids(vanilla_attributes::MAX_HEALTH),
+            [a, d, e]
+        );
     }
 
     #[test]
