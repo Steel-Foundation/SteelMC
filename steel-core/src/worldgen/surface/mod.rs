@@ -197,6 +197,12 @@ impl SurfaceSystem {
         }
     }
 
+    /// Returns whether any block state in the terracotta clay bands carries a fluid.
+    #[must_use]
+    pub fn clay_bands_have_fluid(&self) -> bool {
+        self.clay_bands.iter().any(BlockStateExt::has_fluid)
+    }
+
     /// Compute the surface depth at a column position.
     ///
     /// Matches vanilla's `SurfaceSystem.getSurfaceDepth()`:

@@ -595,7 +595,8 @@ impl<'a, N: DimensionNoises> ChunkTerrainBuilder<'a, N> {
             }
 
             if let Some(state) = block {
-                self.set_block(pos, state, state.has_fluid());
+                let schedule_fluid = self.generator.surface_rules_have_fluid && state.has_fluid();
+                self.set_block(pos, state, schedule_fluid);
             }
             index -= 1;
         }

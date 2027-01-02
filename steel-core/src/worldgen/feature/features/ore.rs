@@ -531,9 +531,15 @@ impl OreColumns {
         width: i32,
         allowed_y: RangeInclusive<i32>,
     ) -> Self {
+        /// Safety margin so floating-point rounding in `sqrt` can never falsely skip a
+        /// boundary column that would extend an existing Y range.
+        const SQRT_SKIP_EPSILON: f64 = 1e-6;
+
         let max_x = min_x + width - 1;
         let max_z = min_z + width - 1;
         let width = width as usize;
+        let allowed_min_y = *allowed_y.start();
+        let allowed_max_y = *allowed_y.end();
         let mut columns = Self {
             min_x,
             min_z,
@@ -545,10 +551,19 @@ impl OreColumns {
             y_ranges: smallvec::smallvec![EMPTY_ORE_Y_RANGE; width * width],
         };
 
-        for &[center_x, center_y, center_z, radius] in vein_nodes {
-            if radius < 0.0 {
-                continue;
+        // Process larger spheres first so smaller overlapping nodes skip `sqrt()` whenever
+        // their vertical reach is already contained inside the column's current Y range.
+        let mut active_nodes = SmallVec::<[[f64; 4]; 32]>::new();
+        for &node in vein_nodes {
+            if node[3] >= 0.0 {
+                active_nodes.push(node);
             }
+        }
+        active_nodes.sort_unstable_by(|a, b| b[3].total_cmp(&a[3]));
+
+        for &[center_x, center_y, center_z, radius] in &active_nodes {
+            let radius_sq = radius * radius;
+            let cy_half = center_y - 0.5;
             let node_min_x = fast_floor(center_x - radius).max(min_x);
             let node_min_z = fast_floor(center_z - radius).max(min_z);
             let node_max_x = fast_floor(center_x + radius).clamp(node_min_x, max_x);
@@ -556,10 +571,15 @@ impl OreColumns {
 
             for x in node_min_x..=node_max_x {
                 let dx = f64::from(x) + 0.5 - center_x;
-                let remaining_after_x = radius * radius - dx * dx;
+                let remaining_after_x = radius_sq - dx * dx;
                 if remaining_after_x <= 0.0 {
                     continue;
                 }
+
+                let lx = (x - min_x) as usize;
+                let row_start = lx * width;
+                let mut row_min_lz = usize::MAX;
+                let mut row_max_lz = 0usize;
 
                 for z in node_min_z..=node_max_z {
                     let dz = f64::from(z) + 0.5 - center_z;
@@ -568,38 +588,44 @@ impl OreColumns {
                         continue;
                     }
 
+                    let lz = (z - min_z) as usize;
+                    let y_range = &mut columns.y_ranges[row_start + lz];
+                    let (cur_lo, cur_hi) = (i32::from(y_range.0), i32::from(y_range.1));
+                    if cur_lo <= cur_hi {
+                        let cannot_lower = cur_lo <= allowed_min_y || {
+                            let need_lo = cy_half - f64::from(cur_lo - 1) - SQRT_SKIP_EPSILON;
+                            need_lo > 0.0 && remaining <= need_lo * need_lo
+                        };
+                        let cannot_raise = cur_hi >= allowed_max_y || {
+                            let need_hi = f64::from(cur_hi + 1) - cy_half - SQRT_SKIP_EPSILON;
+                            need_hi > 0.0 && remaining <= need_hi * need_hi
+                        };
+                        if cannot_lower && cannot_raise {
+                            continue;
+                        }
+                    }
+
                     let half_span = remaining.sqrt();
-                    let low = fast_floor(center_y - 0.5 - half_span) + 1;
-                    let high = (center_y - 0.5 + half_span).ceil() as i32 - 1;
-                    columns.include(
-                        x,
-                        z,
-                        low.max(*allowed_y.start()),
-                        high.min(*allowed_y.end()),
-                    );
+                    let lo = (fast_floor(cy_half - half_span) + 1).max(allowed_min_y);
+                    let hi = (fast_ceil(cy_half + half_span) - 1).min(allowed_max_y);
+                    if lo <= hi {
+                        y_range.0 = y_range.0.min(lo as i16);
+                        y_range.1 = y_range.1.max(hi as i16);
+                        row_min_lz = row_min_lz.min(lz);
+                        row_max_lz = row_max_lz.max(lz);
+                    }
+                }
+
+                if row_min_lz <= row_max_lz {
+                    columns.used_min_x = columns.used_min_x.min(lx);
+                    columns.used_max_x = columns.used_max_x.max(lx);
+                    columns.used_min_z = columns.used_min_z.min(row_min_lz);
+                    columns.used_max_z = columns.used_max_z.max(row_max_lz);
                 }
             }
         }
 
         columns
-    }
-
-    /// Extends a column to cover the given Y range and everything between it and the blocks
-    /// already covered.
-    #[inline]
-    fn include(&mut self, x: i32, z: i32, low: i32, high: i32) {
-        if low > high {
-            return;
-        }
-        let lx = (x - self.min_x) as usize;
-        let lz = (z - self.min_z) as usize;
-        self.used_min_x = self.used_min_x.min(lx);
-        self.used_max_x = self.used_max_x.max(lx);
-        self.used_min_z = self.used_min_z.min(lz);
-        self.used_max_z = self.used_max_z.max(lz);
-        let y_range = &mut self.y_ranges[lx * self.width + lz];
-        y_range.0 = y_range.0.min(low as i16);
-        y_range.1 = y_range.1.max(high as i16);
     }
 
     /// Returns the covered columns ordered by X, then Z.
@@ -854,6 +880,17 @@ impl ResolvedOreTargets {
             }
             return None;
         }
+        self.matching_replacement_slow(registry, state, y)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn matching_replacement_slow(
+        &self,
+        registry: &Registry,
+        state: BlockStateId,
+        y: i32,
+    ) -> Option<BlockStateId> {
         let block_id = Self::block_id_for_state(registry, state);
         self.first_match(block_id, y).map(|target| target.state)
     }
@@ -904,6 +941,12 @@ impl ResolvedOreTarget {
                 .any(|rule| Self::matches_rule(rule, block_id, y)),
         }
     }
+}
+
+#[inline]
+fn fast_ceil(value: f64) -> i32 {
+    let truncated = value as i32;
+    truncated + i32::from(value > f64::from(truncated))
 }
 
 #[inline]
@@ -971,6 +1014,50 @@ mod tests {
                 (3, 2, 0..=6),
             ]
         );
+    }
+
+    #[test]
+    fn ore_columns_match_scalar_sphere_membership() {
+        let nodes = [
+            [-5.25, -3.5, 4.75, 2.3],
+            [-3.0, -2.0, 6.0, 3.0],
+            [-1.8, -1.25, 7.1, 1.7],
+        ];
+        let min_x = -12;
+        let min_z = -2;
+        let width = 18;
+        let allowed_y = -10..=10;
+
+        let actual: Vec<_> =
+            OreColumns::from_vein_nodes(&nodes, (min_x, min_z), width, allowed_y.clone())
+                .iter()
+                .map(|c| (c.x, c.z, c.y_range))
+                .collect();
+
+        // Brute-force scalar reference matching vanilla's exact sphere test.
+        let mut expected = Vec::new();
+        for x in min_x..min_x + width {
+            for z in min_z..min_z + width {
+                let mut lo = i32::MAX;
+                let mut hi = i32::MIN;
+                for y in allowed_y.clone() {
+                    let inside = nodes.iter().any(|&[cx, cy, cz, r]| {
+                        let dx = (f64::from(x) + 0.5 - cx) / r;
+                        let dy = (f64::from(y) + 0.5 - cy) / r;
+                        let dz = (f64::from(z) + 0.5 - cz) / r;
+                        dx * dx + dy * dy + dz * dz < 1.0
+                    });
+                    if inside {
+                        lo = lo.min(y);
+                        hi = hi.max(y);
+                    }
+                }
+                if lo <= hi {
+                    expected.push((x, z, lo..=hi));
+                }
+            }
+        }
+        assert_eq!(actual, expected);
     }
 
     #[test]

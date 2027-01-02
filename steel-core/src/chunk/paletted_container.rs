@@ -3,9 +3,9 @@ use std::{
     fmt::Debug,
     hash::Hash,
     io::{Result, Write},
-    iter::from_fn,
     marker::PhantomData,
     mem,
+    simd::{cmp::SimdPartialEq, u16x16},
     sync::{
         Arc, OnceLock,
         atomic::{AtomicBool, AtomicU16, Ordering},
@@ -765,55 +765,72 @@ impl<V: PaletteCellValue, const DIM: usize> PalettedContainer<V, DIM> {
         })
     }
 
-    fn pack_runs(flat: &[V], bits: u8, index_for: impl Fn(V) -> u64) -> Box<[u64]> {
+    fn pack_u16_indices(flat: &[u16], bits: u8) -> Box<[u64]> {
         let bits_per_index = usize::from(bits);
         let per_word = BITS_PER_WORD / bits_per_index;
+        let mut indices = vec![0_u64; flat.len().div_ceil(per_word)];
 
-        let mut indices = vec![0u64; flat.len().div_ceil(per_word)];
-        let repeating_index = u64::MAX / ((1u64 << bits) - 1);
-
-        for (start, end, value) in Self::runs(flat) {
-            let index = index_for(value);
-            let offset = start * bits_per_index;
-
-            if end - start == 1 {
-                indices[offset / BITS_PER_WORD] |= index << (offset % BITS_PER_WORD);
-                continue;
+        match bits {
+            1 => {
+                let zero = u16x16::splat(0);
+                let (chunks, _) = flat.as_chunks::<64>();
+                for (word, chunk) in indices.iter_mut().zip(chunks) {
+                    let b0 = u16x16::from_slice(&chunk[0..16]).simd_ne(zero).to_bitmask();
+                    let b1 = u16x16::from_slice(&chunk[16..32])
+                        .simd_ne(zero)
+                        .to_bitmask();
+                    let b2 = u16x16::from_slice(&chunk[32..48])
+                        .simd_ne(zero)
+                        .to_bitmask();
+                    let b3 = u16x16::from_slice(&chunk[48..64])
+                        .simd_ne(zero)
+                        .to_bitmask();
+                    *word = b0 | (b1 << 16) | (b2 << 32) | (b3 << 48);
+                }
             }
-
-            let pattern = index * repeating_index;
-            let end_offset = end * bits_per_index;
-            let first = offset / BITS_PER_WORD;
-            let last = (end_offset - 1) / BITS_PER_WORD;
-            let first_mask = u64::MAX << (offset % BITS_PER_WORD);
-            let last_mask =
-                u64::MAX >> ((BITS_PER_WORD - end_offset % BITS_PER_WORD) % BITS_PER_WORD);
-            if first == last {
-                indices[first] |= pattern & first_mask & last_mask;
-            } else {
-                indices[first] |= pattern & first_mask;
-                indices[first + 1..last].fill(pattern);
-                indices[last] |= pattern & last_mask;
+            2 => {
+                let (chunks, _) = flat.as_chunks::<32>();
+                for (word, chunk) in indices.iter_mut().zip(chunks) {
+                    let mut packed = 0_u64;
+                    for (i, &value) in chunk.iter().enumerate() {
+                        packed |= u64::from(value) << (i * 2);
+                    }
+                    *word = packed;
+                }
             }
+            4 => {
+                let (chunks, _) = flat.as_chunks::<16>();
+                for (word, chunk) in indices.iter_mut().zip(chunks) {
+                    let mut packed = 0_u64;
+                    for (i, &value) in chunk.iter().enumerate() {
+                        packed |= u64::from(value) << (i * 4);
+                    }
+                    *word = packed;
+                }
+            }
+            8 => {
+                let (chunks, _) = flat.as_chunks::<8>();
+                for (word, chunk) in indices.iter_mut().zip(chunks) {
+                    let mut packed = 0_u64;
+                    for (i, &value) in chunk.iter().enumerate() {
+                        packed |= u64::from(value) << (i * 8);
+                    }
+                    *word = packed;
+                }
+            }
+            16 => {
+                let (chunks, _) = flat.as_chunks::<4>();
+                for (word, chunk) in indices.iter_mut().zip(chunks) {
+                    *word = u64::from(chunk[0])
+                        | (u64::from(chunk[1]) << 16)
+                        | (u64::from(chunk[2]) << 32)
+                        | (u64::from(chunk[3]) << 48);
+                }
+            }
+            other => unreachable!("storage_bits only produces power-of-two widths, got {other}"),
         }
 
         indices.into_boxed_slice()
-    }
-
-    fn runs(flat: &[V]) -> impl Iterator<Item = (usize, usize, V)> + '_ {
-        let mut start = 0;
-        from_fn(move || {
-            let value = *flat.get(start)?;
-            let mut end = start + 1;
-            while end < flat.len() && flat[end] == value {
-                end += 1;
-            }
-
-            let run = (start, end, value);
-            start = end;
-
-            Some(run)
-        })
     }
 
     /// Gets the value at the given coordinates.
@@ -1161,23 +1178,51 @@ impl BiomePaletteBuilder {
         index as u16
     }
 
+    #[inline]
+    pub(crate) const fn len(&self) -> usize {
+        self.palette.len()
+    }
+
+    /// Maps all eight corner biomes to existing palette indices when every corner is already
+    /// registered in `self.palette`, so callers can write palette indices directly without
+    /// changing vanilla's first-seen palette insertion order.
+    #[inline]
+    pub(crate) fn try_map_corners(&self, corners: [u16; 8]) -> Option<[u16; 8]> {
+        let mut mapped = [0_u16; 8];
+        for (dst, biome) in mapped.iter_mut().zip(corners) {
+            let pos = self.palette.iter().position(|&(b, _)| b == biome)?;
+            *dst = pos as u16;
+        }
+        Some(mapped)
+    }
+
+    #[inline]
+    pub(crate) fn add_counts(&mut self, counts: &[u16]) {
+        for (entry, &added) in self.palette.iter_mut().zip(counts) {
+            entry.1 += added;
+        }
+    }
+
     pub(crate) fn finish(
         self,
         cells: &Cube<u16, { BiomePalette::SIZE }>,
         possible_biomes: usize,
     ) -> BiomePalette {
         let bits = storage_bits(self.palette.len());
-        let index_by_value = self
-            .palette
-            .iter()
-            .enumerate()
-            .map(|(index, &(biome, _))| (biome, index))
-            .collect();
+        let index_by_value = if self.palette.len() > FROM_CUBE_LINEAR_PALETTE_LIMIT {
+            self.palette
+                .iter()
+                .enumerate()
+                .map(|(index, &(biome, _))| (biome, index))
+                .collect()
+        } else {
+            FxHashMap::default()
+        };
 
         BiomePalette::Heterogeneous(HeterogeneousPalette {
             palette: self.palette,
             index_by_value,
-            indices: BiomePalette::pack_runs(cells.as_flattened().as_flattened(), bits, u64::from),
+            indices: BiomePalette::pack_u16_indices(cells.as_flattened().as_flattened(), bits),
             bits,
             min_packet_bits: ceil_log2(possible_biomes),
             _dim: PhantomData,

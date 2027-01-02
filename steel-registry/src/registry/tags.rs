@@ -2,12 +2,26 @@ use std::fmt::{self, Debug, Formatter};
 use std::marker::PhantomData;
 use std::ptr;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use steel_utils::Identifier;
 
 use super::{RegistryEntry, RegistryExt};
+
+/// Unique non-zero IDs assigned to each [`RegistryTags`] instance so static [`Tag`]s can
+/// cache their resolved slot index without colliding across separate test registries.
+static NEXT_REGISTRY_TAGS_ID: AtomicU32 = AtomicU32::new(1);
+
+fn next_registry_tags_id() -> u32 {
+    loop {
+        let id = NEXT_REGISTRY_TAGS_ID.fetch_add(1, Ordering::Relaxed);
+        if id != 0 {
+            return id;
+        }
+    }
+}
 
 /// A named set of `T` registry entries, such as `BlockTag::CLIMBABLE`.
 ///
@@ -16,6 +30,8 @@ use super::{RegistryEntry, RegistryExt};
 /// tag's identity: an unregistered `Tag` with the same key names the same tag.
 pub struct Tag<T> {
     key: Identifier,
+    /// Packed `(registry_tags_id << 32) | slot` cache for O(1) lookup in the matching registry.
+    cached_slot: AtomicU64,
     _entry: PhantomData<fn() -> T>,
 }
 
@@ -27,6 +43,7 @@ impl<T> Tag<T> {
     pub const fn new(key: Identifier) -> Self {
         Self {
             key,
+            cached_slot: AtomicU64::new(0),
             _entry: PhantomData,
         }
     }
@@ -67,27 +84,53 @@ pub trait TagQuery<T> {
 }
 
 impl<T> TagQuery<T> for Tag<T> {
+    #[inline]
     fn find_in<'tags>(&self, tags: &'tags RegistryTags) -> Option<&'tags RegistryTag> {
-        let slot = tags
+        let cached = self.cached_slot.load(Ordering::Relaxed);
+        if (cached >> 32) as u32 == tags.id && tags.id != 0 {
+            return tags.tags.get(cached as u32 as usize);
+        }
+        let slot = *tags
             .slots_by_address
             .get(&ptr::from_ref(self).addr())
             .or_else(|| tags.slots_by_key.get(&self.key))?;
-        tags.tags.get(*slot)
+        if tags.id != 0
+            && let Ok(slot_u32) = u32::try_from(slot)
+        {
+            self.cached_slot.store(
+                (u64::from(tags.id) << 32) | u64::from(slot_u32),
+                Ordering::Relaxed,
+            );
+        }
+        tags.tags.get(slot)
     }
 }
 
 impl<T> TagQuery<T> for Identifier {
+    #[inline]
     fn find_in<'tags>(&self, tags: &'tags RegistryTags) -> Option<&'tags RegistryTag> {
         tags.tags.get(*tags.slots_by_key.get(self)?)
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct RegistryTags {
+    id: u32,
     tags: Vec<RegistryTag>,
     slots_by_key: FxHashMap<Identifier, usize>,
     /// Slots of tags registered through a [`Tag`] static, by that static's address.
     slots_by_address: FxHashMap<usize, usize>,
+}
+
+impl Default for RegistryTags {
+    fn default() -> Self {
+        Self {
+            id: next_registry_tags_id(),
+            tags: Vec::new(),
+            slots_by_key: FxHashMap::default(),
+            slots_by_address: FxHashMap::default(),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -95,11 +138,14 @@ pub struct RegistryTag {
     key: Identifier,
     ordered_keys: Vec<&'static Identifier>,
     member_keys: FxHashSet<&'static Identifier>,
-    /// Addresses of the frozen registry's entries whose key is a member.
+    /// Bitset of numeric entry IDs in the frozen registry whose key is a member.
     ///
     /// Membership follows entry keys, so an entry replaced under the same key
     /// stays a member. Entries can only change before the registry freezes,
     /// which is why this is built on the first lookup after that.
+    frozen_bitset: OnceLock<Box<[u64]>>,
+    /// Address-based fallback for registries whose entries do not resolve `try_id()`
+    /// against this registry instance (e.g., standalone test registries).
     frozen_members: OnceLock<FxHashSet<usize>>,
 }
 
@@ -110,8 +156,26 @@ impl RegistryTag {
             key,
             ordered_keys,
             member_keys,
+            frozen_bitset: OnceLock::new(),
             frozen_members: OnceLock::new(),
         }
+    }
+
+    #[inline]
+    fn frozen_bitset<R: RegistryExt>(&self, registry: &R) -> &[u64] {
+        self.frozen_bitset
+            .get_or_init(|| {
+                let mut words = vec![0_u64; registry.len().div_ceil(64)];
+                for id in 0..registry.len() {
+                    if let Some(entry) = registry.by_id(id)
+                        && self.member_keys.contains(entry.key())
+                    {
+                        words[id >> 6] |= 1_u64 << (id & 63);
+                    }
+                }
+                words.into_boxed_slice()
+            })
+            .as_ref()
     }
 
     fn frozen_members<R: RegistryExt>(&self, registry: &R) -> &FxHashSet<usize> {
@@ -155,6 +219,7 @@ impl RegistryTags {
     ///
     /// `frozen_registry` is the owning registry once it can no longer change.
     #[doc(hidden)]
+    #[inline]
     #[must_use]
     pub fn contains<R: RegistryExt>(
         &self,
@@ -168,6 +233,16 @@ impl RegistryTags {
         let Some(registry) = frozen_registry else {
             return tag.member_keys.contains(entry.key());
         };
+        if let Some(id) = entry.try_id()
+            && registry
+                .by_id(id)
+                .is_some_and(|registered| ptr::eq(registered, entry))
+        {
+            let bits = tag.frozen_bitset(registry);
+            return bits
+                .get(id >> 6)
+                .is_some_and(|&word| (word & (1_u64 << (id & 63))) != 0);
+        }
         tag.frozen_members(registry)
             .contains(&ptr::from_ref(entry).addr())
     }

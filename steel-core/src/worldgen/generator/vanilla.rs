@@ -8,6 +8,7 @@ use glam::IVec3;
 use rustc_hash::FxHashSet;
 
 use steel_registry::biome::BiomeRef;
+use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::{REGISTRY, RegistryEntry, RegistryExt, vanilla_biomes};
 use steel_utils::random::{
     Random, RandomSource, RandomSplitter, legacy_random::LegacyRandom, xoroshiro::Xoroshiro,
@@ -19,7 +20,8 @@ use steel_worldgen::density_functions::{
     end::EndNoises, nether::NetherNoises, overworld::OverworldNoises,
 };
 use steel_worldgen::noise::{
-    Beardifier, CornerColumnStore, LazyAquifer, OreVeinifier, PreliminarySurfaceStore,
+    Beardifier, CornerColumnStore, LazyAquifer, OreVeinMaterial, OreVeinifier,
+    PreliminarySurfaceStore,
 };
 use steel_worldgen::noise_parameters::get_noise_parameters;
 use steel_worldgen::structure::GenerationContext;
@@ -95,6 +97,8 @@ pub struct VanillaGenerator<N: DimensionNoises> {
     surface_extension_biomes: SurfaceExtensionBiomes,
     /// Biome classes the surface rule cannot tell apart.
     surface_biome_classes: Option<SurfaceBiomeClasses>,
+    /// Whether any block state this dimension's surface rules can place carries a fluid.
+    surface_rules_have_fluid: bool,
     /// World seed as i64 (matching Java's long), used for structures and carver seeding.
     seed: i64,
     /// Shared structure placement/selection engine.
@@ -168,6 +172,19 @@ impl<N: DimensionNoises> VanillaGenerator<N> {
             StructureGenerator::vanilla(seed as i64, world_path, &biome_source, thread_pool);
         let feature_runner = FeatureDecorationRunner::new(&possible_biome_refs, &REGISTRY);
         let uniform_carver_biome = Self::uniform_carver_biome(&possible_biomes);
+        let surface_rules_have_fluid = N::surface_rule_block_states()
+            .iter()
+            .any(BlockStateExt::has_fluid)
+            || surface_system.clay_bands_have_fluid()
+            || (0..N::material_ore_vein_count()).any(|rule| {
+                [
+                    OreVeinMaterial::Filler,
+                    OreVeinMaterial::Ore,
+                    OreVeinMaterial::RawOre,
+                ]
+                .into_iter()
+                .any(|material| N::material_ore_vein_state(rule, material).has_fluid())
+            });
 
         Self {
             biome_source,
@@ -180,6 +197,7 @@ impl<N: DimensionNoises> VanillaGenerator<N> {
             surface_system,
             surface_extension_biomes,
             surface_biome_classes: SurfaceBiomeClasses::new::<N>(),
+            surface_rules_have_fluid,
             seed: seed as i64,
             structure_generator,
             feature_runner,

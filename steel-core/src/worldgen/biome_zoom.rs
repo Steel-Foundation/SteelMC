@@ -22,6 +22,8 @@ const SECTION_QUARTS_WITH_MARGIN: usize = QUARTS_PER_SECTION + 2;
 /// Interpolation cells touching one section per axis.
 const CELLS_PER_SECTION: usize = QUARTS_PER_SECTION + 1;
 const CORNER_COUNT: usize = 8;
+/// Stack-allocated count array limit for the direct palette-index cell fast path.
+const DIRECT_COUNT_LIMIT: usize = 16;
 
 /// Vanilla's `LinearCongruentialGenerator.next()`.
 const fn next_fiddle_seed(seed: i64, addend: i64) -> i64 {
@@ -266,12 +268,43 @@ impl SectionQuarts<'_> {
             return;
         }
 
-        let nearest = CellCorners::new(corners, |corner| fiddles.get(cell + corner_offset(corner)));
-        // Only compute rows within the clipped [from..to] block range of this section.
+        let x_start = (from.x - cell_min.x) as usize;
+        let x_end = (to.x - cell_min.x) as usize;
         let y_start = (from.y - cell_min.y) as usize;
         let y_end = (to.y - cell_min.y) as usize;
         let z_start = (from.z - cell_min.z) as usize;
         let z_end = (to.z - cell_min.z) as usize;
+
+        // When all eight corners already have palette indices, no block in this cell can
+        // introduce a new palette entry, so we can emit palette indices directly in contiguous
+        // X-row order without the temporary 4×4×4 buffer or per-block palette lookups.
+        let palette_len = palette.len();
+        if palette_len <= DIRECT_COUNT_LIMIT
+            && let Some(corner_indices) = palette.try_map_corners(corners)
+        {
+            let nearest = CellCorners::new(corner_indices, |corner| {
+                fiddles.get(cell + corner_offset(corner))
+            });
+            let mut counts = [0_u16; DIRECT_COUNT_LIMIT];
+            for local_y in y_start..y_end {
+                let plane = &mut indices[(cell_min.y + local_y as i32) as usize];
+                for local_z in z_start..z_end {
+                    let row = nearest.row(local_y, local_z);
+                    let src = &row[x_start..x_end];
+                    let dst = &mut plane[(cell_min.z + local_z as i32) as usize]
+                        [from.x as usize..to.x as usize];
+                    dst.copy_from_slice(src);
+                    for &idx in src {
+                        counts[usize::from(idx)] += 1;
+                    }
+                }
+            }
+            palette.add_counts(&counts[..palette_len]);
+            return;
+        }
+
+        let nearest = CellCorners::new(corners, |corner| fiddles.get(cell + corner_offset(corner)));
+        // Only compute rows within the clipped [from..to] block range of this section.
         let mut biomes: CellBiomes = [[[0; BLOCKS_PER_QUART as usize]; BLOCKS_PER_QUART as usize];
             BLOCKS_PER_QUART as usize];
         for (y, plane) in biomes.iter_mut().enumerate().take(y_end).skip(y_start) {
