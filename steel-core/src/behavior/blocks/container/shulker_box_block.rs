@@ -39,6 +39,8 @@ use crate::{
 };
 
 const CONTENTS: Identifier = Identifier::vanilla_static("contents");
+const FULL_BLOCK_BOXES: BlockCollisionBoxes =
+    BlockCollisionBoxes::inline([BlockLocalAabb::FULL_BLOCK]);
 
 /// Behavior for shulker box blocks.
 #[block_behavior]
@@ -221,7 +223,7 @@ impl BlockBehavior for ShulkerBoxBlock {
             return BlockCollisionBoxes::from([shulker_box_block_entity.get_bounding_box(state)]);
         }
 
-        BlockCollisionBoxes::from(VoxelShape::FULL_BLOCK.boxes())
+        FULL_BLOCK_BOXES
     }
 
     fn get_block_support_boxes(
@@ -230,19 +232,20 @@ impl BlockBehavior for ShulkerBoxBlock {
         world: &dyn LevelReader,
         pos: BlockPos,
     ) -> BlockCollisionBoxes {
-        let shape = if let Some(block_entity) = world.get_block_entity(pos)
+        if let Some(block_entity) = world.get_block_entity(pos)
             && let Some(shulker_box_block_entity) =
                 block_entity.downcast_ref::<ShulkerBoxBlockEntity>()
             && !matches!(
                 shulker_box_block_entity.animation_status(),
                 AnimationStatus::Closed
-            ) {
-            open_support_shape(state.get_value(Self::FACING).opposite())
+            )
+        {
+            BlockCollisionBoxes::from(
+                open_support_shape(state.get_value(Self::FACING).opposite()).boxes(),
+            )
         } else {
-            VoxelShape::FULL_BLOCK
-        };
-
-        BlockCollisionBoxes::from(shape.boxes())
+            FULL_BLOCK_BOXES
+        }
     }
 
     fn affect_neighbors_after_removal(

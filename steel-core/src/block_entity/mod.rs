@@ -148,6 +148,16 @@ struct BlockEntityLifecycle {
     dispatching_events: bool,
 }
 
+impl BlockEntityLifecycle {
+    const fn new(block_state: BlockStateId) -> Self {
+        Self {
+            block_state,
+            events: SmallVec::new(),
+            dispatching_events: false,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum BlockEntityLifecycleEvent {
     SetRemoved,
@@ -209,11 +219,7 @@ impl BlockEntityBase {
             level,
             pos,
             removed: AtomicBool::new(false),
-            lifecycle: SyncMutex::new(BlockEntityLifecycle {
-                block_state,
-                events: SmallVec::new(),
-                dispatching_events: false,
-            }),
+            lifecycle: SyncMutex::new(BlockEntityLifecycle::new(block_state)),
             components: SyncRwLock::new(DataComponentMap::new()),
         }
     }

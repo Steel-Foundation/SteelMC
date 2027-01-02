@@ -60,6 +60,12 @@ pub struct ChestContainer {
     pub containers: SmallVec<ContainerRef, DOUBLE_CHEST_HALVES>,
 }
 
+impl ChestContainer {
+    const fn is_double(&self) -> bool {
+        self.owners.len() == DOUBLE_CHEST_HALVES
+    }
+}
+
 const FACING: &EnumProperty<Direction> = &BlockStateProperties::HORIZONTAL_FACING;
 const TYPE: &EnumProperty<ChestType> = &BlockStateProperties::CHEST_TYPE;
 const WATERLOGGED: &BoolProperty = &BlockStateProperties::WATERLOGGED;
@@ -148,7 +154,8 @@ impl ChestBlock {
                 return name;
             }
         }
-        if chest.owners.len() == 2 {
+
+        if chest.is_double() {
             translations::CONTAINER_CHEST_DOUBLE.msg().component()
         } else {
             translations::CONTAINER_CHEST.msg().component()
@@ -348,10 +355,12 @@ pub(crate) fn use_without_item(
                     .message([title])
                     .component(),
             );
+
             let mut center = pos.get_center();
-            if chest.owners.len() == 2 {
+            if chest.is_double() {
                 center += DVec3::from(ChestBlock::connected_direction(state).offset_vec()) * 0.5;
             }
+
             world.play_sound_at(
                 &sound_events::BLOCK_CHEST_LOCKED,
                 SoundSource::Blocks,
