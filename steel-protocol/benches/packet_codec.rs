@@ -78,7 +78,7 @@ fn bench_tcp_socket_write_pattern(c: &mut Criterion) {
                 }
             });
             let mut writer = TCPNetworkEncoder::new(BufWriter::new(client));
-            writer.set_encryption(&key);
+            writer.set_encryption(&key, &key);
             writer
         })));
 
