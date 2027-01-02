@@ -201,7 +201,7 @@ fn broadcast_changed_chunks_does_not_defer_blocks_while_light_work_is_blocked() 
     let (player, packets) = recording_player(world);
     assert!(world.add_player(Arc::clone(&player), ResetReason::InitialJoin));
     // Keep player-ticket generation from competing with the light-work fixture.
-    world.chunk_map.stop_generation_refill_loop();
+    world.chunk_map.stop_generation_scheduler();
     let _ = player.mark_joined_world();
     player.set_client_loaded(true);
     player

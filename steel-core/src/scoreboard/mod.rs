@@ -340,6 +340,20 @@ impl Scoreboard {
         self.state.read().holder_teams.get(holder.name()).cloned()
     }
 
+    /// returns whether the teams of these score holders permit damage
+    pub(crate) fn do_teams_allow_damage(&self, holder: &str, target: &str) -> bool {
+        let state = self.state.read();
+        let Some(team) = state.holder_teams.get(holder) else {
+            return true;
+        };
+
+        state.holder_teams.get(target) != Some(team)
+            || state
+                .teams
+                .get(team)
+                .is_none_or(|properties| properties.allow_friendly_fire)
+    }
+
     /// Adds a holder to a team, replacing any prior membership.
     fn add_holder_to_team(
         &self,

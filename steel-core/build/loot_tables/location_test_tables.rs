@@ -55,8 +55,24 @@ pub(super) fn inputs() -> impl IntoIterator<Item = (&'static str, Value)> {
         ("LOCATION_NO_PREDICATE", table(json!({}))),
         ("LOCATION_EMPTY_PREDICATE", table(json!({"predicate":{}}))),
         (
+            "LOCATION_BLOCK_TAG",
+            table(json!({"predicate":{"block":{"blocks":"#minecraft:logs"}}})),
+        ),
+        (
+            "LOCATION_BLOCK_LIST",
+            table(json!({"predicate":{"block":{"blocks":["minecraft:stone","minecraft:dirt"]}}})),
+        ),
+        (
+            "LOCATION_BLOCK_EMPTY",
+            table(json!({"predicate":{"block":{}}})),
+        ),
+        (
+            "LOCATION_BLOCK_UNSUPPORTED",
+            table(json!({"predicate":{"block":{"nbt":"{}"}}})),
+        ),
+        (
             "LOCATION_UNSUPPORTED",
-            table(json!({"predicate":{"biomes":"minecraft:bamboo_jungle","block":{}}})),
+            table(json!({"predicate":{"biomes":"minecraft:bamboo_jungle","smokey":true}})),
         ),
     ]
 }

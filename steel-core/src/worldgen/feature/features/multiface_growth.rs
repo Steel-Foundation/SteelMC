@@ -17,7 +17,7 @@ struct ResolvedMultifaceGrowth<'a> {
     is_sculk_vein: bool,
 }
 
-type MultifaceDirections = SmallVec<[Direction; 6]>;
+type MultifaceDirections = SmallVec<Direction, { Direction::ALL.len() }>;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_multiface_growth_feature(
@@ -451,9 +451,11 @@ impl FeatureDecorationRunner {
         if config.raw.can_place_on_floor {
             directions.push(Direction::Down);
         }
+
         if config.raw.can_place_on_wall {
-            directions.extend_from_slice(&Self::VANILLA_HORIZONTAL_DIRECTIONS);
+            directions.extend_from_slice_copy(&Self::VANILLA_HORIZONTAL_DIRECTIONS);
         }
+
         directions
     }
 

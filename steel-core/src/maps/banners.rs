@@ -19,6 +19,9 @@ impl MapBanner {
 impl MapItemSavedData {
     /// Adds a banner or removes an identical existing marker.
     pub fn toggle_banner(&mut self, world: &World, pos: BlockPos) -> bool {
+        if self.awaits_target() {
+            return false;
+        }
         let scale = f64::from(1_i32.wrapping_shl(self.scale as u32));
         let center = pos.get_center();
         let dx = (center.x - f64::from(self.center_x)) / scale;

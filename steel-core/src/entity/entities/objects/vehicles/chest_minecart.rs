@@ -9,6 +9,8 @@ use simdnbt::owned::{NbtCompound, NbtTag};
 
 use steel_macros::entity_behavior;
 use steel_registry::entity_type::EntityTypeRef;
+use steel_registry::item_stack::ItemStack;
+use steel_registry::vanilla_items;
 use steel_utils::Identifier;
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtValueInput as _;
@@ -43,6 +45,7 @@ impl EntityTable for ChestMinecartEntity {
     const ENTITY: EntityProps<Self> = EntityProps {
         movement_emission: |_| EntityMovementEmission::Events,
         is_pickable: |minecart| !minecart.is_removed(),
+        get_pick_result: |_| Some(ItemStack::new(&vanilla_items::CHEST_MINECART)),
         is_pushable: |_| true,
         blocks_building: |_| true,
         ignore_explosion: vehicle_entity::ignore_explosion,

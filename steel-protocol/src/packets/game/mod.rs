@@ -1,4 +1,5 @@
 mod c_add_entity;
+mod c_add_entity_motion;
 mod c_animate;
 mod c_award_stats;
 mod c_block_changed_ack;
@@ -39,6 +40,7 @@ mod c_player_info_update;
 mod c_player_look_at;
 mod c_player_position;
 mod c_projectile_power;
+mod c_recipe_book_add;
 mod c_remove_entities;
 mod c_remove_mob_effect;
 mod c_remove_player_info;
@@ -93,6 +95,7 @@ mod s_interact;
 mod s_move_player;
 mod s_move_vehicle;
 mod s_pick_item_from_block;
+mod s_pick_item_from_entity;
 mod s_player_abilities;
 mod s_player_action;
 mod s_player_command;
@@ -111,6 +114,7 @@ mod s_use_item_on;
 mod world_border;
 
 pub use c_add_entity::{CAddEntity, write_lp_vec3};
+pub use c_add_entity_motion::CAddEntityMotion;
 pub use c_animate::{AnimateAction, CAnimate};
 pub use c_award_stats::CAwardStats;
 pub use c_block_changed_ack::CBlockChangedAck;
@@ -164,6 +168,7 @@ pub use c_player_info_update::{
 pub use c_player_look_at::{CPlayerLookAt, LookAtAnchor};
 pub use c_player_position::{CPlayerPosition, RelativeMovement};
 pub use c_projectile_power::CProjectilePower;
+pub use c_recipe_book_add::{CRecipeBookAdd, RecipeBookAddEntry};
 pub use c_remove_entities::CRemoveEntities;
 pub use c_remove_mob_effect::CRemoveMobEffect;
 pub use c_remove_player_info::CRemovePlayerInfo;
@@ -233,6 +238,7 @@ pub use s_move_player::{
 };
 pub use s_move_vehicle::SMoveVehicle;
 pub use s_pick_item_from_block::SPickItemFromBlock;
+pub use s_pick_item_from_entity::SPickItemFromEntity;
 pub use s_player_abilities::SPlayerAbilities;
 pub use s_player_action::{PlayerAction, SPlayerAction};
 pub use s_player_command::{PlayerCommandAction, SPlayerCommand};
