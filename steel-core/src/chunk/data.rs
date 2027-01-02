@@ -973,9 +973,10 @@ impl Chunk {
     }
 
     pub(crate) fn refresh_light_emptiness_maps(&self) {
+        let emptiness_map = self.sections.section_emptiness_map();
         self.light
             .write()
-            .refresh_emptiness_maps_from_sections(&self.sections)
+            .set_emptiness_maps(emptiness_map)
             .expect("invalid chunk light emptiness map length");
     }
 

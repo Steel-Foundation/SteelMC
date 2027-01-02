@@ -328,7 +328,7 @@ impl SkyLightPropagationContext<'_, '_, '_> {
     ) {
         for (direction, lowest_source_ys) in LightAxisDirection::HORIZONTAL
             .into_iter()
-            .zip(neighbor_lowest_source_ys)
+            .zip(neighbor_lowest_source_ys.as_edges())
         {
             let (neighbor_offset_x, _, neighbor_offset_z) = direction.offset();
             let neighbor_section_pos = SectionPos::new(
@@ -390,6 +390,7 @@ impl SkyLightPropagationContext<'_, '_, '_> {
 
         // Pass 2: enqueue only frontier sky sources — downward at a column's own
         // lowest sunlit Y, and horizontally only where a neighbor column is shadowed.
+        let neighbor_edges = neighbor_lowest_source_ys.as_edges();
         let last = CHUNK_EDGE - 1;
         for z in 0..CHUNK_EDGE {
             for x in 0..CHUNK_EDGE {
@@ -401,22 +402,22 @@ impl SkyLightPropagationContext<'_, '_, '_> {
                 let east_lowest = if x < last {
                     lowest_ys[z][x + 1]
                 } else {
-                    neighbor_lowest_source_ys[usize::from(PositiveX.bit_index())][z]
+                    neighbor_edges[usize::from(PositiveX.bit_index())][z]
                 };
                 let west_lowest = if x > 0 {
                     lowest_ys[z][x - 1]
                 } else {
-                    neighbor_lowest_source_ys[usize::from(NegativeX.bit_index())][z]
+                    neighbor_edges[usize::from(NegativeX.bit_index())][z]
                 };
                 let south_lowest = if z < last {
                     lowest_ys[z + 1][x]
                 } else {
-                    neighbor_lowest_source_ys[usize::from(PositiveZ.bit_index())][x]
+                    neighbor_edges[usize::from(PositiveZ.bit_index())][x]
                 };
                 let north_lowest = if z > 0 {
                     lowest_ys[z - 1][x]
                 } else {
-                    neighbor_lowest_source_ys[usize::from(NegativeZ.bit_index())][x]
+                    neighbor_edges[usize::from(NegativeZ.bit_index())][x]
                 };
 
                 let max_neighbor_lowest = east_lowest

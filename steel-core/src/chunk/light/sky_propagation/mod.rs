@@ -12,7 +12,54 @@ use super::{
     light_occlusion_shape,
 };
 
-type NeighborLowestSkySources = [[i32; CHUNK_EDGE]; LightAxisDirection::HORIZONTAL.len()];
+/// Snapshot of each horizontal neighbor's lowest skylight-source Y along its shared edge.
+///
+/// Must be captured before [`LightChunkReadCache::with_section_read_cache`]: block writers update
+/// `sky_light_sources` before reading sections, so locking `sky_light_sources` while holding
+/// section read guards inverts lock order and can deadlock under a waiting section writer.
+pub struct NeighborLowestSkySources([[i32; CHUNK_EDGE]; LightAxisDirection::HORIZONTAL.len()]);
+
+impl NeighborLowestSkySources {
+    /// Captures the four horizontal neighbors' shared-edge skylight source heights.
+    #[must_use]
+    pub fn capture(chunk_cache: &LightChunkReadCache<'_>) -> Self {
+        let layout = chunk_cache.layout();
+        let center = layout.center_chunk();
+        Self(array::from_fn(|index| {
+            let (dx, _, dz) = LightAxisDirection::HORIZONTAL[index].offset();
+            let Some(neighbor) = layout
+                .cached_chunk_by_coords(center.0.x + dx, center.0.y + dz)
+                .and_then(|cached| chunk_cache.chunk(cached))
+            else {
+                return [NEGATIVE_INFINITY; CHUNK_EDGE];
+            };
+
+            let sources = neighbor.sky_light_sources();
+
+            array::from_fn(|along_edge| {
+                let x = match dx {
+                    0 => along_edge,
+                    1 => 0,
+                    _ => CHUNK_EDGE - 1,
+                };
+
+                let z = match dz {
+                    0 => along_edge,
+                    1 => 0,
+                    _ => CHUNK_EDGE - 1,
+                };
+
+                sources.get_lowest_source_y(x, z)
+            })
+        }))
+    }
+
+    pub(super) const fn as_edges(
+        &self,
+    ) -> &[[i32; CHUNK_EDGE]; LightAxisDirection::HORIZONTAL.len()] {
+        &self.0
+    }
+}
 
 /// Error returned when a sky-light propagation context is built from mismatched caches.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +119,7 @@ pub fn propagate_sky_light_chunk_without_edge_checks(
 pub fn propagate_sky_light_chunk_with_caches(
     chunk_cache: &LightChunkReadCache<'_>,
     section_cache: &LightSectionReadCache<'_>,
+    neighbor_lowest_source_ys: &NeighborLowestSkySources,
     edge_checks: SkyLightChunkEdgeChecks,
 ) -> Result<SkyLightUpdateResult, SkyLightPropagationContextError> {
     let layout = chunk_cache.layout();
@@ -87,33 +135,6 @@ pub fn propagate_sky_light_chunk_with_caches(
     }
 
     let center = layout.center_chunk();
-    let neighbor_lowest_source_ys: NeighborLowestSkySources = array::from_fn(|index| {
-        let (dx, _, dz) = LightAxisDirection::HORIZONTAL[index].offset();
-        let Some(neighbor) = layout
-            .cached_chunk_by_coords(center.0.x + dx, center.0.y + dz)
-            .and_then(|cached| chunk_cache.chunk(cached))
-        else {
-            return [NEGATIVE_INFINITY; CHUNK_EDGE];
-        };
-
-        let sources = neighbor.sky_light_sources();
-
-        array::from_fn(|along_edge| {
-            let x = match dx {
-                0 => along_edge,
-                1 => 0,
-                _ => CHUNK_EDGE - 1,
-            };
-
-            let z = match dz {
-                0 => along_edge,
-                1 => 0,
-                _ => CHUNK_EDGE - 1,
-            };
-
-            sources.get_lowest_source_y(x, z)
-        })
-    });
 
     chunk_cache.with_light_edit(LightLayer::Sky, |mut light_edit| {
         let mut queues = PooledPackedLightQueues::take();
@@ -122,7 +143,7 @@ pub fn propagate_sky_light_chunk_with_caches(
             let mut context =
                 SkyLightPropagationContext::new(section_cache, &mut light_edit, &mut queues)?;
             context.handle_unlit_empty_section_changes(center);
-            context.light_chunk(center, edge_checks, &neighbor_lowest_source_ys);
+            context.light_chunk(center, edge_checks, neighbor_lowest_source_ys);
 
             if edge_checks == SkyLightChunkEdgeChecks::Required {
                 context.deinit_and_lazy_init_empty_sections(center, true);
@@ -146,8 +167,14 @@ pub fn propagate_sky_light_chunk(
     edge_checks: SkyLightChunkEdgeChecks,
 ) -> Result<SkyLightUpdateResult, SkyLightPropagationContextError> {
     workset.with_chunk_read_cache(|chunk_cache| {
+        let neighbor_lowest_source_ys = NeighborLowestSkySources::capture(chunk_cache);
         chunk_cache.with_section_read_cache(|section_cache| {
-            propagate_sky_light_chunk_with_caches(chunk_cache, section_cache, edge_checks)
+            propagate_sky_light_chunk_with_caches(
+                chunk_cache,
+                section_cache,
+                &neighbor_lowest_source_ys,
+                edge_checks,
+            )
         })
     })
 }

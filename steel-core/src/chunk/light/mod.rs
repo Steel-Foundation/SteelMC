@@ -197,9 +197,9 @@ pub use queue::{
 };
 pub use section_storage::{LightSectionRange, LightSectionRangeError};
 pub use sky_propagation::{
-    SkyLightChunkEdgeChecks, SkyLightPropagationContext, SkyLightPropagationContextError,
-    SkyLightUpdateResult, check_sky_light_chunk_edges, force_load_sky_light_chunk,
-    load_sky_light_chunk, propagate_sky_light_changes,
+    NeighborLowestSkySources, SkyLightChunkEdgeChecks, SkyLightPropagationContext,
+    SkyLightPropagationContextError, SkyLightUpdateResult, check_sky_light_chunk_edges,
+    force_load_sky_light_chunk, load_sky_light_chunk, propagate_sky_light_changes,
     propagate_sky_light_changes_with_empty_sections, propagate_sky_light_chunk,
     propagate_sky_light_chunk_with_caches, propagate_sky_light_chunk_without_edge_checks,
 };

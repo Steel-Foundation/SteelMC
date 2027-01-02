@@ -332,16 +332,17 @@ impl Chunk {
             "Proto chunk scheduled-tick container was already promoted"
         );
         let pending_entities = proto_chunk.entities.close_and_drain();
+        let emptiness_map = proto_chunk.sections.section_emptiness_map();
         if !proto_chunk
             .light
             .read()
-            .emptiness_maps_match_sections(&proto_chunk.sections)
+            .emptiness_maps_match(&emptiness_map)
             .expect("invalid proto chunk light emptiness map length")
         {
             proto_chunk
                 .light
                 .write()
-                .refresh_emptiness_maps_from_sections(&proto_chunk.sections)
+                .set_emptiness_maps(emptiness_map)
                 .expect("invalid proto chunk light emptiness map length");
         }
 
@@ -1829,10 +1830,11 @@ impl FullChunkRef<'_> {
     }
 
     pub(crate) fn refresh_light_emptiness_maps(&self) {
+        let emptiness_map = self.chunk.sections.section_emptiness_map();
         self.chunk
             .light
             .write()
-            .refresh_emptiness_maps_from_sections(&self.chunk.sections)
+            .set_emptiness_maps(emptiness_map)
             .expect("invalid chunk light emptiness map length");
     }
 

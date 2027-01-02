@@ -415,12 +415,12 @@ impl ChunkLightData {
         Self::new(min_y, height).expect("invalid world height for chunk light data")
     }
 
-    /// Returns whether both layers' stored emptiness maps already match `sections`.
-    pub fn emptiness_maps_match_sections(
+    /// Returns whether both layers' stored emptiness maps already match `emptiness_map`.
+    pub fn emptiness_maps_match(
         &self,
-        sections: &Sections,
+        emptiness_map: &[bool],
     ) -> Result<bool, ChunkLightEmptinessMapLengthError> {
-        let actual = sections.sections.len();
+        let actual = emptiness_map.len();
         if actual != self.block.chunk_section_count() {
             return Err(ChunkLightEmptinessMapLengthError {
                 expected: self.block.chunk_section_count(),
@@ -438,14 +438,16 @@ impl ChunkLightData {
         else {
             return Ok(false);
         };
-        Ok(sections
-            .sections
-            .iter()
-            .zip(block_map.iter().zip(sky_map.iter()))
-            .all(|(section, (&block_empty, &sky_empty))| {
-                let empty = section.is_empty();
-                block_empty == empty && sky_empty == empty
-            }))
+        Ok(block_map == emptiness_map && sky_map == emptiness_map)
+    }
+
+    /// Replaces both layer emptiness maps from a precomputed emptiness snapshot.
+    pub fn set_emptiness_maps(
+        &mut self,
+        emptiness_map: Box<[bool]>,
+    ) -> Result<(), ChunkLightEmptinessMapLengthError> {
+        self.block.set_emptiness_map(emptiness_map.clone())?;
+        self.sky.set_emptiness_map(emptiness_map)
     }
 
     /// Refreshes both layer emptiness maps from current chunk section counters.
@@ -453,8 +455,7 @@ impl ChunkLightData {
         &mut self,
         sections: &Sections,
     ) -> Result<(), ChunkLightEmptinessMapLengthError> {
-        self.block.refresh_emptiness_map_from_sections(sections)?;
-        self.sky.refresh_emptiness_map_from_sections(sections)
+        self.set_emptiness_maps(sections.section_emptiness_map())
     }
 
     /// Updates one real chunk section's known emptiness in both light layers.

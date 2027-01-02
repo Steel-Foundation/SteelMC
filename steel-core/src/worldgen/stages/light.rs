@@ -9,8 +9,9 @@ use crate::chunk::{
     chunk_pyramid::ChunkStep,
     light::{
         BlockLightChunkEdgeChecks, LightCacheLayout, LightCacheSetupRadius, LightChunkAccess,
-        LightLayer, LightSectionRange, LightWorkset, SkyLightChunkEdgeChecks,
-        propagate_block_light_chunk_with_caches, propagate_sky_light_chunk_with_caches,
+        LightLayer, LightSectionRange, LightWorkset, NeighborLowestSkySources,
+        SkyLightChunkEdgeChecks, propagate_block_light_chunk_with_caches,
+        propagate_sky_light_chunk_with_caches,
     },
     status::ChunkStatus,
 };
@@ -83,11 +84,14 @@ fn run_light_stage(
     resolve_generated_leaf_distances(&workset, holder);
 
     workset.with_chunk_read_cache(|chunk_cache| {
+        let neighbor_sky_sources =
+            has_skylight.then(|| NeighborLowestSkySources::capture(chunk_cache));
         chunk_cache.with_section_read_cache(|section_cache| {
-            let sky_updates = if has_skylight {
+            let sky_updates = if let Some(neighbor_sky_sources) = &neighbor_sky_sources {
                 match propagate_sky_light_chunk_with_caches(
                     chunk_cache,
                     section_cache,
+                    neighbor_sky_sources,
                     SkyLightChunkEdgeChecks::Skipped,
                 ) {
                     Ok(result) => result.updated_sections,
@@ -131,7 +135,7 @@ mod tests {
         blocks::{block_state_ext::BlockStateExt as _, properties::BlockStateProperties},
         init_vanilla_registry, vanilla_blocks, vanilla_fluids,
     };
-    use steel_utils::{BlockPos, ChunkPos};
+    use steel_utils::{BlockPos, ChunkPos, types::UpdateFlags};
 
     use super::*;
     use crate::behavior::init_behaviors;
@@ -317,5 +321,91 @@ mod tests {
         };
         assert_eq!(fluid_ticks.len(), 1);
         assert!(!chunk.sections.sections[0].read().is_randomly_ticking());
+    }
+
+    #[test]
+    fn light_stage_does_not_deadlock_with_concurrent_neighbor_sky_source_and_section_writes() {
+        use std::sync::{
+            Barrier,
+            atomic::{AtomicBool, Ordering},
+        };
+        use std::thread;
+
+        init_tests();
+        let center_pos = ChunkPos::new(0, 0);
+        let east_pos = ChunkPos::new(1, 0);
+        let stone = vanilla_blocks::STONE.default_state();
+        let air = vanilla_blocks::AIR.default_state();
+
+        let mut east_section = ChunkSection::new_empty();
+        east_section.set_block_state(0, 8, 8, stone);
+        east_section.set_block_state(1, 8, 8, vanilla_blocks::DIRT.default_state());
+        let east_holder = holder_with_section(east_pos, ChunkStatus::InitializeLight, east_section);
+        let center_holder = empty_holder(center_pos, ChunkStatus::InitializeLight);
+
+        let cache = ChunkHolderCache::create(center_pos.0.x, center_pos.0.y, 2, |x, z| {
+            let pos = ChunkPos::new(x, z);
+            if pos == center_pos {
+                Arc::clone(&center_holder)
+            } else if pos == east_pos {
+                Arc::clone(&east_holder)
+            } else {
+                empty_holder(pos, ChunkStatus::InitializeLight)
+            }
+        });
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let start = Arc::new(Barrier::new(3));
+        let east_for_sky = Arc::clone(&east_holder);
+        let east_for_writer = Arc::clone(&east_holder);
+        let stop_sky = Arc::clone(&stop);
+        let stop_writer = Arc::clone(&stop);
+        let start_sky = Arc::clone(&start);
+        let start_writer = Arc::clone(&start);
+
+        let sky_updater = thread::spawn(move || {
+            let chunk = east_for_sky
+                .try_chunk(ChunkStatus::InitializeLight)
+                .expect("neighbor chunk should be present");
+            let pos = BlockPos::new(16, 12, 8);
+            start_sky.wait();
+            let mut toggle = false;
+            while !stop_sky.load(Ordering::Relaxed) {
+                let state = if toggle { stone } else { air };
+                let _ = chunk.set_block_state_for_generation(
+                    ChunkStatus::Features,
+                    pos,
+                    state,
+                    UpdateFlags::UPDATE_NONE,
+                );
+                toggle = !toggle;
+            }
+        });
+
+        let section_writer = thread::spawn(move || {
+            let chunk = east_for_writer
+                .try_chunk(ChunkStatus::InitializeLight)
+                .expect("neighbor chunk should be present");
+            start_writer.wait();
+            let mut toggle = false;
+            while !stop_writer.load(Ordering::Relaxed) {
+                let state = if toggle { stone } else { air };
+                chunk.sections.sections[0]
+                    .write()
+                    .set_block_state(2, 8, 8, state);
+                toggle = !toggle;
+            }
+        });
+
+        start.wait();
+        for _ in 0..256 {
+            let _ = run_light_stage(&cache, &center_holder, true);
+        }
+
+        stop.store(true, Ordering::Relaxed);
+        sky_updater.join().expect("sky updater thread should exit");
+        section_writer
+            .join()
+            .expect("section writer thread should exit");
     }
 }
