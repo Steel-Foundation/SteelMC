@@ -14,6 +14,7 @@ use steel_registry::enchantment_effect::{
 };
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
+use steel_registry::items::ItemRef;
 use steel_registry::particle_type::ParticleData;
 use steel_registry::sound_event::{SoundEventHolder, SoundEventRef};
 use steel_registry::{
@@ -677,12 +678,26 @@ pub(crate) fn on_projectile_spawned(
 }
 
 pub(crate) fn do_post_piercing_attack_effects(world: &World, user: &Living<'_>) {
-    let mut item_stack = ItemStack::empty();
-    user.with_equipment_slot(EquipmentSlot::MainHand, &mut |stack| {
-        item_stack = stack.copy_with_count(stack.count());
+    let mut weapon = None;
+    user.with_weapon_item(&mut |item| {
+        weapon = item.map(|stack| stack.copy_with_count(stack.count()));
     });
-    let item_ref = item_stack.item;
-    for_each_enchantment(&item_stack, |enchantment, level| {
+
+    let Some(weapon) = weapon else {
+        return;
+    };
+
+    let weapon_slot = if user.is_auto_spin_attack() {
+        user.living_base()
+            .auto_spin_attack_hand()
+            .map_or(EquipmentSlot::MainHand, EquipmentSlot::from)
+    } else {
+        EquipmentSlot::MainHand
+    };
+
+    let item_ref = weapon.item();
+
+    for_each_enchantment(&weapon, |enchantment, level| {
         if !enchantment.matching_slot(EquipmentSlot::MainHand) {
             return;
         }
@@ -691,7 +706,15 @@ pub(crate) fn do_post_piercing_attack_effects(world: &World, user: &Living<'_>) 
             if !entity_requirements_match(effect.requirements, user.entity(), level) {
                 continue;
             }
-            if apply_post_piercing_entity_effect(world, &effect.effect, level, user) {
+
+            if apply_post_piercing_entity_effect(
+                world,
+                &effect.effect,
+                level,
+                user,
+                weapon_slot,
+                item_ref,
+            ) {
                 user.on_equipped_item_broken(item_ref, EquipmentSlot::MainHand);
             }
         }
@@ -831,12 +854,21 @@ fn apply_post_piercing_entity_effect(
     effect: &EnchantmentEntityEffect,
     level: i32,
     user: &Living<'_>,
+    weapon_slot: EquipmentSlot,
+    weapon_item: ItemRef,
 ) -> bool {
     if !post_piercing_entity_effect_is_supported(effect) {
         return false;
     }
 
-    apply_supported_post_piercing_entity_effect(world, effect, level, user)
+    apply_supported_post_piercing_entity_effect(
+        world,
+        effect,
+        level,
+        user,
+        weapon_slot,
+        weapon_item,
+    )
 }
 
 fn post_piercing_entity_effect_is_supported(effect: &EnchantmentEntityEffect) -> bool {
@@ -865,23 +897,37 @@ fn apply_supported_post_piercing_entity_effect(
     effect: &EnchantmentEntityEffect,
     level: i32,
     user: &Living<'_>,
+    weapon_slot: EquipmentSlot,
+    weapon_item: ItemRef,
 ) -> bool {
     match effect {
         EnchantmentEntityEffect::AllOf(effects) => {
             let mut enchanted_item_broke = false;
+
             for effect in *effects {
-                enchanted_item_broke |=
-                    apply_supported_post_piercing_entity_effect(world, effect, level, user);
+                enchanted_item_broke |= apply_supported_post_piercing_entity_effect(
+                    world,
+                    effect,
+                    level,
+                    user,
+                    weapon_slot,
+                    weapon_item,
+                );
             }
+
             enchanted_item_broke
         }
         EnchantmentEntityEffect::ChangeItemDamage { amount } => {
             let amount = amount.calculate(level) as i32;
             let has_infinite_materials = user.has_infinite_materials();
             let mut item_broke = false;
-            user.with_equipment_slot_mut(EquipmentSlot::MainHand, &mut |stack| {
-                item_broke = stack.hurt_and_break(amount, has_infinite_materials);
+
+            user.with_equipment_slot_mut(weapon_slot, &mut |stack| {
+                if stack.item() == weapon_item {
+                    item_broke = stack.hurt_and_break(amount, has_infinite_materials);
+                }
             });
+
             item_broke
         }
         EnchantmentEntityEffect::ApplyExhaustion { amount } => {
