@@ -4,13 +4,21 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use chrono::{DateTime, Datelike, Local, Timelike, Utc};
+use jiff::{
+    SignedDuration, Timestamp,
+    civil::DateTime,
+    tz::{Offset, TimeZone},
+};
 
 use crate::config::RotationTimeFormat;
 
+const SECONDS_PER_HOUR: i64 = 60 * 60;
+const SECONDS_PER_DAY: i64 = 24 * SECONDS_PER_HOUR;
+const WEEK: SignedDuration = SignedDuration::from_hours(7 * 24);
+
 pub struct LogFile {
     file: Option<File>,
-    date: DateTime<Utc>,
+    date: Timestamp,
     base_path: PathBuf,
     rotation_time: RotationTimeFormat,
 }
@@ -20,7 +28,7 @@ impl LogFile {
         rotation_time: RotationTimeFormat,
         enabled: bool,
     ) -> Result<Self> {
-        let date = Utc::now();
+        let date = Timestamp::now();
 
         let file = if enabled {
             Self::archive_existing_latest(&base_path)?;
@@ -48,8 +56,8 @@ impl LogFile {
             .open(Self::latest_filename(base_path))
     }
 
-    fn archive_filename(base_path: &Path, date: DateTime<Local>) -> PathBuf {
-        let base_name = date.format("%Y-%m-%d-%H%M%S");
+    fn archive_filename(base_path: &Path, date: DateTime) -> PathBuf {
+        let base_name = date.strftime("%Y-%m-%d-%H%M%S");
         let mut path = base_path.join(format!("{base_name}.log"));
         let mut suffix = 1;
         while path.exists() {
@@ -68,19 +76,20 @@ impl LogFile {
             return Ok(());
         }
 
-        let modified = metadata.modified()?;
-        let archive = Self::archive_filename(base_path, modified.into());
+        let modified = Timestamp::try_from(metadata.modified()?).map_err(std::io::Error::other)?;
+        let archive = Self::archive_filename(base_path, TimeZone::system().to_datetime(modified));
         fs::rename(latest, archive)
     }
 
-    fn rotate_latest(&mut self, now: DateTime<Utc>) -> Result<()> {
+    fn rotate_latest(&mut self, now: Timestamp) -> Result<()> {
         if let Some(mut file) = self.file.take() {
             file.flush()?;
         }
 
         let latest = Self::latest_filename(&self.base_path);
         if fs::metadata(&latest).is_ok_and(|metadata| metadata.len() > 0) {
-            let archive = Self::archive_filename(&self.base_path, DateTime::<Local>::from(now));
+            let archive =
+                Self::archive_filename(&self.base_path, TimeZone::system().to_datetime(now));
             fs::rename(latest, archive)?;
         }
 
@@ -89,27 +98,29 @@ impl LogFile {
         Ok(())
     }
 
-    fn check_time(&self, now: DateTime<Utc>) -> bool {
+    fn check_time(&self, now: Timestamp) -> bool {
         match self.rotation_time {
             RotationTimeFormat::None => false,
             RotationTimeFormat::Hourly => {
-                self.date.hour() != now.hour()
-                    || self.date.day() != now.day()
-                    || self.date.month() != now.month()
-                    || self.date.year() != now.year()
+                Self::utc_period(now, SECONDS_PER_HOUR)
+                    != Self::utc_period(self.date, SECONDS_PER_HOUR)
             }
             RotationTimeFormat::Daily => {
-                self.date.day() != now.day()
-                    || self.date.month() != now.month()
-                    || self.date.year() != now.year()
+                Self::utc_period(now, SECONDS_PER_DAY)
+                    != Self::utc_period(self.date, SECONDS_PER_DAY)
             }
-            RotationTimeFormat::Weekly => {
-                now.signed_duration_since(self.date) >= chrono::TimeDelta::weeks(1)
-            }
+            RotationTimeFormat::Weekly => now.duration_since(self.date) >= WEEK,
             RotationTimeFormat::Monthly => {
-                self.date.month() != now.month() || self.date.year() != now.year()
+                let previous = Offset::UTC.to_datetime(self.date);
+                let current = Offset::UTC.to_datetime(now);
+                previous.year() != current.year() || previous.month() != current.month()
             }
         }
+    }
+
+    fn utc_period(time: Timestamp, seconds_per_period: i64) -> i64 {
+        let whole_seconds = time.as_second() - i64::from(time.subsec_nanosecond() < 0);
+        whole_seconds.div_euclid(seconds_per_period)
     }
 
     pub fn disable(&mut self) {
@@ -119,10 +130,13 @@ impl LogFile {
 
 impl Write for LogFile {
     fn write(&mut self, buf: &[u8]) -> Result<usize> {
-        let now = Utc::now();
-        if self.check_time(now) {
-            self.rotate_latest(now)?;
+        if self.rotation_time != RotationTimeFormat::None {
+            let now = Timestamp::now();
+            if self.check_time(now) {
+                self.rotate_latest(now)?;
+            }
         }
+
         let Some(file) = self.file.as_mut() else {
             return Ok(buf.len());
         };
@@ -145,7 +159,7 @@ mod tests {
         time::{SystemTime, UNIX_EPOCH},
     };
 
-    use chrono::TimeZone;
+    use jiff::civil::date;
 
     use super::*;
 
@@ -162,10 +176,7 @@ mod tests {
 
     #[test]
     fn weekly_rotation_uses_elapsed_time_without_day_underflow() {
-        let date = Utc
-            .with_ymd_and_hms(2026, 1, 31, 0, 0, 0)
-            .single()
-            .expect("valid date");
+        let date = "2026-01-31T00:00:00Z".parse().expect("valid timestamp");
         let log_file = LogFile {
             file: None,
             date,
@@ -173,14 +184,8 @@ mod tests {
             rotation_time: RotationTimeFormat::Weekly,
         };
 
-        let next_day = Utc
-            .with_ymd_and_hms(2026, 2, 1, 0, 0, 0)
-            .single()
-            .expect("valid date");
-        let next_week = Utc
-            .with_ymd_and_hms(2026, 2, 7, 0, 0, 0)
-            .single()
-            .expect("valid date");
+        let next_day = "2026-02-01T00:00:00Z".parse().expect("valid timestamp");
+        let next_week = "2026-02-07T00:00:00Z".parse().expect("valid timestamp");
 
         assert!(!log_file.check_time(next_day));
         assert!(log_file.check_time(next_week));
@@ -191,10 +196,7 @@ mod tests {
         let path = test_log_dir("collision");
         fs::create_dir_all(&path).expect("test dir should be created");
 
-        let date = Local
-            .with_ymd_and_hms(2026, 6, 18, 14, 22, 3)
-            .single()
-            .expect("valid date");
+        let date = date(2026, 6, 18).at(14, 22, 3, 0);
         fs::write(path.join("2026-06-18-142203.log"), "first")
             .expect("archive placeholder should be written");
         fs::write(path.join("2026-06-18-142203-1.log"), "second")

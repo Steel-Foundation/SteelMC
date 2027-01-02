@@ -194,7 +194,7 @@ impl Server {
         }
         let (profile, start_worker) = match known
             .players
-            .resolve_name(name, chrono::Utc::now().timestamp_millis())
+            .resolve_name(name, jiff::Timestamp::now().as_millisecond())
         {
             KnownPlayerNameLookup::Found(profile) => (Some(profile), false),
             KnownPlayerNameLookup::Missing => (None, false),

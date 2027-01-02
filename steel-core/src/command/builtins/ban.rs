@@ -1,6 +1,6 @@
 //! Vanilla player ban command with optional duration support.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use text_components::TextComponent;
 use text_components::content::Content;
 use tokio::{sync::oneshot, task::JoinHandle};
@@ -58,7 +58,7 @@ fn command() -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> {
 
 fn start_ban(
     ctx: &SteelCommandContext<CommandSource>,
-    duration: Option<DateTime<Utc>>,
+    duration: Option<Timestamp>,
 ) -> Result<BanCommandSuspension, CommandSyntaxError> {
     let argument = ctx.game_profile_argument("targets").cloned()?;
     let source = ctx.source().clone();
@@ -87,7 +87,7 @@ struct BannedPlayerEntry {
 async fn run_ban(
     source: &CommandSource,
     argument: GameProfileArgument,
-    duration: Option<DateTime<Utc>>,
+    duration: Option<Timestamp>,
     reason: Option<TextComponent>,
 ) -> Result<Vec<BannedPlayerEntry>, CommandSyntaxError> {
     let targets = argument.resolve(source).await?;
