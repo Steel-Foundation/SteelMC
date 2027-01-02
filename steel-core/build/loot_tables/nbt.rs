@@ -1,7 +1,8 @@
-use std::{collections::BTreeMap, io::Cursor, path::Path, sync::LazyLock};
+use std::{collections::BTreeMap, fs, io::Cursor, path::Path, sync::LazyLock};
 
 use serde::{Deserialize, Deserializer, de::Error as _};
 use serde_json::value::RawValue;
+use sha2::{Digest, Sha256};
 use simdnbt::owned::{NbtCompound, NbtTag, read_tag};
 
 use steel_utils::nbt::{nbt_list_values, parse_snbt};
@@ -9,24 +10,34 @@ use steel_utils::nbt::{nbt_list_values, parse_snbt};
 use super::{TokenStream, quote};
 use crate::DATAPACK_ROOT;
 
+const REGENERATION_INSTRUCTIONS: &str =
+    "Regenerate steel-core/build_assets/loot_nbt.json with SteelExtractor's extractLootNbt task.";
+
 #[derive(Deserialize)]
 struct ExtractedLootNbt {
     minecraft_version: String,
-    files: BTreeMap<String, Box<RawValue>>,
+    files: BTreeMap<String, ExtractedLootFile>,
     custom_data_test_table: Box<RawValue>,
+}
+
+#[derive(Deserialize)]
+struct ExtractedLootFile {
+    source_sha256: String,
+    value: Box<RawValue>,
 }
 
 static EXTRACTED: LazyLock<ExtractedLootNbt> = LazyLock::new(|| {
     let source = include_str!("../../build_assets/loot_nbt.json");
-    let extracted: ExtractedLootNbt = serde_json::from_str(source)
-        .unwrap_or_else(|error| panic!("Invalid extracted loot NBT: {error}"));
+    let extracted: ExtractedLootNbt = serde_json::from_str(source).unwrap_or_else(|error| {
+        panic!("Invalid extracted loot NBT: {error}. {REGENERATION_INSTRUCTIONS}")
+    });
     let target_version = env!("CARGO_PKG_VERSION")
         .split_once("+mc")
         .map(|(_, version)| version);
     assert_eq!(
         Some(extracted.minecraft_version.as_str()),
         target_version,
-        "Regenerate steel-core/build_assets/loot_nbt.json with SteelExtractor's extractLootNbt task",
+        "{REGENERATION_INSTRUCTIONS}",
     );
     extracted
 });
@@ -34,7 +45,14 @@ static EXTRACTED: LazyLock<ExtractedLootNbt> = LazyLock::new(|| {
 pub(super) fn extracted_source(path: &Path) -> Option<&'static str> {
     let relative_path = path.strip_prefix(DATAPACK_ROOT).ok()?;
     let key = relative_path.to_string_lossy().replace('\\', "/");
-    EXTRACTED.files.get(&key).map(|source| source.get())
+    let extracted = EXTRACTED.files.get(&key)?;
+    let source = fs::read(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    let source_sha256 = hex::encode(Sha256::digest(source));
+    assert_eq!(
+        source_sha256, extracted.source_sha256,
+        "Loot NBT source changed for {key}. {REGENERATION_INSTRUCTIONS}"
+    );
+    Some(extracted.value.get())
 }
 
 pub(super) fn custom_data_test_table() -> &'static str {
