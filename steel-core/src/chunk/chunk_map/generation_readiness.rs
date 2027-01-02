@@ -6,6 +6,8 @@ use super::{
     is_entity_ticking, is_full,
 };
 use crate::chunk::chunk_ticket_manager::full_status;
+use crate::chunk::full_chunk::FullChunkRef;
+use crate::entity::EntityVisibility;
 use crate::world::World;
 
 struct TickingReadinessCandidate {
@@ -36,7 +38,6 @@ impl ChunkMap {
 
                 if let Some(entry) = self.unloading_chunks.remove_sync(&pos) {
                     let holder = entry.1;
-                    holder.revive_from_unloading();
                     let _ = self.chunks.insert_sync(pos, Arc::clone(&holder));
                     (holder, true)
                 } else {
@@ -65,12 +66,17 @@ impl ChunkMap {
         if old != Some(level) {
             chunk_holder.update_highest_allowed_status(Some(level));
         }
-        if chunk_holder.try_chunk(ChunkStatus::Empty).is_some() {
+        let full = chunk_holder.try_full_chunk();
+        if let Some(full) = full {
             let world = self.world_gen_context.world();
-            world.on_entity_chunk_loaded(pos);
             world.update_entity_chunk_visibility(pos, chunk_holder.entity_visibility());
+            Self::register_pending_promotion_entities(&world, pos, full);
         }
-        if is_full(level) && !old.is_some_and(is_full) && chunk_holder.is_full_ready() {
+        if is_full(level)
+            && !old.is_some_and(is_full)
+            && full.is_some()
+            && chunk_holder.is_full_status_initialized()
+        {
             self.full_publications.publish(&chunk_holder);
         }
         generation_status(Some(level)).is_some_and(|status| {
@@ -81,20 +87,23 @@ impl ChunkMap {
 
     /// Tears an active holder down and moves it to `unloading_chunks` for deferred unload.
     fn begin_chunk_unload(&self, pos: ChunkPos, chunk_holder: &Arc<ChunkHolder>) {
-        chunk_holder.begin_unloading();
         self.generation_scheduler.unregister_chunk(pos);
         chunk_holder.clear_generation_load_error();
         chunk_holder.clear_load_level();
         chunk_holder.set_simulation_level(None);
         chunk_holder.update_highest_allowed_status(None);
 
-        // Save dirty POIs, but leave the columns loaded (as vanilla does).
+        // Stage any promoted worldgen entities before hiding so they enter `chunks_to_unload`.
         let world = self.world_gen_context.world();
-        world.on_entity_chunk_unload_start(pos);
+        let full = chunk_holder.try_full_chunk();
+        if let Some(full) = full {
+            Self::register_pending_promotion_entities(&world, pos, full);
+        }
+        world.update_entity_chunk_visibility(pos, EntityVisibility::Hidden);
         world.flush_poi_column(pos);
 
-        if let Some(chunk) = chunk_holder.try_full_chunk() {
-            chunk.suspend_block_entities(chunk_holder);
+        if let Some(full) = full {
+            full.suspend_block_entities(chunk_holder);
         }
 
         if let Some((_, holder)) = self.chunks.remove_sync(&pos) {
@@ -186,14 +195,37 @@ impl ChunkMap {
             neighborhood.take_dirty_counts()
         };
 
-        let mut activation_holders = activation_holders.into_values().collect::<Vec<_>>();
+        let activation_holders = activation_holders.into_values().collect::<Vec<_>>();
+        self.activate_full_holders(activation_holders);
+        Ok(self.apply_final_readiness(dirty))
+    }
+
+    fn activate_full_holders(&self, mut activation_holders: Vec<Arc<ChunkHolder>>) {
         // Vanilla runs each Full-load callback from the main-executor task whose
         // ordering depends on asynchronous completion history. Steel deliberately
         // stabilizes this load-only cross-chunk tie by packed chunk position while
         // retaining each chunk's native block-entity map order.
         activation_holders.sort_unstable_by_key(|holder| PackedChunkPos::from(holder.get_pos()));
+        let world = self.world_gen_context.world();
+        for holder in &activation_holders {
+            if let Some(full) = holder.try_full_chunk() {
+                let pos = holder.get_pos();
+                world.update_entity_chunk_visibility(pos, holder.entity_visibility());
+                Self::register_pending_promotion_entities(&world, pos, full);
+            }
+        }
         self.activate_block_entities(&activation_holders);
-        Ok(self.apply_final_readiness(dirty))
+    }
+
+    pub(super) fn register_pending_promotion_entities(
+        world: &Arc<World>,
+        pos: ChunkPos,
+        full: FullChunkRef<'_>,
+    ) {
+        let pending = full.take_pending_promotion_entities();
+        if !pending.is_empty() {
+            world.register_loaded_chunk_entities(pos, ChunkStatus::Full, pending);
+        }
     }
 
     /// Rebuilds every gameplay ticking view from one optimized SCC traversal.
@@ -445,16 +477,23 @@ impl ChunkMap {
     }
 
     pub(super) fn clear_all_ticking_readiness(&self) {
-        let world = self.world_gen_context.world();
+        let mut updates = Vec::new();
         self.chunks.iter_sync(|pos, holder| {
             if holder
                 .transition_ticking_readiness(TickingReadiness::Unready)
                 .is_some()
             {
-                world.update_entity_chunk_visibility(*pos, holder.entity_visibility());
+                updates.push((*pos, holder.entity_visibility()));
             }
             true
         });
+        if updates.is_empty() {
+            return;
+        }
+        let world = self.world_gen_context.world();
+        for (pos, visibility) in updates {
+            world.update_entity_chunk_visibility(pos, visibility);
+        }
     }
 
     pub(super) fn rebuild_ticking_readiness(
@@ -475,9 +514,11 @@ impl ChunkMap {
         }
         let dirty = rebuilt.take_dirty_counts();
         *self.full_neighborhood.lock() = rebuilt;
-        let mut activation_holders = active.iter().map(|(_, holder)| holder).collect::<Vec<_>>();
-        activation_holders.sort_unstable_by_key(|holder| PackedChunkPos::from(holder.get_pos()));
-        self.activate_block_entities(activation_holders);
+        let activation_holders = active
+            .into_iter()
+            .map(|(_, holder)| holder)
+            .collect::<Vec<_>>();
+        self.activate_full_holders(activation_holders);
         Ok(self.apply_final_readiness(dirty))
     }
 

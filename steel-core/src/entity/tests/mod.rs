@@ -226,6 +226,7 @@ fn spawn_data_clamps_position_and_refreshes_old_transform() {
         "Pos",
         NbtList::Double(vec![100_000_000.0, -100_000_000.0, 100_000_000.0]),
     );
+    nbt.insert("Motion", NbtList::Float(vec![0.25, -0.5, 0.75]));
     nbt.insert("Rotation", NbtList::Float(vec![90.0, -30.0]));
 
     let mut bytes = Vec::new();
@@ -241,6 +242,7 @@ fn spawn_data_clamps_position_and_refreshes_old_transform() {
     );
     assert_eq!(entity.position(), expected_position);
     assert_eq!(entity.base().old_position(), expected_position);
+    assert_eq!(entity.velocity(), DVec3::new(0.25, -0.5, 0.75));
     assert_eq!(entity.rotation(), (90.0, -30.0));
     assert_eq!(entity.base().old_rotation(), (90.0, -30.0));
 }

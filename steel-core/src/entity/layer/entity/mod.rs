@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use glam::Vec3Swizzles;
 use rand::{RngExt, rng};
+use simdnbt::borrow::NbtList as BorrowedNbtList;
 
 use steel_math::DEGREE_90;
 use steel_math::fast_floor;
@@ -127,14 +128,27 @@ pub(crate) fn nbt_dvec3(tag: &NbtTag) -> Option<DVec3> {
     Some(DVec3::new(x, y, z))
 }
 
+/// Reads a vector from an NBT numeric collection, including numeric arrays.
 pub(crate) fn read_nbt_dvec3(nbt: &BorrowedNbtCompoundView<'_, '_>, key: &str) -> Option<DVec3> {
-    nbt_dvec3(&nbt.get(key)?.to_owned())
+    let tag = nbt.get(key)?;
+    tag.list()
+        .and_then(dvec3_from_nbt_double_list)
+        .or_else(|| nbt_dvec3(&tag.to_owned()))
+}
+
+/// Reads a vector from an NBT list whose elements are doubles.
+pub(crate) fn dvec3_from_nbt_double_list(list: BorrowedNbtList<'_, '_>) -> Option<DVec3> {
+    let doubles = list.doubles()?;
+    Some(DVec3::from_array(*doubles.first_chunk()?))
 }
 
 pub(crate) fn read_nbt_rotation(
     nbt: &BorrowedNbtCompoundView<'_, '_>,
     key: &str,
 ) -> Option<(f32, f32)> {
+    if let Some(rotation) = read_nbt_float_rotation(nbt, key) {
+        return Some(rotation);
+    }
     let values = nbt_collection_values(&nbt.get(key)?.to_owned())?;
     let values = values
         .iter()
@@ -143,6 +157,15 @@ pub(crate) fn read_nbt_rotation(
     let &[yaw, pitch, ..] = values.as_slice() else {
         return None;
     };
+    Some((yaw, pitch))
+}
+
+pub(crate) fn read_nbt_float_rotation(
+    nbt: &BorrowedNbtCompoundView<'_, '_>,
+    key: &str,
+) -> Option<(f32, f32)> {
+    let floats = nbt.list(key)?.floats()?;
+    let &[yaw, pitch] = floats.first_chunk()?;
     Some((yaw, pitch))
 }
 

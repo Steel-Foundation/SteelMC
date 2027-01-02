@@ -144,9 +144,30 @@ impl ItemFrameEntity {
             item.set_count(1);
         }
         let has_item = !item.is_empty();
-        self.entity_data.lock().item.set(item);
+        let comparator_update = if update_comparators {
+            ComparatorUpdate::Always
+        } else {
+            ComparatorUpdate::None
+        };
+        self.set_item_slot(item, has_item, comparator_update);
+    }
+
+    /// Single writer for `entity_data.item` so every update keeps the frame's
+    /// bounding box and comparator signal in sync.
+    fn set_item_slot(
+        &self,
+        item: ItemStack,
+        play_add_sound: bool,
+        comparator_update: ComparatorUpdate,
+    ) {
+        let occupancy_changed = {
+            let mut data = self.entity_data.lock();
+            let changed = data.item.get().is_empty() != item.is_empty();
+            data.item.set(item);
+            changed
+        };
         self.recalculate_position_or_warn();
-        if has_item {
+        if play_add_sound {
             self.play_sound(
                 if self.entity_type == &vanilla_entities::GLOW_ITEM_FRAME {
                     &sound_events::ENTITY_GLOW_ITEM_FRAME_ADD_ITEM
@@ -157,7 +178,12 @@ impl ItemFrameEntity {
                 1.0,
             );
         }
-        if update_comparators && let Some(world) = self.level() {
+        let should_update = match comparator_update {
+            ComparatorUpdate::None => false,
+            ComparatorUpdate::OnOccupancyChange => occupancy_changed,
+            ComparatorUpdate::Always => true,
+        };
+        if should_update && let Some(world) = self.level() {
             world.update_neighbor_for_output_signal(self.block_pos(), &vanilla_blocks::AIR);
         }
     }
@@ -357,6 +383,10 @@ impl ItemFrame for ItemFrameEntity {
         self.entity_data.lock().item.get().clone()
     }
 
+    fn replace_map(&self, map: ItemStack) {
+        self.set_item_slot(map, false, ComparatorUpdate::OnOccupancyChange);
+    }
+
     fn analog_output(&self) -> i32 {
         let entity_data = self.entity_data.lock();
         if entity_data.item.get().is_empty() {
@@ -405,6 +435,12 @@ impl block_attached::BlockAttached for ItemFrameEntity {
     fn recalculate_bounding_box(&self) -> Result<(), EntityMoveError> {
         self.try_recalculate_position()
     }
+}
+
+enum ComparatorUpdate {
+    None,
+    OnOccupancyChange,
+    Always,
 }
 
 const fn direction_2d_data_value(direction: Direction) -> u8 {

@@ -709,7 +709,7 @@ impl<'a> Living<'a> {
         self.living_base().save_damage_state(nbt, self.tick_count());
         self.living_base().save_impulse_state(nbt);
 
-        nbt.insert("FallFlying", nbt_bool(self.is_fall_flying()));
+        nbt.insert("FallFlying", self.is_fall_flying());
         if let Some(pos) = self.sleeping_pos() {
             nbt.insert(
                 "sleeping_pos",

@@ -272,7 +272,7 @@ pub struct Player {
     /// snapshots this before encoding and compares after to detect stale batches.
     pub chunk_send_epoch: SyncMutex<u32>,
 
-    /// Domain-residence identity and persisted entities awaiting restoration.
+    /// Domain-residence identity and persisted entities and items awaiting restoration.
     residence: SyncMutex<PlayerResidenceState>,
     /// In-flight ender pearls thrown by this player, kept weakly so they persist
     /// with the player and re-spawn on login (vanilla `ServerPlayer.enderPearls`).
@@ -300,6 +300,8 @@ struct PlayerResidenceState {
     token: DomainResidenceToken,
     pending_root_vehicle: Option<PendingRootVehicleRestore>,
     pending_ender_pearls: Vec<PersistentEnderPearl>,
+    /// Saved cursor and menu input items to hand back once the player is in the world.
+    pending_menu_items: Vec<ItemStack>,
 }
 
 impl PlayerResidenceState {
@@ -308,6 +310,7 @@ impl PlayerResidenceState {
             token: DomainResidenceToken(1),
             pending_root_vehicle: None,
             pending_ender_pearls: Vec::new(),
+            pending_menu_items: Vec::new(),
         }
     }
 
@@ -318,6 +321,7 @@ impl PlayerResidenceState {
         self.token = DomainResidenceToken(next_token);
         self.pending_root_vehicle = None;
         self.pending_ender_pearls.clear();
+        self.pending_menu_items.clear();
         self.token
     }
 }
@@ -1181,16 +1185,11 @@ impl Player {
         }
     }
 
-    /// Marks live ender pearls as stored with this player so chunk saves remove
+    /// Marks live ender pearls as stored with this player so entity saves remove
     /// them from world storage and player data remains the sole owner.
     pub fn store_ender_pearls_with_player(&self) {
         for pearl in self.ender_pearls() {
-            let world = pearl.level();
-            let chunk = ChunkPos::from_entity_pos(pearl.position());
             pearl.set_removed(RemovalReason::StoredWithPlayer);
-            if let Some(world) = world {
-                world.mark_chunk_dirty(chunk);
-            }
         }
     }
 

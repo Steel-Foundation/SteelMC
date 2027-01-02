@@ -2,23 +2,27 @@
 //!
 //! ## Format Overview
 //!
-//! Region files use a sector-based format with a fixed header for fast random access:
+//! Terrain (`region/`), POI (`poi/`), and entity (`entities/`) files share one container: a
+//! small fixed header followed by payloads packed into 512-byte sectors.
 //!
 //! ```text
-//! ┌─────────────────────────────────────────────────────┐
-//! │ Magic (4 bytes): "STLR"                             │
-//! │ Version (2 bytes): u16                              │
-//! │ Padding (2 bytes): reserved                         │
-//! ├─────────────────────────────────────────────────────┤
-//! │ Header: 1024 entries × 8 bytes = 8KB                │
-//! │   Each entry: offset (u32) + size (u24) + flags (u8)│
-//! ├─────────────────────────────────────────────────────┤
-//! │ Chunk data in 4KB sectors                           │
-//! │   [chunk data padded to 4KB boundary]               │
-//! │   [chunk data padded to 4KB boundary]               │
-//! │   ...                                               │
-//! └─────────────────────────────────────────────────────┘
+//! ┌─────────────────────────────────────────────────────────────┐
+//! │ Sector 0 (512B): File Header                                │
+//! │   Magic (4 bytes): "STLR" / "STLE" / "STLP"                 │
+//! │   Version (2 bytes): u16                                    │
+//! │   Reserved (506 bytes): zero padding                        │
+//! ├─────────────────────────────────────────────────────────────┤
+//! │ Sectors 1..=16 (8KB): Location table, 1024 entries × 8 bytes│
+//! │   Each entry: sector offset (u32) + size (u24) + flags (u8) │
+//! ├─────────────────────────────────────────────────────────────┤
+//! │ Sectors 17..: Payloads (zstd frames with a content checksum)│
+//! │   Each payload starts on a sector boundary                  │
+//! └─────────────────────────────────────────────────────────────┘
 //! ```
+//!
+//! Sectors are smaller than a disk page on purpose. A compressed chunk is only a few KB, so
+//! rounding it up to whole 4KB pages wastes about a quarter of an overworld region file and
+//! nearly half of a nether one.
 //!
 //! ## Design
 //!
@@ -28,12 +32,15 @@
 //! Block data uses power-of-2 bit packing (1, 2, 4, 8, 16 bits) to avoid entries
 //! spanning u64 boundaries.
 
+use std::io;
+
 use glam::IVec3;
 use wincode::{SchemaRead, SchemaWrite};
 
 use steel_utils::{BoundingBox, Identifier, PackedChunkPos};
+use steel_worldgen::structure::start::ExplorationClaimId;
 
-use crate::chunk::status::ChunkStatus;
+use crate::chunk::{light::DATA_LAYER_SIZE, status::ChunkStatus};
 
 /// Magic bytes for region file identification: "STLR" (Steel Region)
 pub const REGION_MAGIC: [u8; 4] = *b"STLR";
@@ -63,7 +70,14 @@ pub const REGION_MAGIC: [u8; 4] = *b"STLR";
 /// v24: Added chunk inhabited-time persistence.
 /// v25: Moved POI persistence to a dedicated column store.
 /// v26: Stored biomes per block and added the biomes sampled during generation.
-pub const FORMAT_VERSION: u16 = 26;
+/// v27: Moved Full-chunk runtime entities to a dedicated entity column store and
+///      adopted 512-byte sectors, 8-byte region table entries, and zstd frame checksums.
+///      Recorded MC `data_version`, moved `structure_starts` to the chunk prefix,
+///      removed `last_modified` and redundant palette `bits_per_entry`, added homogeneous
+///      light variants with fixed-size light/heightmap arrays, keyed `PersistentEntity`
+///      base fields into `nbt_data`, and stored the owning exploration search alongside
+///      structure-start claims.
+pub const FORMAT_VERSION: u16 = 27;
 
 /// Number of chunks per region side (32×32 = 1024 chunks per region).
 pub const REGION_SIZE: usize = 32;
@@ -77,133 +91,166 @@ pub const SECTION_SIZE: usize = 16;
 /// Total blocks in a section.
 pub const BLOCKS_PER_SECTION: usize = SECTION_SIZE * SECTION_SIZE * SECTION_SIZE;
 
-/// Sector size in bytes (4KB, matches modern disk physical sectors).
-pub const SECTOR_SIZE: usize = 4096;
+/// Allocation unit of every region file in bytes.
+pub const SECTOR_SIZE: usize = 512;
 
-/// Size of the file header (magic + version + padding).
-pub const FILE_HEADER_SIZE: usize = 8;
+/// Size of the file header (magic, version, reserved), padded to one sector.
+pub const REGION_FILE_HEADER_SIZE: usize = SECTOR_SIZE;
 
-/// Size of the chunk location table (1024 entries × 8 bytes).
-pub const CHUNK_TABLE_SIZE: usize = CHUNKS_PER_REGION * 8;
+/// Size of one location table entry in bytes.
+///
+/// Entries are aligned to their size, so none straddles a disk sector.
+pub const REGION_ENTRY_SIZE: usize = 8;
 
-/// Total header size (file header + chunk table).
-pub const TOTAL_HEADER_SIZE: usize = FILE_HEADER_SIZE + CHUNK_TABLE_SIZE;
+/// Byte offset of the location table.
+pub const REGION_TABLE_OFFSET: usize = REGION_FILE_HEADER_SIZE;
 
-/// First sector where chunk data can be stored.
-/// Header takes `ceil(TOTAL_HEADER_SIZE` / `SECTOR_SIZE`) = 3 sectors (8 + 8192 = 8200 bytes).
-pub const FIRST_DATA_SECTOR: u32 = 3;
+/// Size of the location table in bytes.
+pub const REGION_TABLE_SIZE: usize = CHUNKS_PER_REGION * REGION_ENTRY_SIZE;
 
-/// Maximum chunk size in bytes (u24 max: 16 MiB - 1).
+/// Byte offset where payload sectors begin.
+pub const REGION_HEADER_END: usize = REGION_TABLE_OFFSET + REGION_TABLE_SIZE;
+
+/// First sector where payloads can be stored.
+pub const FIRST_DATA_SECTOR: u32 = (REGION_HEADER_END / SECTOR_SIZE) as u32;
+
+/// Maximum compressed payload size in bytes, bounded by the u24 size field.
 pub const MAX_CHUNK_SIZE: usize = (1 << 24) - 1;
 
-/// Entry in the chunk location table.
+/// Bits of `RegionEntry::flags` holding the persisted `ChunkStatus` index for chunk regions.
+pub const CHUNK_STATUS_FLAG_MASK: u8 = 0x0F;
+
+/// Flag bit indicating a saved terrain chunk contains at least one valid structure start.
+pub const CHUNK_FLAG_HAS_STRUCTURES: u8 = 1 << 7;
+
+/// All flag bits currently defined for terrain chunk entries.
+pub const CHUNK_KNOWN_FLAGS_MASK: u8 = CHUNK_STATUS_FLAG_MASK | CHUNK_FLAG_HAS_STRUCTURES;
+
+/// One entry in a region file's 1024-slot location table.
 ///
-/// Layout (8 bytes total):
-/// - offset: u32 - sector offset (0 = chunk doesn't exist)
-/// - size: u24 - compressed size in bytes
-/// - flags: u8 - status and flags
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct ChunkEntry {
-    /// Sector offset from start of file. 0 means chunk doesn't exist.
-    /// Multiply by `SECTOR_SIZE` to get byte offset.
+/// Layout (8 bytes, little-endian): `sector_offset` (u32), `size_bytes` (u24), `flags` (u8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct RegionEntry {
+    /// Sector offset from start of file. 0 means entry does not exist.
     pub sector_offset: u32,
-    /// Size of compressed chunk data in bytes (stored as u24, max ~16MB).
-    pub size_bytes: u32,
-    /// Chunk status (generation state).
-    pub status: ChunkStatus,
+    /// Size of compressed payload in bytes, at most `MAX_CHUNK_SIZE`.
+    size_bytes: u32,
+    /// Store-specific flags (for chunks: status in the low bits plus feature bits).
+    pub flags: u8,
 }
 
-impl ChunkEntry {
-    /// Creates a new chunk entry.
-    #[must_use]
-    pub const fn new(sector_offset: u32, size_bytes: u32, status: ChunkStatus) -> Self {
-        Self {
-            sector_offset,
-            size_bytes,
-            status,
+impl RegionEntry {
+    /// Creates an entry, rejecting payload sizes that do not fit the on-disk u24 field.
+    pub fn new(sector_offset: u32, size_bytes: usize, flags: u8) -> io::Result<Self> {
+        if size_bytes > MAX_CHUNK_SIZE {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("region payload too large: {size_bytes} bytes (max {MAX_CHUNK_SIZE})"),
+            ));
         }
+        Ok(Self {
+            sector_offset,
+            size_bytes: size_bytes as u32,
+            flags,
+        })
     }
 
-    /// Returns true if this entry represents an existing chunk.
-    #[must_use]
-    pub const fn exists(&self) -> bool {
-        self.sector_offset != 0
-    }
-
-    /// Creates an empty/non-existent chunk entry.
+    /// Creates an empty/absent entry.
     #[must_use]
     pub const fn empty() -> Self {
         Self {
             sector_offset: 0,
             size_bytes: 0,
-            status: ChunkStatus::Empty,
+            flags: 0,
         }
     }
 
-    /// Calculates the number of sectors this chunk occupies.
+    /// Encodes terrain chunk status and metadata bits into `flags`.
     #[must_use]
-    pub const fn sector_count(&self) -> u32 {
-        if self.size_bytes == 0 {
-            0
+    pub const fn chunk_flags(status: ChunkStatus, has_structures: bool) -> u8 {
+        let base = status.get_index() as u8;
+        if has_structures {
+            base | CHUNK_FLAG_HAS_STRUCTURES
         } else {
-            (self.size_bytes as usize).div_ceil(SECTOR_SIZE) as u32
+            base
         }
     }
 
-    /// Serializes to 8 bytes: [offset: 4][size: 3][flags: 1]
+    /// Returns whether this entry points to a stored payload.
     #[must_use]
-    pub const fn to_bytes(self) -> [u8; 8] {
-        let offset_bytes = self.sector_offset.to_le_bytes();
-        let size_bytes = self.size_bytes.to_le_bytes();
-        let flags = self.status.get_index() as u8;
-        [
-            offset_bytes[0],
-            offset_bytes[1],
-            offset_bytes[2],
-            offset_bytes[3],
-            size_bytes[0],
-            size_bytes[1],
-            size_bytes[2],
+    pub const fn exists(self) -> bool {
+        self.sector_offset != 0
+    }
+
+    /// Returns the compressed payload size in bytes.
+    #[must_use]
+    pub const fn size_bytes(self) -> usize {
+        self.size_bytes as usize
+    }
+
+    /// Decodes the persisted `ChunkStatus` from a terrain chunk entry.
+    #[must_use]
+    pub const fn chunk_status(self) -> Option<ChunkStatus> {
+        if !self.exists() {
+            return Some(ChunkStatus::Empty);
+        }
+        if self.flags & !CHUNK_KNOWN_FLAGS_MASK != 0 {
+            return None;
+        }
+        ChunkStatus::from_index((self.flags & CHUNK_STATUS_FLAG_MASK) as usize)
+    }
+
+    /// Returns whether a terrain chunk entry recorded at least one valid structure start.
+    #[must_use]
+    pub const fn has_structures(self) -> bool {
+        self.flags & CHUNK_FLAG_HAS_STRUCTURES != 0
+    }
+
+    /// Calculates the number of sectors this payload occupies.
+    #[must_use]
+    pub const fn sector_count(self) -> u32 {
+        self.size_bytes().div_ceil(SECTOR_SIZE) as u32
+    }
+
+    /// Returns the exclusive end sector, or `None` if it does not fit the sector range.
+    #[must_use]
+    pub const fn end_sector(self) -> Option<u32> {
+        self.sector_offset.checked_add(self.sector_count())
+    }
+
+    /// Serializes to 8 little-endian bytes.
+    #[must_use]
+    pub const fn to_bytes(self) -> [u8; REGION_ENTRY_SIZE] {
+        let [o0, o1, o2, o3] = self.sector_offset.to_le_bytes();
+        let [s0, s1, s2, _] = self.size_bytes.to_le_bytes();
+        [o0, o1, o2, o3, s0, s1, s2, self.flags]
+    }
+
+    /// Deserializes from 8 little-endian bytes.
+    #[must_use]
+    pub const fn from_bytes(bytes: [u8; REGION_ENTRY_SIZE]) -> Self {
+        let [o0, o1, o2, o3, s0, s1, s2, flags] = bytes;
+        Self {
+            sector_offset: u32::from_le_bytes([o0, o1, o2, o3]),
+            size_bytes: u32::from_le_bytes([s0, s1, s2, 0]),
             flags,
-        ]
-    }
-
-    /// Deserializes from 8 bytes.
-    #[must_use]
-    pub fn from_bytes(bytes: [u8; 8]) -> Option<Self> {
-        let sector_offset = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-        let size_bytes = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], 0]);
-        let status = if sector_offset == 0 {
-            ChunkStatus::Empty
-        } else {
-            ChunkStatus::from_index(bytes[7] as usize)?
-        };
-        Some(Self {
-            sector_offset,
-            size_bytes,
-            status,
-        })
+        }
     }
 }
 
-impl Default for ChunkEntry {
-    fn default() -> Self {
-        Self::empty()
-    }
+/// 1024-entry region location table.
+#[derive(Clone)]
+pub struct RegionTable {
+    /// Location entries (1024 = 32×32).
+    pub entries: Box<[RegionEntry; CHUNKS_PER_REGION]>,
 }
 
-/// Region header containing chunk location table.
-pub struct RegionHeader {
-    /// Chunk entries (1024 = 32×32).
-    pub entries: Box<[ChunkEntry; CHUNKS_PER_REGION]>,
-}
-
-impl RegionHeader {
-    /// Creates an empty header with no chunks.
+impl RegionTable {
+    /// Creates an empty location table.
     #[must_use]
     pub fn new() -> Self {
         Self {
-            entries: Box::new([ChunkEntry::default(); CHUNKS_PER_REGION]),
+            entries: Box::new([RegionEntry::empty(); CHUNKS_PER_REGION]),
         }
     }
 
@@ -222,67 +269,125 @@ impl RegionHeader {
         (index % REGION_SIZE, index / REGION_SIZE)
     }
 
-    /// Serializes the header to bytes.
+    /// Serializes the entire location table to bytes.
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(CHUNK_TABLE_SIZE);
+        let mut bytes = Vec::with_capacity(REGION_TABLE_SIZE);
         for entry in &self.entries {
             bytes.extend_from_slice(&entry.to_bytes());
         }
         bytes
     }
 
-    /// Deserializes the header from bytes.
+    /// Deserializes the location table from bytes.
     ///
     /// # Panics
-    /// Panics if bytes length is not exactly `CHUNK_TABLE_SIZE`.
-    pub fn from_bytes(bytes: &[u8]) -> Result<Self, usize> {
-        assert_eq!(bytes.len(), CHUNK_TABLE_SIZE);
-        let mut entries = Box::new([ChunkEntry::default(); CHUNKS_PER_REGION]);
-        for (i, &chunk) in bytes.as_chunks::<8>().0.iter().enumerate() {
-            let Some(entry) = ChunkEntry::from_bytes(chunk) else {
-                return Err(i);
-            };
-            entries[i] = entry;
+    /// Panics if `bytes.len() != REGION_TABLE_SIZE`.
+    #[must_use]
+    pub fn from_bytes(bytes: &[u8]) -> Self {
+        assert_eq!(bytes.len(), REGION_TABLE_SIZE);
+        let mut entries = Box::new([RegionEntry::empty(); CHUNKS_PER_REGION]);
+        for (i, &chunk) in bytes.as_chunks::<REGION_ENTRY_SIZE>().0.iter().enumerate() {
+            entries[i] = RegionEntry::from_bytes(chunk);
         }
-        Ok(Self { entries })
+        Self { entries }
     }
 
-    /// Finds a contiguous range of free sectors for allocation.
+    /// Finds the first contiguous range of `sectors_needed` free sectors that does not overlap
+    /// any live entry in `self`.
     #[must_use]
-    pub fn find_free_sectors(&self, sectors_needed: u32) -> u32 {
+    pub fn find_free_sectors(&self, sectors_needed: u32) -> Option<u32> {
         if sectors_needed == 0 {
-            return FIRST_DATA_SECTOR;
+            return Some(FIRST_DATA_SECTOR);
         }
 
-        // Build a list of (start, end) ranges for used sectors
-        let mut used_ranges: Vec<(u32, u32)> = self
-            .entries
-            .iter()
-            .filter(|e| e.exists())
-            .map(|e| (e.sector_offset, e.sector_offset + e.sector_count()))
-            .collect();
-        used_ranges.sort_unstable_by_key(|r| r.0);
-
-        // Try to find a gap between used ranges
-        let mut current_sector = FIRST_DATA_SECTOR;
-        for (start, end) in used_ranges {
-            if current_sector
-                .checked_add(sectors_needed)
-                .is_some_and(|needed_end| start >= needed_end)
-            {
-                // Found a gap
-                return current_sector;
+        let mut used_ranges = [(0u32, 0u32); CHUNKS_PER_REGION];
+        let mut used_len = 0;
+        for &entry in &self.entries {
+            if entry.exists() {
+                used_ranges[used_len] = (entry.sector_offset, entry.end_sector()?);
+                used_len += 1;
             }
-            current_sector = current_sector.max(end);
+        }
+        let used = &mut used_ranges[..used_len];
+        used.sort_unstable();
+
+        let mut candidate = FIRST_DATA_SECTOR;
+        for &(start, end) in &*used {
+            if start >= candidate.checked_add(sectors_needed)? {
+                return Some(candidate);
+            }
+            candidate = candidate.max(end);
         }
 
-        // Reuse trailing freed sectors instead of skipping past EOF.
-        current_sector
+        candidate.checked_add(sectors_needed)?;
+        Some(candidate)
+    }
+
+    /// Returns the exclusive end sector of the highest live entry, or `FIRST_DATA_SECTOR`.
+    #[must_use]
+    pub fn max_end_sector(&self) -> u32 {
+        self.entries
+            .iter()
+            .filter(|entry| entry.exists())
+            .filter_map(|entry| entry.end_sector())
+            .fold(FIRST_DATA_SECTOR, u32::max)
+    }
+
+    /// Validates all entries against `file_sectors` and checks for overlapping allocations.
+    ///
+    /// Returns whether any free gap exists before `file_sectors`.
+    pub fn validate_entries(
+        &self,
+        file_sectors: u32,
+        mut validate_flags: impl FnMut(usize, RegionEntry) -> io::Result<()>,
+    ) -> io::Result<bool> {
+        let mut ranges: Vec<(u32, u32, usize)> = Vec::new();
+
+        for (index, &entry) in self.entries.iter().enumerate() {
+            if !entry.exists() {
+                continue;
+            }
+            let end_sector = entry
+                .end_sector()
+                .filter(|_| entry.sector_offset >= FIRST_DATA_SECTOR && entry.size_bytes != 0);
+            let Some(end_sector) = end_sector else {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("region entry {index} has an invalid allocation"),
+                ));
+            };
+            validate_flags(index, entry)?;
+            if end_sector > file_sectors {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "region entry {index} ends at sector {end_sector}, past region end {file_sectors}"
+                    ),
+                ));
+            }
+            ranges.push((entry.sector_offset, end_sector, index));
+        }
+
+        ranges.sort_unstable();
+        let mut has_free_gaps = false;
+        let mut cursor = FIRST_DATA_SECTOR;
+        for (start, end, index) in ranges {
+            if start < cursor {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("region entry {index} overlaps another allocation"),
+                ));
+            }
+            has_free_gaps |= start > cursor;
+            cursor = end;
+        }
+
+        Ok(has_free_gaps || cursor < file_sectors)
     }
 }
 
-impl Default for RegionHeader {
+impl Default for RegionTable {
     fn default() -> Self {
         Self::new()
     }
@@ -307,7 +412,7 @@ pub struct PersistentHeightmap {
     /// Heightmap type discriminant.
     pub heightmap_type: u8,
     /// 256 height values (one per column), stored relative to `min_y`.
-    pub data: Vec<u16>,
+    pub data: Box<[u16; 256]>,
 }
 
 /// Chunk-owned light data stored with a chunk.
@@ -322,47 +427,72 @@ pub struct PersistentLightData {
 /// One persisted chunk-owned light section.
 #[derive(SchemaWrite, SchemaRead)]
 pub enum PersistentLightSection {
-    /// Present zero-filled section without backing bytes.
-    Uninitialized {
+    /// Visible section filled uniformly with a single light value (0..=15).
+    VisibleHomogeneous {
         /// Index in the chunk's padded light-section array.
-        section_index: u32,
+        section_index: u16,
+        /// Uniform 4-bit light value.
+        value: u8,
     },
-    /// Visible initialized light bytes.
-    Initialized {
+    /// Visible packed 4-bit light bytes.
+    VisiblePacked {
         /// Index in the chunk's padded light-section array.
-        section_index: u32,
+        section_index: u16,
         /// Packed 4-bit light values.
-        data: Vec<u8>,
+        data: Box<[u8; DATA_LAYER_SIZE]>,
     },
-    /// Initialized bytes hidden from vanilla packet conversion.
-    Internal {
+    /// Internal section filled uniformly with a single non-zero light value (1..=15).
+    InternalHomogeneous {
         /// Index in the chunk's padded light-section array.
-        section_index: u32,
+        section_index: u16,
+        /// Uniform 4-bit light value.
+        value: u8,
+    },
+    /// Internal packed 4-bit light bytes hidden from vanilla packet conversion.
+    InternalPacked {
+        /// Index in the chunk's padded light-section array.
+        section_index: u16,
         /// Packed 4-bit light values.
-        data: Vec<u8>,
+        data: Box<[u8; DATA_LAYER_SIZE]>,
     },
 }
 
 impl PersistentLightSection {
     /// Returns the padded light-section index.
     #[must_use]
-    pub const fn section_index(&self) -> u32 {
+    pub const fn section_index(&self) -> u16 {
         match self {
-            Self::Uninitialized { section_index }
-            | Self::Initialized { section_index, .. }
-            | Self::Internal { section_index, .. } => *section_index,
+            Self::VisibleHomogeneous { section_index, .. }
+            | Self::VisiblePacked { section_index, .. }
+            | Self::InternalHomogeneous { section_index, .. }
+            | Self::InternalPacked { section_index, .. } => *section_index,
         }
     }
+}
+
+/// Prefix of [`PersistentChunk`] decoded directly by structure metadata scans without
+/// deserializing sections, palettes, light, or block entities.
+#[derive(SchemaRead)]
+pub(crate) struct PersistentChunkStructurePrefix {
+    /// Minecraft data version (`steel_utils::version::DATA_VERSION`) that wrote this chunk.
+    pub data_version: i32,
+    /// Structure starts originating in this chunk.
+    pub structure_starts: Vec<PersistentStructureStart>,
 }
 
 /// A persistent chunk containing sections and metadata.
 ///
 /// Each chunk stores its own block state and biome palettes, making it
 /// self-contained. Sections reference indices into these chunk-level palettes.
+///
+/// `data_version` and `structure_starts` must stay first so
+/// [`PersistentChunkStructurePrefix`] matches the wire prefix.
 #[derive(SchemaWrite, SchemaRead)]
 pub struct PersistentChunk<'a> {
-    /// Unix timestamp of last modification.
-    pub last_modified: u32,
+    /// Minecraft data version (`steel_utils::version::DATA_VERSION`) that wrote this chunk.
+    pub data_version: i32,
+    /// Structure starts originating in this chunk.
+    pub structure_starts: Vec<PersistentStructureStart>,
     /// Game ticks this chunk spent as a natural-spawn candidate.
     pub inhabited_time: i64,
     /// Block states used in this chunk. Sections reference indices into this.
@@ -375,7 +505,7 @@ pub struct PersistentChunk<'a> {
     pub noise_biomes: Vec<PersistentBiomeData>,
     /// Block entities (chests, signs, etc.).
     pub block_entities: Vec<PersistentBlockEntity>,
-    /// Entities in this chunk (excludes players and non-serializable types).
+    /// Proto-chunk worldgen entities (empty for Full chunks; runtime entities live in `entities/`).
     pub entities: Vec<PersistentEntity>,
     /// Scheduled block ticks pending in this chunk.
     pub block_ticks: Vec<PersistentTick>,
@@ -387,8 +517,6 @@ pub struct PersistentChunk<'a> {
     pub light: PersistentLightData,
     /// Pending postprocessing offsets grouped by section index.
     pub postprocessing: Vec<Vec<u16>>,
-    /// Structure starts originating in this chunk.
-    pub structure_starts: Vec<PersistentStructureStart>,
     /// References to structures from nearby origin chunks.
     pub structure_references: Vec<PersistentStructureReference>,
 }
@@ -407,9 +535,7 @@ pub enum PersistentSection {
     Heterogeneous {
         /// Section-local palette: indices into chunk's `block_states` palette.
         palette: Vec<u16>,
-        /// Bits per entry (1, 2, 4, 8, or 16).
-        bits_per_entry: u8,
-        /// Packed block indices into section-local palette. 4096 entries.
+        /// Packed block indices into section-local palette (width derived from `palette.len()`).
         block_data: Box<[u64]>,
         /// Biome data for this section.
         biomes: PersistentBiomeData,
@@ -428,9 +554,7 @@ pub enum PersistentBiomeData {
     Heterogeneous {
         /// Section-local palette: indices into chunk's `biomes` palette.
         palette: Vec<u16>,
-        /// Bits per entry (1, 2, 4, 8, or 16).
-        bits_per_entry: u8,
-        /// Packed biome indices into section-local palette.
+        /// Packed biome indices into section-local palette (width derived from `palette.len()`).
         biome_data: Box<[u64]>,
     },
 }
@@ -454,11 +578,11 @@ pub struct PersistentBlockEntity {
     pub nbt_data: Vec<u8>,
 }
 
-/// An entity stored with a chunk.
+/// A serialized entity record used by entity columns, proto chunks, and player payloads.
 ///
-/// Unlike vanilla which stores entities in separate region files,
-/// Steel stores entities inline with chunk data for simplicity.
-/// Base entity fields are stored directly; type-specific data is in `nbt_data`.
+/// Structural identity and location stay typed; base entity fields and type-specific data
+/// live as keyed vanilla NBT inside `nbt_data` so new entity fields do not break binary
+/// chunk, entity, or player schemas.
 #[derive(Debug, Clone, SchemaWrite, SchemaRead)]
 pub struct PersistentEntity {
     /// Entity type identifier (e.g., "minecraft:item").
@@ -467,45 +591,7 @@ pub struct PersistentEntity {
     pub uuid: [u8; 16],
     /// Position (x, y, z) in absolute world coordinates.
     pub pos: [f64; 3],
-    /// Velocity (x, y, z) in blocks per tick.
-    pub motion: [f64; 3],
-    /// Rotation (yaw, pitch) in degrees.
-    pub rotation: [f32; 2],
-    /// Accumulated vanilla fall distance.
-    pub fall_distance: f64,
-    /// Remaining fire duration, in ticks.
-    pub remaining_fire_ticks: i32,
-    /// Synchronized vanilla `TicksFrozen`.
-    pub ticks_frozen: i32,
-    /// Whether the entity is currently standing in powder snow.
-    pub is_in_powder_snow: bool,
-    /// Whether the entity was standing in powder snow last tick.
-    pub was_in_powder_snow: bool,
-    /// Whether the entity renders as on fire regardless of actual fire ticks.
-    pub has_visual_fire: bool,
-    /// Whether entity is on ground.
-    pub on_ground: bool,
-    /// Shared vanilla `NoGravity` flag.
-    pub no_gravity: bool,
-    /// Shared vanilla `Invulnerable` flag.
-    pub invulnerable: bool,
-    /// Synchronized vanilla `Air` value.
-    pub air_supply: i32,
-    /// Vanilla dimension-change portal cooldown.
-    pub portal_cooldown: i32,
-    /// Optional vanilla custom name stored as a root compound containing `CustomName`.
-    pub custom_name_nbt: Vec<u8>,
-    /// Synchronized vanilla custom-name visibility flag.
-    pub custom_name_visible: bool,
-    /// Synchronized vanilla silent flag.
-    pub silent: bool,
-    /// Server-owned vanilla glowing tag.
-    pub glowing: bool,
-    /// Vanilla scoreboard tags.
-    pub tags: Vec<String>,
-    /// Vanilla custom data compound.
-    pub custom_data_nbt: Vec<u8>,
-    /// Type-specific NBT data from `save_additional`.
+    /// Keyed entity NBT (vanilla base entity fields plus type-specific `save_additional` data).
     pub nbt_data: Vec<u8>,
     /// Direct passengers nested under this entity.
     pub passengers: Vec<PersistentEntity>,
@@ -545,6 +631,8 @@ pub struct PersistentStructureStart {
     pub chunk_z: i32,
     /// Number of chunks referencing this structure start.
     pub references: i32,
+    /// search that claimed this structure as a map destination
+    pub exploration_claim: Option<ExplorationClaimId>,
     /// The pieces composing this structure.
     pub pieces: Vec<PersistentStructurePiece>,
 }
@@ -1223,69 +1311,45 @@ mod tests {
     }
 
     #[test]
-    fn test_chunk_index() {
-        assert_eq!(RegionHeader::chunk_index(0, 0), 0);
-        assert_eq!(RegionHeader::chunk_index(31, 0), 31);
-        assert_eq!(RegionHeader::chunk_index(0, 1), 32);
-        assert_eq!(RegionHeader::chunk_index(31, 31), 1023);
-    }
-
-    #[test]
-    fn test_chunk_entry_roundtrip() {
-        let entry = ChunkEntry::new(42, 12345, ChunkStatus::Full);
+    fn test_region_entry_roundtrip() {
+        let entry = RegionEntry::new(
+            42,
+            MAX_CHUNK_SIZE,
+            RegionEntry::chunk_flags(ChunkStatus::Full, true),
+        )
+        .expect("maximum payload size should fit");
         let bytes = entry.to_bytes();
-        let decoded = ChunkEntry::from_bytes(bytes).expect("serialized entry should decode");
-        assert_eq!(entry.sector_offset, decoded.sector_offset);
-        assert_eq!(entry.size_bytes, decoded.size_bytes);
-        assert_eq!(entry.status, decoded.status);
+        let decoded = RegionEntry::from_bytes(bytes);
+        assert_eq!(entry, decoded);
+        assert_eq!(decoded.chunk_status(), Some(ChunkStatus::Full));
+        assert!(decoded.has_structures());
     }
 
     #[test]
-    fn test_chunk_entry_empty() {
-        let entry = ChunkEntry::default();
-        assert!(!entry.exists());
-        assert_eq!(entry.sector_count(), 0);
+    fn region_entry_rejects_size_above_u24_limit() {
+        let error = RegionEntry::new(FIRST_DATA_SECTOR, MAX_CHUNK_SIZE + 1, 0)
+            .expect_err("oversized payload cannot be represented in the location table");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     }
 
     #[test]
-    fn test_sector_count() {
-        // Empty
-        assert_eq!(ChunkEntry::new(1, 0, ChunkStatus::Full).sector_count(), 0);
-        // Exactly one sector
-        assert_eq!(
-            ChunkEntry::new(1, 4096, ChunkStatus::Full).sector_count(),
-            1
-        );
-        // Just over one sector
-        assert_eq!(
-            ChunkEntry::new(1, 4097, ChunkStatus::Full).sector_count(),
-            2
-        );
-        // Multiple sectors
-        assert_eq!(
-            ChunkEntry::new(1, 12000, ChunkStatus::Full).sector_count(),
-            3
-        );
-    }
+    fn free_sector_search_reuses_gaps_and_freed_sectors() {
+        const GAP: u32 = 5;
+        let first_entry = RegionEntry::new(FIRST_DATA_SECTOR, SECTOR_SIZE + 1, 0)
+            .expect("first entry size should fit");
+        let gap_start = FIRST_DATA_SECTOR + 2;
+        let last_entry =
+            RegionEntry::new(gap_start + GAP, SECTOR_SIZE, 0).expect("last entry size should fit");
 
-    #[test]
-    fn test_find_free_sectors_empty() {
-        let header = RegionHeader::new();
-        // Should return first data sector
-        assert_eq!(header.find_free_sectors(1), FIRST_DATA_SECTOR);
-    }
+        let mut table = RegionTable::new();
+        assert_eq!(table.find_free_sectors(1), Some(FIRST_DATA_SECTOR));
 
-    #[test]
-    fn test_find_free_sectors_gap() {
-        let mut header = RegionHeader::new();
-        // Chunk at sector 3-4 (2 sectors)
-        header.entries[0] = ChunkEntry::new(3, 8000, ChunkStatus::Full);
-        // Chunk at sector 10-11 (2 sectors)
-        header.entries[1] = ChunkEntry::new(10, 8000, ChunkStatus::Full);
+        table.entries[0] = first_entry;
+        table.entries[1] = last_entry;
+        assert_eq!(table.find_free_sectors(GAP), Some(gap_start));
+        assert_eq!(table.find_free_sectors(GAP + 1), last_entry.end_sector());
 
-        // Should find gap at sector 5-9
-        assert_eq!(header.find_free_sectors(3), 5);
-        // Needs more than gap, append at end
-        assert_eq!(header.find_free_sectors(6), 12);
+        table.entries[1] = RegionEntry::empty();
+        assert_eq!(table.find_free_sectors(GAP + 1), Some(gap_start));
     }
 }
