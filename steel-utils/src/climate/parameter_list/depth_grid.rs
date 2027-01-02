@@ -58,11 +58,13 @@ impl DepthGrid {
     pub(super) fn new<T>(values: &[(ParameterPoint, T)], root: &RTreeNode) -> Option<Self> {
         if values.len() >= usize::from(MISSING_RANK)
             || values.iter().any(|(point, _)| {
-                point.parameter_space().iter().any(|range| {
-                    range.min > range.max
-                        || i16::try_from(range.min).is_err()
-                        || i16::try_from(range.max).is_err()
-                })
+                // The tree adds a constant to every distance only while all offsets are zero.
+                point.offset != 0
+                    || point.parameter_space().iter().any(|range| {
+                        range.min > range.max
+                            || i16::try_from(range.min).is_err()
+                            || i16::try_from(range.max).is_err()
+                    })
             })
         {
             return None;
@@ -103,20 +105,18 @@ impl DepthGrid {
                 continue;
             };
 
-            if point.offset != 0 {
-                return None;
-            }
-
             covered_leaves.push((rank as u16, group));
             for (boundaries, range) in boundaries.iter_mut().zip(Self::projected_bounds(point)) {
-                let end_exclusive = range.max + 1;
-                boundaries.extend([range.min, end_exclusive]);
+                boundaries.extend([range.min, range.max]);
             }
         }
 
         for points in &mut boundaries {
             points.sort_unstable();
             points.dedup();
+            if points.len() < 2 {
+                return None;
+            }
         }
 
         let lengths: [usize; PROJECTED_AXIS_COUNT] =
@@ -135,9 +135,8 @@ impl DepthGrid {
             let ranges: [Range<usize>; PROJECTED_AXIS_COUNT] = array::try_from_fn(|axis| {
                 let points = &boundaries[axis];
                 let lower = bounds[axis].min;
-                let upper_exclusive = bounds[axis].max + 1;
                 let start = points.binary_search(&lower).ok()?;
-                let end = points.binary_search(&upper_exclusive).ok()?;
+                let end = points.binary_search(&bounds[axis].max).ok()?;
 
                 Some(start..end)
             })?;

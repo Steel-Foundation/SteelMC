@@ -2,12 +2,11 @@ use std::io::{Cursor, Result as IoResult};
 
 use simdnbt::owned::NbtCompound;
 
-use steel_utils::nbt::NbtNumeric;
 use steel_utils::serial::{ReadFrom, WriteTo};
 use steel_utils::{DowncastType, DowncastTypeKey, RgbColor};
 
 use crate::particle_type::ParticleOptions;
-use crate::particle_type::options::parse_rgb_color;
+use crate::particle_type::options::{combine_fields, parse_float, parse_rgb_color};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpellParticleOption {
@@ -48,11 +47,9 @@ impl ParticleOptions for SpellParticleOption {
     }
 
     fn from_nbt(nbt: &NbtCompound) -> Result<Self, String> {
-        let color = nbt.get("color").map_or(Ok(-1), parse_rgb_color)?;
-        let power = nbt.get("power").map_or(Ok(1.0), |tag| {
-            tag.codec_f32()
-                .ok_or_else(|| "'power' value is not a number".to_owned())
-        })?;
+        let color = nbt.get("color").map_or(Ok(-1), parse_rgb_color);
+        let power = nbt.get("power").map_or(Ok(1.0), parse_float);
+        let (color, power) = combine_fields(color, power)?;
 
         Ok(Self::new(RgbColor::new(color), power))
     }

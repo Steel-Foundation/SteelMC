@@ -3,8 +3,7 @@
 //! This module provides the integration between extracted vanilla worldgen data
 //! and the world generation pipeline.
 
-use std::ops::Range;
-
+pub(crate) mod biome_zoom;
 /// World-carving: runtime context + carver implementations.
 pub mod carver;
 #[cfg(test)]
@@ -30,17 +29,6 @@ pub use region::WorldGenRegion;
 #[cfg(feature = "benchmark-support")]
 pub use spawn::fixture as spawn_benchmark_support;
 
-/// Material ore values are contiguous within each vertical column.
-const fn material_ore_vein_column_range(
-    local_x: usize,
-    local_z: usize,
-    column_value_count: usize,
-) -> Range<usize> {
-    let start = (local_x * 16 + local_z) * column_value_count;
-    start..start + column_value_count
-}
-
-/// Compatibility path for the per-chunk carving bitset.
 /// Compatibility path for generator context types.
 pub mod context {
     pub use super::generator::context::*;
@@ -49,10 +37,6 @@ pub mod context {
 /// Compatibility path for concrete generator implementations.
 pub mod generators {
     pub use super::generator::{EmptyChunkGenerator, FlatChunkGenerator, VanillaGenerator};
-
-    pub(crate) mod vanilla {
-        pub(crate) use crate::worldgen::generator::vanilla::*;
-    }
 }
 
 /// Compatibility path for generator factory types.

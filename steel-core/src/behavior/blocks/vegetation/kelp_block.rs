@@ -5,7 +5,7 @@ use rand::Rng;
 use steel_macros::block_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::Direction;
-use steel_registry::fluid::{FluidRef, FluidStateExt};
+use steel_registry::fluid::{FluidState, FluidStateExt};
 use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::{vanilla_blocks, vanilla_items};
@@ -124,7 +124,7 @@ impl BlockBehavior for KelpBlock {
         true
     }
 
-    fn can_place_liquid(&self, _state: BlockStateId, _fluid: FluidRef) -> bool {
+    fn can_place_liquid(&self, _state: BlockStateId, _fluid_state: FluidState) -> bool {
         false
     }
 

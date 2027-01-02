@@ -1,3 +1,5 @@
+use steel_math::chebyshev_distance;
+
 use crate::worldgen::feature::prelude::*;
 use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
@@ -17,7 +19,7 @@ impl FeatureDecorationRunner {
         let platform_origin_chunk_x = SectionPos::block_to_section_coord(PLATFORM_OFFSET_X);
         let platform_origin_chunk_z = SectionPos::block_to_section_coord(PLATFORM_OFFSET_Z);
 
-        if Self::checkerboard_distance(
+        if chebyshev_distance(
             chunk_x,
             chunk_z,
             platform_origin_chunk_x,
@@ -39,7 +41,7 @@ impl FeatureDecorationRunner {
 
         for z in min_z..=min_z + 15 {
             for x in min_x..=min_x + 15 {
-                if Self::checkerboard_distance(platform_origin.x(), platform_origin.z(), x, z)
+                if chebyshev_distance(platform_origin.x(), platform_origin.z(), x, z)
                     <= PLATFORM_RADIUS
                 {
                     let pos = BlockPos::new(x, platform_origin.y(), z);
@@ -54,32 +56,5 @@ impl FeatureDecorationRunner {
         }
 
         true
-    }
-
-    const fn checkerboard_distance(xa: i32, za: i32, xb: i32, zb: i32) -> i32 {
-        let dx = if xa >= xb { xa - xb } else { xb - xa };
-        let dz = if za >= zb { za - zb } else { zb - za };
-        if dx > dz { dx } else { dz }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::FeatureDecorationRunner;
-
-    #[test]
-    fn void_start_platform_checkerboard_distance_matches_vanilla() {
-        assert_eq!(
-            FeatureDecorationRunner::checkerboard_distance(0, 0, 0, 0),
-            0
-        );
-        assert_eq!(
-            FeatureDecorationRunner::checkerboard_distance(0, 0, 1, -1),
-            1
-        );
-        assert_eq!(
-            FeatureDecorationRunner::checkerboard_distance(-2, 3, 4, 1),
-            6
-        );
     }
 }

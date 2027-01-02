@@ -21,7 +21,9 @@ mod perlin_simplex_noise;
 mod preliminary_surface_store;
 mod simplex_noise;
 
-pub use aquifer::{Aquifer, AquiferResult, LazyAquifer, preliminary_surface_level};
+pub use aquifer::{
+    Aquifer, AquiferResult, LazyAquifer, WAY_BELOW_MIN_Y, preliminary_surface_level,
+};
 pub use beardifier::Beardifier;
 pub use blended_noise::BlendedNoise;
 pub use corner_column_store::CornerColumnStore;

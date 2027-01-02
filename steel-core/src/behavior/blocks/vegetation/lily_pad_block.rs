@@ -32,7 +32,7 @@ impl LilyPadBlock {
         let below_fluid = get_fluid_state_from_block(below);
         let above_fluid = get_fluid_state_from_block(world.get_block_state(pos.above()));
 
-        (below_fluid.fluid_id.has_tag(FluidTag::SUPPORTS_LILY_PAD)
+        ((below_fluid.is_source() && below_fluid.fluid_id.has_tag(FluidTag::SUPPORTS_LILY_PAD))
             || below.get_block().has_tag(BlockTag::SUPPORTS_LILY_PAD))
             && above_fluid.is_empty()
     }

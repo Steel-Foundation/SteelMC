@@ -221,7 +221,7 @@ fn generic_shape_update_does_not_schedule_non_source_fluid() {
         .set_value(&BlockStateProperties::LEVEL, 1);
 
     assert!(world.set_block(pos, flowing_water, UpdateFlags::UPDATE_SKIP_ON_PLACE));
-    assert!(!world.has_scheduled_fluid_tick(pos, &vanilla_fluids::FLOWING_WATER));
+    assert!(!world.has_scheduled_fluid_tick(pos, &vanilla_fluids::WATER));
 
     world.execute_neighbor_shape_update(
         Direction::North,
@@ -232,7 +232,7 @@ fn generic_shape_update_does_not_schedule_non_source_fluid() {
         512,
     );
 
-    assert!(!world.has_scheduled_fluid_tick(pos, &vanilla_fluids::FLOWING_WATER));
+    assert!(!world.has_scheduled_fluid_tick(pos, &vanilla_fluids::WATER));
 }
 
 #[test]
@@ -522,7 +522,7 @@ fn set_block_matches_vanilla_update_limit_and_client_publication_gates() {
     // Stop background generation and wait for in-flight setup work before
     // measuring client-visible revisions. Chunk lighting can publish
     // independently of the block updates exercised below.
-    world.chunk_map.stop_generation_refill_loop();
+    world.chunk_map.stop_generation_scheduler();
     world.chunk_map.task_tracker.close();
     world
         .chunk_map
@@ -826,7 +826,7 @@ fn fluid_clip_height_treats_source_and_flowing_variants_as_same_fluid_above() {
 
     let height = World::fluid_clip_height_from_above(
         FluidState::source(&vanilla_fluids::WATER),
-        FluidState::flowing(&vanilla_fluids::FLOWING_WATER, 4, false),
+        FluidState::flowing(&vanilla_fluids::WATER, 4),
     );
 
     assert_eq!(height.to_bits(), 1.0_f64.to_bits());

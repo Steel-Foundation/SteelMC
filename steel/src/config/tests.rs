@@ -72,6 +72,7 @@ fn packaged_config_matches_the_runtime_config_defaults() {
         max_players,
         view_distance,
         simulation_distance,
+        spawn_protection_radius,
         max_chained_neighbor_updates,
         online_mode,
         auth_server,
@@ -100,6 +101,7 @@ fn packaged_config_matches_the_runtime_config_defaults() {
     assert_eq!(max_players, defaults.max_players);
     assert_eq!(view_distance, defaults.view_distance);
     assert_eq!(simulation_distance, defaults.simulation_distance);
+    assert_eq!(spawn_protection_radius, defaults.spawn_protection_radius);
     assert_eq!(
         max_chained_neighbor_updates,
         defaults.max_chained_neighbor_updates

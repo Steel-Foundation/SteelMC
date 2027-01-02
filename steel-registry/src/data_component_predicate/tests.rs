@@ -7,13 +7,15 @@ use steel_utils::hash::{ComponentHasher, HashComponent, HashEntry};
 use super::core::write_registry_id;
 use super::*;
 use crate::data_components::components::OminousBottleAmplifier;
+use crate::data_components::vanilla_components::PotionContents;
 use crate::data_components::vanilla_components::{
     CAN_BREAK, DAMAGE, LOCK, OMINOUS_BOTTLE_AMPLIFIER,
 };
 use crate::data_components::{ComponentData, DataComponentMap};
 use crate::init_vanilla_registry;
 use crate::item_predicate::{AdventureModePredicate, BlockPredicate, LockCode};
-use crate::{RegistryHolderSet, vanilla_blocks, vanilla_items};
+use crate::item_stack::ItemStack;
+use crate::{RegistryHolderSet, vanilla_blocks, vanilla_items, vanilla_potions};
 
 #[test]
 fn vanilla_predicate_types_follow_registry_order() {
@@ -57,6 +59,8 @@ fn every_builtin_predicate_payload_round_trips_persistence_and_network() {
 
     let mut twinkle = NbtCompound::new();
     twinkle.insert("has_twinkle", true);
+    let mut potion = NbtCompound::new();
+    potion.insert("potions", "minecraft:water");
     let samples = [
         ("damage", NbtTag::Compound(NbtCompound::new())),
         ("enchantments", NbtTag::List(NbtList::Compound(Vec::new()))),
@@ -64,7 +68,7 @@ fn every_builtin_predicate_payload_round_trips_persistence_and_network() {
             "stored_enchantments",
             NbtTag::List(NbtList::Compound(Vec::new())),
         ),
-        ("potion_contents", NbtTag::String("minecraft:water".into())),
+        ("potion_contents", NbtTag::Compound(potion)),
         ("custom_data", NbtTag::String("{}".into())),
         ("container", NbtTag::Compound(NbtCompound::new())),
         ("bundle_contents", NbtTag::Compound(NbtCompound::new())),
@@ -113,6 +117,40 @@ fn every_builtin_predicate_payload_round_trips_persistence_and_network() {
             .expect("predicate matcher network codec should decode"),
         matchers
     );
+}
+
+#[test]
+fn potions_predicate_matches_the_potion_and_its_effects() {
+    init_vanilla_registry();
+
+    let mut speed = NbtCompound::new();
+    speed.insert("minecraft:speed", NbtCompound::new());
+    let mut effects = NbtCompound::new();
+    effects.insert("contains", NbtList::Compound(vec![speed]));
+    let mut tag = NbtCompound::new();
+    tag.insert("potions", "minecraft:swiftness");
+    tag.insert("effects", effects);
+    let predicate = PotionsPredicate::from_nbt_value(&NbtTag::Compound(tag))
+        .expect("potions predicate should decode");
+
+    let swiftness =
+        || PotionContents::create_item_stack(&vanilla_items::POTION, &vanilla_potions::SWIFTNESS);
+    assert!(predicate.matches(&swiftness()));
+    assert!(!predicate.matches(&PotionContents::create_item_stack(
+        &vanilla_items::POTION,
+        &vanilla_potions::WATER,
+    )));
+    assert!(!predicate.matches(&ItemStack::new(&vanilla_items::DIAMOND)));
+
+    let mut strength = NbtCompound::new();
+    strength.insert("minecraft:strength", NbtCompound::new());
+    let mut effects = NbtCompound::new();
+    effects.insert("contains", NbtList::Compound(vec![strength]));
+    let mut tag = NbtCompound::new();
+    tag.insert("effects", effects);
+    let effects_only = PotionsPredicate::from_nbt_value(&NbtTag::Compound(tag))
+        .expect("effects-only potions predicate should decode");
+    assert!(!effects_only.matches(&swiftness()));
 }
 
 #[test]
@@ -193,6 +231,59 @@ fn boolean_predicate_fields_hash_as_codec_booleans() {
         predicate.compute_hash(),
         predicate.to_nbt_value().compute_hash(),
         "Codec.BOOL and an NBT byte intentionally have different HashOps tags"
+    );
+}
+
+#[test]
+fn potion_effect_predicate_hashes_nested_codec_booleans() {
+    init_vanilla_registry();
+    let mut instance = NbtCompound::new();
+    instance.insert("amplifier", 1_i32);
+    instance.insert("ambient", false);
+    instance.insert("visible", true);
+    let mut speed = NbtCompound::new();
+    speed.insert("minecraft:speed", instance);
+    let mut effects = NbtCompound::new();
+    effects.insert("contains", NbtList::Compound(vec![speed]));
+    let mut tag = NbtCompound::new();
+    tag.insert("effects", effects);
+    tag.insert("potions", "minecraft:swiftness");
+    let predicate = PotionsPredicate::from_nbt_value(&NbtTag::Compound(tag))
+        .expect("potion predicate should decode");
+
+    let mut instance_entries = Vec::new();
+    push_hash_entry(&mut instance_entries, "amplifier", &1_i32);
+    push_hash_entry(&mut instance_entries, "ambient", &false);
+    push_hash_entry(&mut instance_entries, "visible", &true);
+    let mut instance_hash = ComponentHasher::new();
+    hash_entries(&mut instance_hash, &mut instance_entries);
+
+    let mut effect_entries = Vec::new();
+    crate::item_predicate::push_prehashed_entry(
+        &mut effect_entries,
+        "minecraft:speed",
+        instance_hash,
+    );
+    let mut effect_hash = ComponentHasher::new();
+    hash_entries(&mut effect_hash, &mut effect_entries);
+    let mut contains_hash = ComponentHasher::new();
+    contains_hash.start_list();
+    contains_hash.put_raw_bytes(&(effect_hash.finish() as u32).to_le_bytes());
+    contains_hash.end_list();
+    let mut collection_entries = Vec::new();
+    crate::item_predicate::push_prehashed_entry(&mut collection_entries, "contains", contains_hash);
+    let mut collection_hash = ComponentHasher::new();
+    hash_entries(&mut collection_hash, &mut collection_entries);
+
+    let mut entries = Vec::new();
+    push_hash_entry(&mut entries, "potions", "minecraft:swiftness");
+    crate::item_predicate::push_prehashed_entry(&mut entries, "effects", collection_hash);
+    let mut expected = ComponentHasher::new();
+    hash_entries(&mut expected, &mut entries);
+    assert_eq!(predicate.compute_hash(), expected.finish());
+    assert_ne!(
+        predicate.compute_hash(),
+        predicate.to_nbt_value().compute_hash()
     );
 }
 

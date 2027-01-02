@@ -1,6 +1,6 @@
 //! Player profiles known to this server.
 
-use chrono::{Months, Utc};
+use jiff::{Timestamp, ToSpan, tz::TimeZone};
 use uuid::Uuid;
 
 pub(crate) const GAME_PROFILE_CACHE_LIMIT: usize = 1_000;
@@ -20,15 +20,17 @@ impl KnownPlayer {
     /// vanilla's locale-formatted date, while retaining its one-month lifetime.
     #[must_use]
     pub fn new(uuid: Uuid, last_known_name: impl Into<String>) -> Self {
-        let now = Utc::now();
-        let Some(expiration) = now.checked_add_months(Months::new(1)) else {
-            unreachable!("current UTC time plus one month must fit chrono's date range");
-        };
         Self {
             uuid,
             last_known_name: last_known_name.into(),
-            expires_at_millis: expiration.timestamp_millis(),
+            expires_at_millis: Self::expiration(Timestamp::now()).as_millisecond(),
         }
+    }
+
+    fn expiration(now: Timestamp) -> Timestamp {
+        now.to_zoned_datetime(TimeZone::UTC)
+            .saturating_add(1.month())
+            .timestamp()
     }
 
     pub(crate) fn with_expiration(
@@ -172,10 +174,17 @@ pub(crate) enum KnownPlayerNameLookup {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{Months, Utc};
+    use jiff::Timestamp;
     use uuid::Uuid;
 
     use super::{KnownPlayer, KnownPlayers};
+
+    #[test]
+    fn expiration_clamps_to_the_end_of_a_shorter_month() {
+        let now = "2028-01-31T12:34:56.789Z".parse().expect("valid timestamp");
+        let expected: Timestamp = "2028-02-29T12:34:56.789Z".parse().expect("valid timestamp");
+        assert_eq!(KnownPlayer::expiration(now), expected);
+    }
 
     #[test]
     fn record_updates_an_existing_uuid_name() {
@@ -214,11 +223,7 @@ mod tests {
     #[test]
     fn record_renews_an_unchanged_identity() {
         let uuid = Uuid::from_u128(1);
-        let old_expiration = Utc::now()
-            .checked_add_months(Months::new(1))
-            .expect("test timestamp plus one month should fit")
-            .timestamp_millis()
-            - 1;
+        let old_expiration = KnownPlayer::expiration(Timestamp::now()).as_millisecond() - 1;
         let mut players = KnownPlayers::from_entries([KnownPlayer::with_expiration(
             uuid,
             "Steve",

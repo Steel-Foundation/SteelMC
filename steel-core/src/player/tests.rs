@@ -49,7 +49,8 @@ use crate::behavior::{InteractionResult, init_behaviors};
 use crate::chunk_saver::PersistentEntity;
 use crate::entity::prelude::*;
 use crate::entity::{
-    ActiveMobEffect, DEFAULT_MAX_AIR_SUPPLY, Entity, EntitySyncedData, SharedEntity,
+    ActiveMobEffect, Entity, EntitySyncedData, InsideBlockEffectCollector, InsideBlockEffectType,
+    SharedEntity,
     damage::DamageSource,
     entities::{EndermiteEntity, ItemEntity, PigEntity},
     next_entity_id,
@@ -243,17 +244,18 @@ fn removed_entity_ids(packet: &EncodedPacket) -> Vec<i32> {
     entity_ids
 }
 
+fn sound_packet_payload(packet: &EncodedPacket) -> Option<Cursor<&[u8]>> {
+    let mut cursor = Cursor::new(packet.encoded_data.as_slice());
+    VarInt::read(&mut cursor).ok()?;
+
+    (VarInt::read(&mut cursor).ok()?.0 == C_SOUND).then_some(cursor)
+}
+
 fn sound_packet_ids(packets: &[EncodedPacket]) -> Vec<i32> {
     packets
         .iter()
-        .filter_map(|packet| {
-            let mut cursor = Cursor::new(packet.encoded_data.as_slice());
-            VarInt::read(&mut cursor).ok()?;
-            if VarInt::read(&mut cursor).ok()?.0 != C_SOUND {
-                return None;
-            }
-            Some(VarInt::read(&mut cursor).ok()?.0)
-        })
+        .filter_map(sound_packet_payload)
+        .filter_map(|mut cursor| VarInt::read(&mut cursor).ok().map(|id| id.0))
         .collect()
 }
 
@@ -345,25 +347,6 @@ fn test_persistent_entity(
         entity_type,
         uuid,
         pos: [4.0, 65.0, 6.0],
-        motion: [0.0, 0.0, 0.0],
-        rotation: [0.0, 0.0],
-        fall_distance: 0.0,
-        remaining_fire_ticks: 0,
-        ticks_frozen: 0,
-        is_in_powder_snow: false,
-        was_in_powder_snow: false,
-        has_visual_fire: false,
-        on_ground: true,
-        no_gravity: false,
-        invulnerable: false,
-        air_supply: DEFAULT_MAX_AIR_SUPPLY,
-        portal_cooldown: 0,
-        custom_name_nbt: Vec::new(),
-        custom_name_visible: false,
-        silent: false,
-        glowing: false,
-        tags: Vec::new(),
-        custom_data_nbt: Vec::new(),
         nbt_data: Vec::new(),
         passengers: Vec::new(),
     }
@@ -1857,9 +1840,9 @@ fn drinking_honey_bottle_from_full_inventory_drops_the_remainder_through_the_tic
         inventory.set_selected_item(ItemStack::with_count(&vanilla_items::HONEY_BOTTLE, 5));
     }
 
-    player.start_using_item(InteractionHand::MainHand);
+    player.living().start_using_item(InteractionHand::MainHand);
     for _ in 0..40 {
-        player.tick_active_item_use();
+        player.living().updating_using_item();
     }
 
     let hand_item = player
@@ -1879,6 +1862,117 @@ fn drinking_honey_bottle_from_full_inventory_drops_the_remainder_through_the_tic
         panic!("dropped entity should retain its concrete item type");
     };
     assert!(item.item().is(&vanilla_items::GLASS_BOTTLE));
+}
+
+#[test]
+fn consuming_adopts_replaced_stack_of_the_same_item() {
+    init_vanilla_registry();
+    init_behaviors();
+    let world_fixture = fresh_loaded_test_world("consume_replaced_item");
+    let player = test_player(Arc::clone(&world_fixture.world));
+    let living = player.living();
+    player
+        .inventory
+        .lock()
+        .set_selected_item(ItemStack::new(&vanilla_items::HONEY_BOTTLE));
+    living.start_using_item(InteractionHand::MainHand);
+    player
+        .inventory
+        .lock()
+        .set_selected_item(ItemStack::with_count(&vanilla_items::HONEY_BOTTLE, 2));
+    let duration = living.living_base().use_item_remaining();
+    for _ in 0..duration {
+        living.updating_using_item();
+    }
+
+    let inventory = player.inventory.lock();
+    let held = inventory.get_item_in_hand(InteractionHand::MainHand);
+    assert!(held.is(&vanilla_items::HONEY_BOTTLE));
+    assert_eq!(held.count(), 1);
+    assert!(!living.is_using_item());
+}
+
+#[test]
+fn releasing_a_bow_adopts_the_replacement_held_stack() {
+    init_vanilla_registry();
+    init_behaviors();
+    let world_fixture = fresh_loaded_test_world("release_replaced_bow");
+    let player = test_player(Arc::clone(&world_fixture.world));
+    let living = player.living();
+    {
+        let mut inventory = player.inventory.lock();
+        inventory.set_selected_item(ItemStack::new(&vanilla_items::BOW));
+        inventory.set_offhand_item(ItemStack::new(&vanilla_items::ARROW));
+    }
+    living.start_using_item(InteractionHand::MainHand);
+    for _ in 0..steel_utils::TICKS_PER_SECOND {
+        living.updating_using_item();
+    }
+    player
+        .inventory
+        .lock()
+        .set_selected_item(ItemStack::new(&vanilla_items::BOW));
+    living.release_using_item();
+
+    let inventory = player.inventory.lock();
+    let held = inventory.get_item_in_hand(InteractionHand::MainHand);
+    assert_eq!(held.get_damage_value(), 1);
+    assert!(
+        inventory
+            .get_item_in_hand(InteractionHand::OffHand)
+            .is_empty()
+    );
+    assert!(!living.is_using_item());
+}
+
+#[test]
+fn potion_effect_keeps_its_full_duration_on_the_tick_it_is_applied() {
+    use steel_registry::data_components::components::PotionContents;
+    use steel_registry::vanilla_potions;
+
+    init_vanilla_registry();
+    init_behaviors();
+    let fixture = fresh_loaded_test_world("potion_effect_duration_on_finish");
+    let player = test_player(Arc::clone(&fixture.world));
+    let living = player.living();
+    let potion = &vanilla_potions::SWIFTNESS;
+    player
+        .inventory
+        .lock()
+        .set_selected_item(PotionContents::create_item_stack(
+            &vanilla_items::POTION,
+            potion,
+        ));
+    living.start_using_item(InteractionHand::MainHand);
+    for _ in 1..living.living_base().use_item_remaining() {
+        living.updating_using_item();
+    }
+
+    let remaining = || {
+        living
+            .mob_effect(vanilla_mob_effects::SPEED)
+            .map(|effect| effect.duration())
+    };
+    player.tick();
+    assert_eq!(remaining(), Some(potion.effects[0].duration));
+    player.tick();
+    assert_eq!(remaining(), Some(potion.effects[0].duration - 1));
+}
+
+#[test]
+fn powder_snow_extinguishes_a_burning_entity_without_freezing_it() {
+    init_vanilla_registry();
+    let world_fixture = fresh_test_world("powder_snow_extinguishes_burning_entity");
+    let player = test_player(Arc::clone(&world_fixture.world));
+    player.set_remaining_fire_ticks(steel_utils::TICKS_PER_SECOND);
+    assert!(player.is_on_fire());
+    let mut effects = InsideBlockEffectCollector::new();
+    effects.apply(InsideBlockEffectType::Freeze);
+    effects.apply(InsideBlockEffectType::Extinguish);
+    effects.apply_and_clear(player.as_ref());
+
+    assert!(!player.is_on_fire());
+    assert_eq!(player.ticks_frozen(), 0);
 }
 
 #[test]
@@ -2056,11 +2150,11 @@ fn mace_landing_burst_waits_for_a_landing_with_fall_distance() {
     let pos = BlockPos::new(0, 63, 0);
     player.set_spawn_extra_particles_on_fall(true);
 
-    Arc::clone(&entity).check_fall_damage(0.0, true, state, pos, world);
+    Arc::clone(&entity).check_fall_damage(true, state, pos, world);
     assert!(player.spawn_extra_particles_on_fall());
 
     player.set_fall_distance(3.0);
-    Arc::clone(&entity).check_fall_damage(0.0, true, state, pos, world);
+    Arc::clone(&entity).check_fall_damage(true, state, pos, world);
     assert!(!player.spawn_extra_particles_on_fall());
 }
 
@@ -2384,4 +2478,5 @@ fn grounded_sword_attack_sweeps_nearby_entities_within_three_blocks() {
     );
 }
 
+mod pick_item;
 mod spear;

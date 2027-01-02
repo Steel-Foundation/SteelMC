@@ -9,9 +9,12 @@ use super::{
 use crate::behavior::ITEM_BEHAVIORS;
 use crate::entity::blocks_attacks;
 use crate::entity::prelude::*;
+use crate::inventory::equipment::EntityEquipment as _;
 use crate::player::Player;
 
 const PARTIAL_BLOCK_KNOCKBACK: f64 = 0.5;
+/// Damage assumed when checking whether a hit without damage would be blocked.
+const HARMLESS_HIT_BLOCKING_DAMAGE: f32 = 1.0;
 
 impl Living<'_> {
     /// Returns the blocking item once its use delay has elapsed.
@@ -20,40 +23,29 @@ impl Living<'_> {
         if !self.is_using_item() {
             return None;
         }
-        let active = self.living_base().active_item_use()?;
-        let mut blocking_item = None;
-        self.with_equipment_slot(active.hand().into(), &mut |item| {
-            if item.item() == active.item()
-                && let Some(blocks_attacks) = item.get(BLOCKS_ATTACKS)
-            {
-                blocking_item = Some((item.clone(), blocks_attacks.block_delay_ticks()));
-            }
-        });
-        let (item, block_delay_ticks) = blocking_item?;
+        let use_item = self.living_base().use_item();
+        let blocks_attacks = use_item.get(BLOCKS_ATTACKS)?;
         let duration = ITEM_BEHAVIORS
-            .get_behavior(item.item())
-            .get_use_duration(&item, self);
-        (duration - active.remaining_ticks() >= block_delay_ticks).then_some((active.hand(), item))
+            .get_behavior(use_item.item())
+            .get_use_duration(&use_item, self);
+        let elapsed_ticks = duration - self.living_base().use_item_remaining();
+        (elapsed_ticks >= blocks_attacks.block_delay_ticks())
+            .then_some((self.get_used_item_hand(), use_item))
     }
 
-    /// Reduces incoming damage with the active blocking item.
+    /// Returns the damage stopped by the active blocking item, or `None` if it does not block.
+    ///
+    /// A harmless hit that still knocks players back can be blocked for zero damage.
     pub(super) fn apply_item_blocking(
         &self,
         world: &World,
         source: &DamageSource,
         damage: f32,
-    ) -> f32 {
-        if damage <= 0.0 {
-            return 0.0;
-        }
-        let Some((hand, blocking_with)) = self.item_blocking_with() else {
-            return 0.0;
-        };
-        let Some(blocks_attacks) = blocking_with.get(BLOCKS_ATTACKS) else {
-            return 0.0;
-        };
+    ) -> Option<f32> {
+        let (hand, blocking_with) = self.item_blocking_with()?;
+        let blocks_attacks = blocking_with.get(BLOCKS_ATTACKS)?;
         if blocks_attacks.is_bypassed_by(source.damage_type) {
-            return 0.0;
+            return None;
         }
         if source.direct_entity().is_some_and(|entity| {
             entity.is_type::<AbstractArrowLayer>()
@@ -63,7 +55,7 @@ impl Living<'_> {
                         .is_some_and(|arrow| *arrow.pierce_level.get() > 0)
                 })
         }) {
-            return 0.0;
+            return None;
         }
 
         let angle = source
@@ -76,6 +68,13 @@ impl Living<'_> {
                 vector::normalize(horizontal).dot(view).acos()
             });
 
+        if damage <= 0.0 {
+            return blocks_attacks
+                .resolve_blocked_damage(source.damage_type, HARMLESS_HIT_BLOCKING_DAMAGE, angle)
+                .filter(|_| source.knocks_back_players_without_damage())
+                .map(|_| 0.0);
+        }
+
         let damage_blocked =
             blocks_attacks.resolve_blocked_damage(source.damage_type, damage, angle);
         blocks_attacks::hurt_blocking_item(
@@ -83,9 +82,9 @@ impl Living<'_> {
             &blocking_with,
             self,
             hand,
-            damage_blocked,
+            damage_blocked.unwrap_or(0.0),
         );
-        if damage_blocked > 0.0
+        if let Some(damage_blocked) = damage_blocked
             && !source.is(vanilla_damage_type_tags::DamageTypeTag::IS_PROJECTILE)
             && let Some(attacker) = source
                 .direct_entity()
@@ -102,12 +101,8 @@ impl Living<'_> {
         if self.is_spectator() {
             return 0.0;
         }
-        let active = self
-            .living_base()
-            .active_item_use()
-            .filter(|_| self.is_using_item());
-        if let Some(active) = active
-            && (active.hand() != InteractionHand::MainHand
+        if self.is_using_item()
+            && (self.get_used_item_hand() != InteractionHand::MainHand
                 || self.cast::<Player>().is_some_and(|player| {
                     !player
                         .inventory
@@ -117,10 +112,11 @@ impl Living<'_> {
         {
             return 0.0;
         }
+        let use_item = self.living_base().use_item();
         let mut seconds = 0.0;
         self.with_weapon_item(&mut |item| {
             seconds = item
-                .filter(|item| active.is_none_or(|active| active.item() == item.item()))
+                .filter(|item| !self.is_using_item() || ItemStack::is_same_item(item, &use_item))
                 .and_then(ItemStack::get_weapon)
                 .map_or(0.0, |weapon| weapon.disable_blocking_for_seconds);
         });

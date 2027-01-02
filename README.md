@@ -32,7 +32,7 @@
 ## What is SteelMC?
 
 SteelMC is an independent implementation of the Minecraft Java Edition server. It
-tracks the latest Java Edition release and currently targets **Minecraft 26.3**.
+tracks the latest Java Edition release and currently targets **Minecraft 26.4.1**.
 
 The goal is to match vanilla behavior while making better use of modern multicore
 hardware. Gameplay updates remain synchronous, while chunk generation, lighting,
@@ -136,6 +136,11 @@ every line they submit. Fully autonomous pull requests are not accepted.
 
 For an easy entry into SteelMC as a new contributor, you can check out issues with the tag `good first issue`, or our [tracker](https://steelmc.dev/tracker/) of unimplemented content,
 which is always a good first start.
+
+> [!IMPORTANT]
+> Pull requests are reviewed by an AI bot, [Greptile](https://www.greptile.com/), as soon as they are opened.
+> This does not replace human review: every pull request is still reviewed by two humans.
+> If you would rather not have an AI review, tick **Skip Greptile review** in the pull request template before opening yours.
 
 ## Community
 

@@ -216,9 +216,11 @@ impl Player {
             self.living().set_sprinting(false);
         }
 
-        if entity.entity_type() == &vanilla_entities::PLAYER
-            && entity.hurt_marked()
-            && let Some(player) = self.get_world().players.get_by_entity_id(entity.id())
+        let controller_id = entity
+            .controlling_passenger()
+            .map_or_else(|| entity.id(), |passenger| passenger.id());
+        if entity.hurt_marked()
+            && let Some(player) = self.get_world().players.get_by_entity_id(controller_id)
         {
             let velocity = entity.velocity();
             player.send_packet(CSetEntityMotion::new(entity.id(), velocity));
@@ -426,7 +428,7 @@ impl Player {
             enchantment_helper::modify_damage(&weapon, &enchantment_context, base_damage)
                 - base_damage;
         // A charge with the actively used item is not scaled by attack strength.
-        if self.active_item_use_hand() != Some(hand) {
+        if self.living().active_item_use_hand() != Some(hand) {
             let attack_strength_scale = self.attack_strength_scale(0.5);
             magic_boost *= attack_strength_scale;
             base_damage *= Self::base_damage_scale_factor(attack_strength_scale);
@@ -845,6 +847,9 @@ impl Player {
         }
 
         let inventory_access = InventoryAccess::new(Arc::clone(&self.inventory), hand);
+        if inventory_access.with_item(|item| self.is_item_on_cooldown(item)) {
+            return InteractionResult::Pass;
+        }
         let original_count = inventory_access.with_item(|item| item.count);
         let result = entity.interact(self, hand, location);
 

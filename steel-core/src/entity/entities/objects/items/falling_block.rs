@@ -317,7 +317,10 @@ impl FallingBlockEntity {
         let placed_state = if carried_state
             .try_get_value(&BlockStateProperties::WATERLOGGED)
             .is_some()
-            && world.get_block_state(pos).get_fluid_state().fluid_id == &vanilla_fluids::WATER
+            && world
+                .get_block_state(pos)
+                .get_fluid_state()
+                .is_source_of_type(&vanilla_fluids::WATER)
         {
             carried_state.set_value(&BlockStateProperties::WATERLOGGED, true)
         } else {
