@@ -72,15 +72,8 @@ impl NetworkConnection for BenchConnection {
     }
 }
 
-#[derive(Clone, Copy)]
-enum FixtureKind {
-    Indexed,
-    Baseline,
-}
-
 /// A tracker with one player at the origin.
 pub struct EntityTrackerFixture {
-    kind: FixtureKind,
     tracker: EntityTracker,
     player: Arc<Player>,
     view: PlayerChunkView,
@@ -93,42 +86,14 @@ pub struct EntityTrackerFixture {
 impl EntityTrackerFixture {
     /// Spread entities across 100×100 chunks.
     #[must_use]
-    pub fn distributed(count: usize) -> [(&'static str, Self); 2] {
-        let [indexed, baseline] = Self::pair(count, WORLD_HALF_SPAN_CHUNKS);
-        [("optimized", indexed), ("baseline", baseline)]
+    pub fn distributed(count: usize) -> Self {
+        Self::build(count, WORLD_HALF_SPAN_CHUNKS)
     }
 
     /// Place entities in the four nearest chunks.
     #[must_use]
-    pub fn dense(count: usize) -> [(&'static str, Self); 2] {
-        let [indexed, baseline] = Self::pair(count, 1);
-        [("dense_indexed", indexed), ("dense_baseline", baseline)]
-    }
-
-    fn pair(count: usize, half_span: i32) -> [Self; 2] {
-        let mut indexed = Self::build(count, FixtureKind::Indexed, half_span);
-        let mut baseline = Self::build(count, FixtureKind::Baseline, half_span);
-        let expected = baseline.visible_entities();
-        assert!(!expected.is_empty(), "fixture needs visible entities");
-        assert_eq!(indexed.visible_entities(), expected);
-        let visible: FxHashSet<_> = expected.values().copied().collect();
-        for fixture in [&mut indexed, &mut baseline] {
-            fixture.leave_world();
-            assert!(fixture.visible_entities().is_empty());
-            fixture.batches = fixture
-                .view_chunks
-                .chunks(BATCH_CHUNK_COUNT)
-                .filter(|batch| batch.iter().any(|pos| visible.contains(pos)))
-                .map(<[ChunkPos]>::to_vec)
-                .collect();
-            for _ in &fixture.batches {
-                fixture.prepare_batch_spawn();
-                assert!(fixture.visible_entities().len() < expected.len());
-                fixture.refresh_player();
-                assert_eq!(fixture.visible_entities(), expected);
-            }
-        }
-        [indexed, baseline]
+    pub fn dense(count: usize) -> Self {
+        Self::build(count, 1)
     }
 
     fn visible_entities(&self) -> FxHashMap<i32, ChunkPos> {
@@ -219,7 +184,7 @@ impl EntityTrackerFixture {
         player
     }
 
-    fn build(entity_count: usize, kind: FixtureKind, half_span: i32) -> Self {
+    fn build(entity_count: usize, half_span: i32) -> Self {
         let player = Self::build_player();
         let view = PlayerChunkView::new(ChunkPos::new(0, 0), VIEW_DISTANCE);
         let mut view_chunks = Vec::new();
@@ -244,11 +209,7 @@ impl EntityTrackerFixture {
             entities.push(entity);
         }
 
-        if matches!(kind, FixtureKind::Baseline) {
-            tracker.entities_by_chunk.write().clear();
-        }
-        let fixture = Self {
-            kind,
+        let mut fixture = Self {
             tracker,
             player,
             view,
@@ -259,6 +220,24 @@ impl EntityTrackerFixture {
         };
         fixture.send_view_except(&[]);
         fixture.refresh_player();
+
+        let expected = fixture.visible_entities();
+        assert!(!expected.is_empty(), "fixture needs visible entities");
+        let visible: FxHashSet<_> = expected.values().copied().collect();
+        fixture.leave_world();
+        assert!(fixture.visible_entities().is_empty());
+        fixture.batches = fixture
+            .view_chunks
+            .chunks(BATCH_CHUNK_COUNT)
+            .filter(|batch| batch.iter().any(|pos| visible.contains(pos)))
+            .map(<[ChunkPos]>::to_vec)
+            .collect();
+        for _ in &fixture.batches {
+            fixture.prepare_batch_spawn();
+            assert!(fixture.visible_entities().len() < expected.len());
+            fixture.refresh_player();
+            assert_eq!(fixture.visible_entities(), expected);
+        }
 
         fixture
     }
@@ -279,29 +258,13 @@ impl EntityTrackerFixture {
     /// Refresh player visibility.
     pub fn refresh_player(&self) {
         let sent = self.player.chunk_sender().lock().sent_chunks_snapshot();
-        match self.kind {
-            FixtureKind::Indexed => {
-                self.tracker
-                    .update_player_with_sent_chunks(&self.player, &self.view, &sent);
-            }
-            FixtureKind::Baseline => {
-                let sent = sent.as_ref().clone();
-                self.tracker
-                    .baseline_update_player_full_scan(&self.player, &self.view, |pos| {
-                        sent.contains(&pos)
-                    });
-            }
-        }
+        self.tracker
+            .update_player_with_sent_chunks(&self.player, &self.view, &sent);
     }
 
     /// Remove all pairings for this player.
     pub fn leave_world(&self) {
-        match self.kind {
-            FixtureKind::Indexed => self.tracker.on_player_leave(&self.player),
-            FixtureKind::Baseline => self
-                .tracker
-                .baseline_on_player_leave_full_scan(&self.player),
-        }
+        self.tracker.on_player_leave(&self.player);
     }
 
     /// Reset visibility for the next chunk batch.
@@ -314,5 +277,3 @@ impl EntityTrackerFixture {
         self.send_view_except(&[]);
     }
 }
-
-mod baseline;

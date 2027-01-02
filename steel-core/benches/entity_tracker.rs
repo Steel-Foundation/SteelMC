@@ -9,44 +9,42 @@ const ENTITY_COUNTS: [usize; 3] = [1_000, 5_000, 10_000];
 fn bench_entity_tracker(c: &mut Criterion) {
     let mut movement = c.benchmark_group("entity_tracker_update_player");
     for count in ENTITY_COUNTS {
-        for (name, fixture) in EntityTrackerFixture::distributed(count) {
-            movement.bench_function(BenchmarkId::new(name, count), |b| {
-                b.iter(|| fixture.refresh_player());
-            });
-        }
-        for (name, fixture) in EntityTrackerFixture::dense(count) {
-            movement.bench_function(BenchmarkId::new(name, count), |b| {
-                b.iter(|| fixture.refresh_player());
-            });
-        }
+        let distributed = EntityTrackerFixture::distributed(count);
+        movement.bench_function(BenchmarkId::new("optimized", count), |b| {
+            b.iter(|| distributed.refresh_player());
+        });
+        drop(distributed);
+
+        let dense = EntityTrackerFixture::dense(count);
+        movement.bench_function(BenchmarkId::new("dense_indexed", count), |b| {
+            b.iter(|| dense.refresh_player());
+        });
     }
     movement.finish();
 
     let mut batch = c.benchmark_group("entity_tracker_chunk_batch");
     for count in ENTITY_COUNTS {
-        for (name, fixture) in EntityTrackerFixture::distributed(count) {
-            batch.bench_function(BenchmarkId::new(name, count), |b| {
-                b.iter_batched(
-                    || fixture.prepare_batch_spawn(),
-                    |()| fixture.refresh_player(),
-                    BatchSize::PerIteration,
-                );
-            });
-        }
+        let fixture = EntityTrackerFixture::distributed(count);
+        batch.bench_function(BenchmarkId::new("optimized", count), |b| {
+            b.iter_batched(
+                || fixture.prepare_batch_spawn(),
+                |()| fixture.refresh_player(),
+                BatchSize::PerIteration,
+            );
+        });
     }
     batch.finish();
 
     let mut leave = c.benchmark_group("entity_tracker_on_player_leave");
     for count in ENTITY_COUNTS {
-        for (name, fixture) in EntityTrackerFixture::distributed(count) {
-            leave.bench_function(BenchmarkId::new(name, count), |b| {
-                b.iter_batched(
-                    || fixture.refresh_player(),
-                    |()| fixture.leave_world(),
-                    BatchSize::PerIteration,
-                );
-            });
-        }
+        let fixture = EntityTrackerFixture::distributed(count);
+        leave.bench_function(BenchmarkId::new("optimized", count), |b| {
+            b.iter_batched(
+                || fixture.refresh_player(),
+                |()| fixture.leave_world(),
+                BatchSize::PerIteration,
+            );
+        });
     }
     leave.finish();
 }
