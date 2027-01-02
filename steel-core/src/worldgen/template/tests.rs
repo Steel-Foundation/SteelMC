@@ -351,11 +351,11 @@ fn state_transforms_follow_vanilla_block_overrides() {
     let jigsaw = |orientation| state(&vanilla_blocks::JIGSAW, &[("orientation", orientation)]);
     assert_eq!(
         transform(
-            jigsaw("down_east"),
-            StructureMirror::None,
+            jigsaw("down_north"),
+            StructureMirror::LeftRight,
             Rotation::Clockwise90
         ),
-        jigsaw("down_south"),
+        jigsaw("down_west"),
     );
 
     // Chorus plants keep their connections for the same reason as fire below.

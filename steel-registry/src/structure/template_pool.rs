@@ -5,24 +5,8 @@
 
 use steel_utils::{Direction, Identifier, Rotation};
 
-/// Orientation of a jigsaw block, encoding both facing direction and up direction.
-///
-/// Vanilla's `FrontAndTop` enum — the orientation block state property.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JigsawOrientation {
-    DownEast,
-    DownNorth,
-    DownSouth,
-    DownWest,
-    UpEast,
-    UpNorth,
-    UpSouth,
-    UpWest,
-    WestUp,
-    EastUp,
-    NorthUp,
-    SouthUp,
-}
+/// Orientation of a jigsaw block, encoding its front and top directions.
+pub use crate::blocks::properties::FrontAndTop as JigsawOrientation;
 
 impl JigsawOrientation {
     /// Parses from the block state property string (e.g., `"up_north"`).

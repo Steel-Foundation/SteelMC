@@ -1,6 +1,8 @@
+use steel_registry::blocks::properties::FrontAndTop;
+
 use super::{
-    BlockPos, BlockPropertyDirection, BlockRef, BlockStateId, BlockTag, Direction, Registry,
-    Rotation, StructureMirror, StructureTemplate, vanilla_blocks,
+    BlockPos, BlockPropertyDirection, BlockRef, BlockStateId, BlockStateProperties, BlockTag,
+    Direction, Registry, Rotation, StructureMirror, StructureTemplate, vanilla_blocks,
 };
 
 impl StructureTemplate {
@@ -22,6 +24,21 @@ impl StructureTemplate {
         if block == &vanilla_blocks::FIRE || block == &vanilla_blocks::CHORUS_PLANT {
             return state;
         }
+        if block == &vanilla_blocks::CRAFTER || block == &vanilla_blocks::JIGSAW {
+            let property = &BlockStateProperties::ORIENTATION;
+            let orientation = registry.blocks.get_property(state, property);
+            let front = Self::mirror_direction(orientation.front_direction(), mirror);
+            let top = Self::mirror_direction(orientation.top_direction(), mirror);
+
+            let Some(mirrored) = FrontAndTop::from_directions(front, top) else {
+                unreachable!("mirrored front and top must form a valid orientation");
+            };
+
+            return registry
+                .blocks
+                .set_property(state, property, mirrored.rotate(rotation));
+        }
+
         // Vanilla: `AnvilBlock` overrides `rotate` but not `mirror`.
         let mirror = if block.has_tag(BlockTag::ANVIL) {
             StructureMirror::None
@@ -85,13 +102,6 @@ impl StructureTemplate {
                 "facing" => {
                     if let Some(direction) = Self::parse_direction(value) {
                         rotation.rotate(direction).as_str().clone_into(value);
-                    }
-                }
-                "orientation" => {
-                    if let Some(rotated) =
-                        Self::map_orientation(value, |direction| rotation.rotate(direction))
-                    {
-                        *value = rotated;
                     }
                 }
                 "rotation" => {
@@ -159,13 +169,6 @@ impl StructureTemplate {
                             .clone_into(value);
                     }
                 }
-                "orientation" => {
-                    if let Some(mirrored) = Self::map_orientation(value, |direction| {
-                        Self::mirror_direction(direction, mirror)
-                    }) {
-                        *value = mirrored;
-                    }
-                }
                 "rotation" => {
                     if let Ok(segment) = value.parse::<i32>() {
                         *value = Self::mirror_rotation_segment(segment, 16, mirror).to_string();
@@ -197,14 +200,6 @@ impl StructureTemplate {
                 _ => {}
             }
         }
-    }
-
-    /// Applies `transform` to both halves of a jigsaw or crafter `front_top` orientation.
-    fn map_orientation(value: &str, transform: impl Fn(Direction) -> Direction) -> Option<String> {
-        let (front, top) = value.split_once('_')?;
-        let front = transform(Self::parse_direction(front)?);
-        let top = transform(Self::parse_direction(top)?);
-        Some(format!("{}_{}", front.as_str(), top.as_str()))
     }
 
     pub(super) fn parse_direction(value: &str) -> Option<Direction> {
