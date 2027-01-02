@@ -249,13 +249,13 @@ impl TeleportPostTransition {
 
     /// Plays vanilla's portal travel level event for players.
     #[must_use]
-    pub fn play_portal_sound() -> Self {
+    pub const fn play_portal_sound() -> Self {
         Self::single(TeleportPostAction::PlayPortalSound)
     }
 
     /// Places a portal chunk ticket after the transition.
     #[must_use]
-    pub fn place_portal_ticket(target: PortalTicketTarget) -> Self {
+    pub const fn place_portal_ticket(target: PortalTicketTarget) -> Self {
         Self::single(TeleportPostAction::PlacePortalTicket(target))
     }
 
@@ -272,10 +272,10 @@ impl TeleportPostTransition {
         self.actions.as_slice()
     }
 
-    fn single(action: TeleportPostAction) -> Self {
-        let mut actions = SmallVec::new();
-        actions.push(action);
-        Self { actions }
+    const fn single(action: TeleportPostAction) -> Self {
+        Self {
+            actions: SmallVec::inline([action]),
+        }
     }
 }
 

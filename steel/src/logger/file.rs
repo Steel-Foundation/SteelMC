@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File, OpenOptions},
-    io::{Result, Write},
+    io::{Error, Result, Write},
     path::{Path, PathBuf},
 };
 
@@ -76,7 +76,7 @@ impl LogFile {
             return Ok(());
         }
 
-        let modified = Timestamp::try_from(metadata.modified()?).map_err(std::io::Error::other)?;
+        let modified = Timestamp::try_from(metadata.modified()?).map_err(Error::other)?;
         let archive = Self::archive_filename(base_path, TimeZone::system().to_datetime(modified));
         fs::rename(latest, archive)
     }
