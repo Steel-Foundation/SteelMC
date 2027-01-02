@@ -241,7 +241,7 @@ pub struct TeleportPostTransition {
 impl TeleportPostTransition {
     /// No post-transition work.
     #[must_use]
-    pub fn do_nothing() -> Self {
+    pub const fn do_nothing() -> Self {
         Self {
             actions: SmallVec::new(),
         }
