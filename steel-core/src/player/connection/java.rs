@@ -1,5 +1,6 @@
 //! This module contains the `JavaConnection` struct, which is used to represent a connection to a Java client.
 use std::io::Cursor;
+use std::iter::from_fn;
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -70,7 +71,15 @@ pub(crate) enum OutboundPacketKind {
     /// interleaving other messages.
     Bundle(Vec<EncodedPacket>),
     /// Final disconnect packet that is flushed on a bounded best-effort basis.
-    Disconnect(EncodedPacket),
+    Disconnect {
+        packet: EncodedPacket,
+        source: DisconnectSource,
+    },
+}
+
+pub(crate) enum DisconnectSource {
+    Requested,
+    OutboundBudget,
 }
 
 /// Outbound packet queue message for Java connections.
@@ -98,9 +107,9 @@ impl OutboundPacket {
     }
 
     #[must_use]
-    pub(crate) const fn disconnect(packet: EncodedPacket) -> Self {
+    pub(crate) const fn disconnect(packet: EncodedPacket, source: DisconnectSource) -> Self {
         Self {
-            kind: OutboundPacketKind::Disconnect(packet),
+            kind: OutboundPacketKind::Disconnect { packet, source },
             tracked_bytes: 0,
         }
     }
@@ -108,14 +117,14 @@ impl OutboundPacket {
     /// Returns whether this message is a disconnect packet.
     #[must_use]
     pub const fn is_disconnect(&self) -> bool {
-        matches!(self.kind, OutboundPacketKind::Disconnect(_))
+        matches!(self.kind, OutboundPacketKind::Disconnect { .. })
     }
 
     /// Consumes the message and returns the encoded disconnect packet if it is one.
     #[must_use]
     pub fn into_disconnect(self) -> Option<EncodedPacket> {
         match self.kind {
-            OutboundPacketKind::Disconnect(packet) => Some(packet),
+            OutboundPacketKind::Disconnect { packet, .. } => Some(packet),
             OutboundPacketKind::Packet(_) | OutboundPacketKind::Bundle(_) => None,
         }
     }
@@ -126,8 +135,9 @@ impl OutboundPacket {
             OutboundPacketKind::Bundle(bundle) => {
                 bundle.iter().map(|packet| packet.encoded_data.len()).sum()
             }
+
             // The final disconnect must fit even when the queue is full.
-            OutboundPacketKind::Disconnect(_) => 0,
+            OutboundPacketKind::Disconnect { .. } => 0,
         }
     }
 
@@ -637,7 +647,10 @@ impl JavaConnection {
 
     /// Disconnects the client.
     pub fn disconnect(&self, reason: impl Into<TextComponent>) {
-        let reason = reason.into();
+        self.disconnect_with_source(reason.into(), DisconnectSource::Requested);
+    }
+
+    fn disconnect_with_source(&self, reason: TextComponent, source: DisconnectSource) {
         if !self.closed() {
             tracing::info!(
                 player = %self.log_name(),
@@ -662,7 +675,7 @@ impl JavaConnection {
         };
         if self
             .outgoing_packets
-            .send(OutboundPacket::disconnect(packet))
+            .send(OutboundPacket::disconnect(packet, source))
             .is_err()
         {
             self.close();
@@ -690,7 +703,12 @@ impl JavaConnection {
                 "Disconnecting client {} exceeding outbound buffer limit",
                 self.id
             );
-            self.disconnect(translations::DISCONNECT_TIMEOUT.msg());
+
+            self.disconnect_with_source(
+                translations::DISCONNECT_TIMEOUT.msg().into(),
+                DisconnectSource::OutboundBudget,
+            );
+
             return;
         }
 
@@ -1072,18 +1090,22 @@ impl JavaConnection {
         sender_recv: &mut UnboundedReceiver<OutboundPacket>,
     ) -> Option<EncodedPacket> {
         // The queue budget is no longer used after shutdown.
-        let mut disconnect_packet = None;
-        for outbound in batch.drain(..) {
-            if let Some(packet) = outbound.into_disconnect() {
-                disconnect_packet = Some(packet);
+        let mut requested_disconnect = None;
+        let mut budget_disconnect = None;
+
+        let queued = from_fn(|| sender_recv.try_recv().ok());
+        for outbound in batch.drain(..).chain(queued) {
+            let OutboundPacketKind::Disconnect { packet, source } = outbound.kind else {
+                continue;
+            };
+
+            match source {
+                DisconnectSource::Requested => requested_disconnect = Some(packet),
+                DisconnectSource::OutboundBudget => budget_disconnect = Some(packet),
             }
         }
-        while let Ok(outbound) = sender_recv.try_recv() {
-            if let Some(packet) = outbound.into_disconnect() {
-                disconnect_packet = Some(packet);
-            }
-        }
-        disconnect_packet
+
+        requested_disconnect.or(budget_disconnect)
     }
 }
 
@@ -1313,7 +1335,10 @@ mod tests {
         assert!(matches!(
             receiver.try_recv(),
             Ok(OutboundPacket {
-                kind: OutboundPacketKind::Disconnect(_),
+                kind: OutboundPacketKind::Disconnect {
+                    source: DisconnectSource::OutboundBudget,
+                    ..
+                },
                 ..
             })
         ));
@@ -1363,7 +1388,11 @@ mod tests {
                 ..
             },
             OutboundPacket {
-                kind: OutboundPacketKind::Disconnect(_),
+                kind:
+                    OutboundPacketKind::Disconnect {
+                        source: DisconnectSource::Requested,
+                        ..
+                    },
                 ..
             },
         ] = batch.as_slice()

@@ -59,7 +59,7 @@ pub async fn write_outbound_batch<W: AsyncWrite + Unpin>(
                     writer.write_packet_buffered(&packet).await?;
                 }
             }
-            OutboundPacketKind::Disconnect(packet) => {
+            OutboundPacketKind::Disconnect { packet, .. } => {
                 writer.write_packet_buffered(&packet).await?;
                 close_after_write = true;
                 break;
@@ -338,6 +338,7 @@ mod tests {
 
     use steel_protocol::packets::common::CKeepAlive;
 
+    use super::java::DisconnectSource;
     use super::*;
 
     const TEST_SHARED_SECRET: [u8; 16] = [0x42; 16];
@@ -408,7 +409,7 @@ mod tests {
 
         let mut batch = vec![
             OutboundPacket::packet(encoded_keep_alive(1)),
-            OutboundPacket::disconnect(encoded_keep_alive(2)),
+            OutboundPacket::disconnect(encoded_keep_alive(2), DisconnectSource::Requested),
         ];
         assert!(matches!(
             write_outbound_batch(&network_writer, &mut batch).await,
