@@ -8,12 +8,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::TranspilerInput;
 use super::context::TranspileContext;
-use super::fingerprint::collect_inline_flat_noises;
+use super::fingerprint::{collect_inline_flat_noises, fingerprint};
 use super::graph::{
     collect_references, has_blended_noise, has_interpolated_markers, is_flat_cached,
     unwrap_markers, uses_y,
 };
-use crate::density::{CubicSpline, DensityFunction, MarkerType, SplineValue};
+use crate::density::{
+    CubicSpline, DensityFunction, MappedType, MarkerType, SplineValue, TwoArgType,
+};
 
 impl TranspileContext {
     /// Conservatively retain cache preparation unless all remaining inputs
@@ -151,6 +153,7 @@ impl TranspileContext {
                 self.inline_flat_noises
                     .insert(fp, (idx, noise_id, xz_scale));
             }
+            self.detect_inline_flat_noise_guards(input);
         }
 
         // Compute which named functions transitively contain Interpolated markers.
@@ -169,6 +172,129 @@ impl TranspileContext {
         }
 
         self.topo_order = self.topological_sort(input);
+    }
+
+    /// Finds flat-cached references that multiply every occurrence of an inline flat noise
+    /// (optionally through zero-preserving unary maps), so grid and column evaluation can
+    /// skip the noise whenever the guard value is `0.0`.
+    fn detect_inline_flat_noise_guards(&mut self, input: &TranspilerInput) {
+        if self.inline_flat_noises.is_empty() {
+            return;
+        }
+
+        let mut candidates: BTreeMap<usize, Option<BTreeSet<String>>> = BTreeMap::new();
+        for name in &self.used_names {
+            if self.flat_cached.contains(name) {
+                continue;
+            }
+            if let Some(df) = input.registry.get(name) {
+                self.collect_inline_noise_guards(unwrap_markers(df), &[], &mut candidates);
+            }
+        }
+        for (name, df) in &input.router_entries {
+            if self.flat_routers.contains(name) {
+                continue;
+            }
+            self.collect_inline_noise_guards(unwrap_markers(df), &[], &mut candidates);
+        }
+
+        for (idx, guards) in candidates {
+            if let Some(guards) = guards
+                && let Some(guard_name) = guards.into_iter().next()
+            {
+                self.inline_flat_noise_guards.insert(idx, guard_name);
+            }
+        }
+    }
+
+    fn collect_inline_noise_guards(
+        &self,
+        df: &DensityFunction,
+        active_guards: &[String],
+        candidates: &mut BTreeMap<usize, Option<BTreeSet<String>>>,
+    ) {
+        if let DensityFunction::Noise(n) = df
+            && n.y_scale == 0.0
+            && let Some(&(idx, _, _)) = self.inline_flat_noises.get(&fingerprint(df))
+        {
+            let current: BTreeSet<String> = active_guards.iter().cloned().collect();
+            match candidates.get_mut(&idx) {
+                None => {
+                    candidates.insert(idx, Some(current));
+                }
+                Some(Some(existing)) => {
+                    existing.retain(|g| current.contains(g));
+                }
+                Some(None) => {}
+            }
+            return;
+        }
+
+        match df {
+            DensityFunction::TwoArgumentSimple(t) if t.op == TwoArgType::Mul => {
+                let mut left_guards = active_guards.to_vec();
+                if let DensityFunction::Reference(r) = unwrap_markers(&t.argument2)
+                    && self.flat_cached.contains(&r.id)
+                {
+                    left_guards.push(r.id.clone());
+                }
+                let mut right_guards = active_guards.to_vec();
+                if let DensityFunction::Reference(r) = unwrap_markers(&t.argument1)
+                    && self.flat_cached.contains(&r.id)
+                {
+                    right_guards.push(r.id.clone());
+                }
+                self.collect_inline_noise_guards(&t.argument1, &left_guards, candidates);
+                self.collect_inline_noise_guards(&t.argument2, &right_guards, candidates);
+            }
+            DensityFunction::TwoArgumentSimple(t) => {
+                self.collect_inline_noise_guards(&t.argument1, &[], candidates);
+                self.collect_inline_noise_guards(&t.argument2, &[], candidates);
+            }
+            DensityFunction::Mapped(m) => {
+                let preserves_zero = matches!(
+                    m.op,
+                    MappedType::Abs
+                        | MappedType::Square
+                        | MappedType::Cube
+                        | MappedType::HalfNegative
+                        | MappedType::QuarterNegative
+                        | MappedType::Squeeze
+                        | MappedType::Negate
+                );
+                let next_guards = if preserves_zero { active_guards } else { &[] };
+                self.collect_inline_noise_guards(&m.input, next_guards, candidates);
+            }
+            DensityFunction::Marker(m) => {
+                self.collect_inline_noise_guards(&m.wrapped, active_guards, candidates);
+            }
+            DensityFunction::Clamp(c) => {
+                self.collect_inline_noise_guards(&c.input, &[], candidates);
+            }
+            DensityFunction::RangeChoice(rc) => {
+                self.collect_inline_noise_guards(&rc.input, &[], candidates);
+                self.collect_inline_noise_guards(&rc.when_in_range, &[], candidates);
+                self.collect_inline_noise_guards(&rc.when_out_of_range, &[], candidates);
+            }
+            DensityFunction::IntervalSelect(interval) => {
+                self.collect_inline_noise_guards(&interval.input, &[], candidates);
+                for function in &interval.functions {
+                    self.collect_inline_noise_guards(function, &[], candidates);
+                }
+            }
+            DensityFunction::WeirdScaledSampler(ws) => {
+                self.collect_inline_noise_guards(&ws.input, &[], candidates);
+            }
+            DensityFunction::BlendDensity(bd) => {
+                self.collect_inline_noise_guards(&bd.input, &[], candidates);
+            }
+            DensityFunction::ShiftedNoise(sn) => {
+                self.collect_inline_noise_guards(&sn.shift_x, &[], candidates);
+                self.collect_inline_noise_guards(&sn.shift_y, &[], candidates);
+                self.collect_inline_noise_guards(&sn.shift_z, &[], candidates);
+            }
+            _ => {}
+        }
     }
 
     pub(super) fn walk_df(&mut self, df: &DensityFunction, input: &TranspilerInput) {

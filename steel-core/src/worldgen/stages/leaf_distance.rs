@@ -12,6 +12,7 @@
 
 use std::{array, collections::VecDeque, sync::LazyLock};
 
+use parking_lot::RwLockReadGuard;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use steel_registry::{
@@ -21,10 +22,13 @@ use steel_registry::{
         properties::{BlockStateProperties, Property as _},
     },
     vanilla_block_tags::BlockTag,
+    vanilla_blocks,
 };
 use steel_utils::{BlockPos, BlockStateId, ChunkPos, Direction};
 
-use crate::chunk::{chunk_holder::ChunkHolder, light::LightWorkset, status::ChunkStatus};
+use crate::chunk::{
+    chunk_holder::ChunkHolder, light::LightWorkset, section::ChunkSection, status::ChunkStatus,
+};
 
 const LEAF_DISTANCE_LIMIT: u8 = 7;
 const MAX_PROPAGATED_DISTANCE: u8 = LEAF_DISTANCE_LIMIT - 1;
@@ -106,15 +110,44 @@ pub(super) fn resolve_generated_leaf_distances(workset: &LightWorkset, holder: &
     let center = holder.get_pos();
     let min_y = holder.min_y();
     let height = holder.height();
+    let air = REGISTRY.blocks.get_base_state_id(&vanilla_blocks::AIR);
+    // Leaf solving only inspects the center chunk plus a 6-block halo (at most 3×3 chunks
+    // and only sections containing leaves), so read sections lazily instead of building a
+    // full 5×5 LightSectionReadCache only to discard it before the light stage rebuilds it.
     let updates = workset.with_chunk_read_cache(|chunk_cache| {
-        chunk_cache.with_section_read_cache(|section_cache| {
-            let layout = section_cache.layout();
-            plan_leaf_distance_updates(center, min_y, height, &pending_leaf_ticks, |pos| {
-                let Some(cached_block) = layout.cached_block(pos) else {
-                    panic!("generated leaf-distance solver read {pos:?} outside its light cache");
-                };
-                section_cache.get_block_state(cached_block)
-            })
+        let layout = chunk_cache.layout();
+        let mut active_section: Option<(ChunkPos, usize, RwLockReadGuard<'_, ChunkSection>)> = None;
+        plan_leaf_distance_updates(center, min_y, height, &pending_leaf_ticks, |pos| {
+            let chunk_pos = ChunkPos::from_block_pos(pos);
+            let section_index = ((pos.y() - min_y) >> 4) as usize;
+            let local_x = (pos.x() & 15) as usize;
+            let local_y = (pos.y() & 15) as usize;
+            let local_z = (pos.z() & 15) as usize;
+
+            if let Some((cached_chunk, cached_section, guard)) = &active_section
+                && *cached_chunk == chunk_pos
+                && *cached_section == section_index
+            {
+                return guard.states().get(local_x, local_y, local_z);
+            }
+
+            let Some(cached_chunk) = layout.cached_chunk(chunk_pos) else {
+                panic!("generated leaf-distance solver read {pos:?} outside its light cache");
+            };
+            let Some(chunk) = chunk_cache.chunk(cached_chunk) else {
+                return air;
+            };
+            let Some(holder) = chunk.sections().sections.get(section_index) else {
+                return air;
+            };
+            if let Some(state) = holder.try_get_homogeneous() {
+                return state;
+            }
+            active_section = None;
+            let guard = holder.read();
+            let state = guard.states().get(local_x, local_y, local_z);
+            active_section = Some((chunk_pos, section_index, guard));
+            state
         })
     });
 

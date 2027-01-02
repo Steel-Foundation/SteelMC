@@ -1,6 +1,7 @@
 use std::{mem, sync::Arc};
 
 use parking_lot::{RwLockReadGuard, RwLockWriteGuard};
+use smallvec::SmallVec;
 
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::{REGISTRY, vanilla_blocks};
@@ -12,7 +13,12 @@ use super::{
     LightChunkSlotArray, LightLayer, LightSection, LightSectionData, LightSectionSlotArray,
     LightUpdateNotificationCache,
 };
-use crate::chunk::{Chunk, chunk_holder::ChunkHolder, section::ChunkSection, status::ChunkStatus};
+use crate::chunk::{
+    Chunk,
+    chunk_holder::ChunkHolder,
+    section::{ChunkSection, SectionHolder},
+    status::ChunkStatus,
+};
 
 /// Error returned when a scoped light workset cannot acquire required chunks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -245,7 +251,11 @@ impl LightChunkReadCache<'_> {
             };
 
             let chunk_sections = chunk_guard.sections();
-            let emptiness_map = chunk_sections.section_emptiness_map();
+            let emptiness_map: SmallVec<[bool; 32]> = chunk_sections
+                .sections
+                .iter()
+                .map(SectionHolder::is_empty)
+                .collect();
 
             if let Some(section_slots) = self.layout.inner_light_section_slots_for_chunk(chunk_pos)
             {
@@ -276,6 +286,7 @@ impl LightChunkReadCache<'_> {
 
         let cache = LightSectionReadCache {
             layout: self.layout,
+            air: REGISTRY.blocks.get_base_state_id(&vanilla_blocks::AIR),
             sections,
             emptiness_maps,
         };
@@ -326,8 +337,9 @@ enum CachedLightSection<'a> {
 /// Flat cached chunk-section reads for block-state access during lighting.
 pub struct LightSectionReadCache<'a> {
     layout: LightCacheLayout,
+    air: BlockStateId,
     sections: LightSectionSlotArray<CachedLightSection<'a>>,
-    emptiness_maps: LightChunkSlotArray<Box<[bool]>>,
+    emptiness_maps: LightChunkSlotArray<SmallVec<[bool; 32]>>,
 }
 
 impl LightSectionReadCache<'_> {
@@ -342,15 +354,15 @@ impl LightSectionReadCache<'_> {
     #[must_use]
     pub fn get_block_state(&self, cached_block: CachedLightBlock) -> BlockStateId {
         let Some(section) = self.sections.get_slot(cached_block.section_slot) else {
-            return Self::air();
+            return self.air;
         };
 
         match section {
-            CachedLightSection::Empty => Self::air(),
+            CachedLightSection::Empty => self.air,
             CachedLightSection::Homogeneous(state) => *state,
             CachedLightSection::Guarded(guard) => {
                 if guard.is_empty() {
-                    return Self::air();
+                    return self.air;
                 }
                 guard.states().get_at_index(cached_block.local_index)
             }
@@ -434,10 +446,6 @@ impl LightSectionReadCache<'_> {
             }
         }
         sources
-    }
-
-    fn air() -> BlockStateId {
-        REGISTRY.blocks.get_base_state_id(&vanilla_blocks::AIR)
     }
 }
 

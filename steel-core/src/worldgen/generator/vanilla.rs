@@ -9,6 +9,7 @@ use rustc_hash::FxHashSet;
 
 use steel_registry::biome::BiomeRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
+use steel_registry::carver::ConfiguredCarver;
 use steel_registry::{REGISTRY, RegistryEntry, RegistryExt, vanilla_biomes};
 use steel_utils::random::{
     Random, RandomSource, RandomSplitter, legacy_random::LegacyRandom, xoroshiro::Xoroshiro,
@@ -77,9 +78,9 @@ impl NoiseSpawnTarget for EndNoises {}
 pub struct VanillaGenerator<N: DimensionNoises> {
     /// Biome source for this dimension. Determines biomes at each quart position.
     biome_source: BiomeSourceKind,
-    /// Representative biome when every possible biome has the same carver list.
-    /// Mixed lists retain vanilla's per-source biome lookup.
-    uniform_carver_biome: Option<BiomeRef>,
+    /// Pre-resolved carvers when every possible biome shares one carver list.
+    /// `None` retains vanilla's per-source biome lookup.
+    uniform_carvers: Option<Box<[&'static ConfiguredCarver]>>,
     /// Noise generators for this dimension's density functions.
     /// Boxed because noise structs can be large.
     noises: Box<N>,
@@ -171,7 +172,20 @@ impl<N: DimensionNoises> VanillaGenerator<N> {
         let structure_generator =
             StructureGenerator::vanilla(seed as i64, world_path, &biome_source, thread_pool);
         let feature_runner = FeatureDecorationRunner::new(&possible_biome_refs, &REGISTRY);
-        let uniform_carver_biome = Self::uniform_carver_biome(&possible_biomes);
+        let uniform_carvers = Self::uniform_carver_biome(&possible_biomes).map(|biome| {
+            biome
+                .carvers
+                .iter()
+                .map(|key| {
+                    REGISTRY.configured_carvers.by_key(key).unwrap_or_else(|| {
+                        panic!(
+                            "biome {} references unknown configured carver {key}",
+                            biome.key
+                        )
+                    })
+                })
+                .collect::<Box<[_]>>()
+        });
         let surface_rules_have_fluid = N::surface_rule_block_states()
             .iter()
             .any(BlockStateExt::has_fluid)
@@ -188,7 +202,7 @@ impl<N: DimensionNoises> VanillaGenerator<N> {
 
         Self {
             biome_source,
-            uniform_carver_biome,
+            uniform_carvers,
             noises: Box::new(noises),
             splitter,
             preliminary_surface: Arc::default(),
@@ -224,10 +238,7 @@ impl<N: DimensionNoises> VanillaGenerator<N> {
 impl<N: DimensionNoises> VanillaGenerator<N> {
     /// Marks everything that carvers starting in nearby chunks remove from the chunk.
     fn carving_mask(&self, chunk: GenerationChunk<'_, TerrainPhase>) -> Option<CarvingMask> {
-        if self
-            .uniform_carver_biome
-            .is_some_and(|biome| biome.carvers.is_empty())
-        {
+        if self.uniform_carvers.as_deref().is_some_and(<[_]>::is_empty) {
             return None;
         }
 
@@ -242,23 +253,28 @@ impl<N: DimensionNoises> VanillaGenerator<N> {
             chunk.height().min(ctx.gen_depth),
         );
 
-        let mut biome_sampler = self.biome_source.chunk_sampler();
-        let sources = (-CARVER_CHUNK_RADIUS..=CARVER_CHUNK_RADIUS)
-            .flat_map(|dx| (-CARVER_CHUNK_RADIUS..=CARVER_CHUNK_RADIUS).map(move |dz| (dx, dz)))
-            .map(|(dx, dz)| {
-                let source = ChunkPos::new(pos.0.x + dx, pos.0.y + dz);
-                let biome = self
-                    .uniform_carver_biome
-                    .unwrap_or_else(|| biome_sampler.sample(source.0.x * 4, 0, source.0.y * 4));
-                SourceChunk { pos: source, biome }
-            });
-        CarveRun {
+        let mut run = CarveRun {
             ctx,
             chunk_min_x: pos.0.x * 16,
             chunk_min_z: pos.0.y * 16,
             mask: &mut mask,
+        };
+        if let Some(carvers) = self.uniform_carvers.as_deref() {
+            let sources = (-CARVER_CHUNK_RADIUS..=CARVER_CHUNK_RADIUS)
+                .flat_map(|dx| (-CARVER_CHUNK_RADIUS..=CARVER_CHUNK_RADIUS).map(move |dz| (dx, dz)))
+                .map(|(dx, dz)| ChunkPos::new(pos.0.x + dx, pos.0.y + dz));
+            run.run_uniform(carvers, sources, self.seed);
+        } else {
+            let mut biome_sampler = self.biome_source.chunk_sampler();
+            let sources = (-CARVER_CHUNK_RADIUS..=CARVER_CHUNK_RADIUS)
+                .flat_map(|dx| (-CARVER_CHUNK_RADIUS..=CARVER_CHUNK_RADIUS).map(move |dz| (dx, dz)))
+                .map(|(dx, dz)| {
+                    let source = ChunkPos::new(pos.0.x + dx, pos.0.y + dz);
+                    let biome = biome_sampler.sample(source.0.x * 4, 0, source.0.y * 4);
+                    SourceChunk { pos: source, biome }
+                });
+            run.run_all(sources, self.seed);
         }
-        .run_all(sources, self.seed);
 
         (!mask.is_empty()).then_some(mask)
     }

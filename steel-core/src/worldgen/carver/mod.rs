@@ -2,9 +2,9 @@
 
 use std::sync::LazyLock;
 
-use steel_math::{length_squared_2d, trig};
+use steel_math::{fast_floor, length_squared_2d, trig};
 use steel_registry::biome::BiomeRef;
-use steel_registry::carver::ConfiguredCarverKind;
+use steel_registry::carver::{ConfiguredCarver, ConfiguredCarverKind};
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::{REGISTRY, RegistryExt as _};
 use steel_utils::random::{Random as _, legacy_random::LegacyRandom};
@@ -131,6 +131,36 @@ impl CarveRun<'_> {
         }
     }
 
+    /// Runs a pre-resolved uniform carver list across `sources` without per-chunk registry lookups.
+    pub fn run_uniform(
+        &mut self,
+        carvers: &[&ConfiguredCarver],
+        sources: impl IntoIterator<Item = ChunkPos>,
+        seed: i64,
+    ) {
+        let mut random = LegacyRandom::from_seed(0);
+        for source_pos in sources {
+            for (index, carver) in carvers.iter().enumerate() {
+                random.set_large_feature_seed(
+                    seed.wrapping_add(index as i64),
+                    source_pos.0.x,
+                    source_pos.0.y,
+                );
+                if random.next_f32() > carver.base().probability {
+                    continue;
+                }
+                match &carver.kind {
+                    ConfiguredCarverKind::Cave(cfg) => {
+                        self.carve_cave(cfg, source_pos, &mut random);
+                    }
+                    ConfiguredCarverKind::Canyon(cfg) => {
+                        self.carve_canyon(cfg, source_pos, &mut random);
+                    }
+                }
+            }
+        }
+    }
+
     /// Carve every block inside the given ellipsoid that falls in this chunk.
     ///
     /// Returns `true` if at least one block was carved.
@@ -154,21 +184,21 @@ impl CarveRun<'_> {
             return false;
         }
 
-        let min_x_idx = ((x - horizontal_radius).floor() as i32 - self.chunk_min_x - 1).max(0);
-        let max_x_idx = ((x + horizontal_radius).floor() as i32 - self.chunk_min_x).min(15);
+        let min_x_idx = (fast_floor(x - horizontal_radius) - self.chunk_min_x - 1).max(0);
+        let max_x_idx = (fast_floor(x + horizontal_radius) - self.chunk_min_x).min(15);
         if min_x_idx > max_x_idx {
             return false;
         }
-        let min_z_idx = ((z - horizontal_radius).floor() as i32 - self.chunk_min_z - 1).max(0);
-        let max_z_idx = ((z + horizontal_radius).floor() as i32 - self.chunk_min_z).min(15);
+        let min_z_idx = (fast_floor(z - horizontal_radius) - self.chunk_min_z - 1).max(0);
+        let max_z_idx = (fast_floor(z + horizontal_radius) - self.chunk_min_z).min(15);
         if min_z_idx > max_z_idx {
             return false;
         }
-        let min_y = ((y - vertical_radius).floor() as i32 - 1).max(self.ctx.min_y + 1);
+        let min_y = (fast_floor(y - vertical_radius) - 1).max(self.ctx.min_y + 1);
         // Vanilla: `chunk.isUpgrading() ? 0 : 7`. No chunk upgrade path yet,
         // so always 7 — matches extractor config.
         let protected_blocks_on_top = 7;
-        let max_y = ((y + vertical_radius).floor() as i32 + 1)
+        let max_y = (fast_floor(y + vertical_radius) + 1)
             .min(self.ctx.min_y + self.ctx.gen_depth - 1 - protected_blocks_on_top);
         let start_y = min_y + 1;
         if start_y > max_y {

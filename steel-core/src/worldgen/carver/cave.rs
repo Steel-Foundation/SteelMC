@@ -6,7 +6,7 @@
 
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-use steel_math::{length_squared, trig};
+use steel_math::{length_squared, length_squared_2d, trig};
 use steel_registry::carver::CaveCarverConfiguration;
 use steel_utils::ChunkPos;
 use steel_utils::random::{Random, legacy_random::LegacyRandom};
@@ -156,6 +156,19 @@ impl CarveRun<'_> {
     where
         S: CarveSkipChecker + Copy,
     {
+        // Each step advances horizontally by at most 1 block and split children have
+        // smaller thickness (`<= 1.0 < tunnel.thickness`), so if the start is beyond
+        // the maximum reachable Euclidean radius, no step or child can touch this chunk.
+        let max_hr = (1.5 + f64::from(tunnel.thickness)) * tunnel.horizontal_radius_multiplier;
+        let max_reach = f64::from(tunnel.dist - tunnel.step) + 23.0 + 3.0 * max_hr;
+        if length_squared_2d(
+            state.x - (f64::from(self.chunk_min_x) + 8.0),
+            state.z - (f64::from(self.chunk_min_z) + 8.0),
+        ) > max_reach * max_reach
+        {
+            return;
+        }
+
         let mut random = LegacyRandom::from_seed(tunnel.tunnel_seed as u64);
         let split_point = random.next_i32_bounded(tunnel.dist / 2) + tunnel.dist / 4;
         let steep = random.next_i32_bounded(6) == 0;
@@ -163,13 +176,6 @@ impl CarveRun<'_> {
         let mut x_rota: f32 = 0.0;
 
         for current_step in tunnel.step..tunnel.dist {
-            // Vanilla: `Mth.sin((float)Math.PI * currentStep / dist) *
-            // thickness`. The `(float)Math.PI * currentStep / dist` term
-            // keeps float precision through to the `Mth.sin` argument before
-            // widening to double.
-            let progress_arg = PI * current_step as f32 / tunnel.dist as f32;
-            let horizontal_radius = horizontal_tunnel_radius(progress_arg, tunnel.thickness);
-            let vertical_radius = horizontal_radius * tunnel.y_scale;
             let cos_x = trig::cos(state.vertical_rotation);
             state.x += f64::from(trig::cos(state.horizontal_rotation) * cos_x);
             state.y += f64::from(trig::sin(state.vertical_rotation));
@@ -234,6 +240,11 @@ impl CarveRun<'_> {
             ) {
                 return;
             }
+
+            // Vanilla: `Mth.sin((float)Math.PI * currentStep / dist) * thickness`.
+            let progress_arg = PI * current_step as f32 / tunnel.dist as f32;
+            let horizontal_radius = horizontal_tunnel_radius(progress_arg, tunnel.thickness);
+            let vertical_radius = horizontal_radius * tunnel.y_scale;
 
             self.carve_ellipsoid(
                 state.x,

@@ -76,6 +76,10 @@ pub(super) struct TranspileContext {
     /// caching them in the column cache avoids ~48 redundant evaluations per
     /// column. Keyed by structural hash, value is `(index, noise_id, xz_scale)`.
     pub(super) inline_flat_noises: BTreeMap<u64, (usize, String, f64)>,
+    /// Flat-cached reference names whose zero value annihilates every use of an
+    /// inline flat noise (e.g. `overworld/jaggedness` multiplying `n_jagged`).
+    /// Keyed by inline noise `index`.
+    pub(super) inline_flat_noise_guards: BTreeMap<usize, String>,
 }
 
 impl TranspileContext {
@@ -104,6 +108,7 @@ impl TranspileContext {
             cse_bindings_simd: FxHashMap::default(),
             cse_counter: 0,
             inline_flat_noises: BTreeMap::new(),
+            inline_flat_noise_guards: BTreeMap::new(),
         }
     }
 }

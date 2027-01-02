@@ -443,8 +443,19 @@ impl TranspileContext {
                 let field = format_ident!("inline_noise_{}", idx);
                 let noise_field = noise_field_ident(noise_id);
                 let scale = Literal::f64_unsuffixed(*xz_scale);
-                quote! {
-                    self.#field = noises.#noise_field.get_value_xz(x * #scale, z * #scale);
+                if let Some(guard_name) = self.inline_flat_noise_guards.get(idx) {
+                    let guard_field = named_fn_field_ident(guard_name);
+                    quote! {
+                        self.#field = if self.#guard_field != 0.0 {
+                            noises.#noise_field.get_value_xz(x * #scale, z * #scale)
+                        } else {
+                            0.0
+                        };
+                    }
+                } else {
+                    quote! {
+                        self.#field = noises.#noise_field.get_value_xz(x * #scale, z * #scale);
+                    }
                 }
             })
             .collect();
@@ -740,9 +751,16 @@ impl TranspileContext {
             &all_inline_set,
             grid_side,
         );
+        let full_guarded_inline_stmts =
+            self.gen_guarded_inline_grid_passes(&all_flat_set, &all_inline_set, grid_side);
         let (biome_simd_stmts, biome_simd_flat) = self.gen_simd_grid_passes(
             input,
             &flat_names,
+            &biome_flat_set,
+            &biome_inline_set,
+            biome_grid_side,
+        );
+        let biome_guarded_inline_stmts = self.gen_guarded_inline_grid_passes(
             &biome_flat_set,
             &biome_inline_set,
             biome_grid_side,
@@ -754,6 +772,8 @@ impl TranspileContext {
             &terrain_inline_set,
             grid_side,
         );
+        let terrain_guarded_inline_stmts =
+            self.gen_guarded_inline_grid_passes(&terrain_flat_set, &terrain_inline_set, grid_side);
 
         let build_scalar_flat_stmts = |ensure_src: &[TokenStream],
                                        flat_set: &BTreeSet<String>,
@@ -880,6 +900,8 @@ impl TranspileContext {
                             #(#router_grid_store_stmts)*
                         }
                     }
+
+                    #full_guarded_inline_stmts
                 }
 
                 /// Pre-compute only the 4×4 in-chunk biome-router grid entries.
@@ -905,6 +927,8 @@ impl TranspileContext {
                             #(#biome_router_store_stmts)*
                         }
                     }
+
+                    #biome_guarded_inline_stmts
                 }
 
                 /// Pre-compute only terrain/aquifer/ore grid entries (skipping biome-only noises).
@@ -931,6 +955,8 @@ impl TranspileContext {
                             #(#terrain_router_store_stmts)*
                         }
                     }
+
+                    #terrain_guarded_inline_stmts
                 }
 
                 /// Ensure the cache is populated for the given `(x, z)` block coordinates.
@@ -1442,6 +1468,13 @@ impl TranspileContext {
             if !inline_set.contains(idx) {
                 continue;
             }
+            if self
+                .inline_flat_noise_guards
+                .get(idx)
+                .is_some_and(|guard| flat_set.contains(guard))
+            {
+                continue;
+            }
             let grid_field = format_ident!("grid_inline_noise_{}", idx);
             let noise_field = noise_field_ident(noise_id);
             let scale = Literal::f64_unsuffixed(*xz_scale);
@@ -1494,6 +1527,88 @@ impl TranspileContext {
             #(#passes)*
         };
         (tokens, simd_done)
+    }
+
+    /// Generates post-flat-loop passes for inline flat noises guarded by a flat reference
+    /// (such as `overworld/jaggedness` multiplying 16-octave `n_jagged`), evaluating only
+    /// grid points where the guard is non-zero.
+    fn gen_guarded_inline_grid_passes(
+        &self,
+        flat_set: &BTreeSet<String>,
+        inline_set: &BTreeSet<usize>,
+        side: i32,
+    ) -> TokenStream {
+        let count = (side * side) as usize;
+        let side_lit = Literal::i32_unsuffixed(side);
+        let count_lit = Literal::usize_unsuffixed(count);
+        let mut passes = Vec::new();
+
+        for (idx, noise_id, xz_scale) in self.inline_flat_noises.values() {
+            if !inline_set.contains(idx) {
+                continue;
+            }
+            let Some(guard_name) = self.inline_flat_noise_guards.get(idx) else {
+                continue;
+            };
+            if !flat_set.contains(guard_name) {
+                continue;
+            }
+            let grid_field = format_ident!("grid_inline_noise_{}", idx);
+            let guard_grid_field = grid_field_ident(guard_name);
+            let noise_field = noise_field_ident(noise_id);
+            let scale = Literal::f64_unsuffixed(*xz_scale);
+            passes.push(quote! {
+                {
+                    let mut __nz_xs = [0.0_f64; #count_lit];
+                    let mut __nz_zs = [0.0_f64; #count_lit];
+                    let mut __nz_idxs = [0_usize; #count_lit];
+                    let mut __nz_len = 0_usize;
+                    for rel_z in 0..#side_lit {
+                        let z = ((self.grid_first_quart_z + rel_z) << 2) as f64;
+                        for rel_x in 0..#side_lit {
+                            let idx = (rel_z * Self::GRID_SIDE + rel_x) as usize;
+                            if self.#guard_grid_field[idx] != 0.0 {
+                                __nz_xs[__nz_len] = ((self.grid_first_quart_x + rel_x) << 2) as f64;
+                                __nz_zs[__nz_len] = z;
+                                __nz_idxs[__nz_len] = idx;
+                                __nz_len += 1;
+                            } else {
+                                self.#grid_field[idx] = 0.0;
+                            }
+                        }
+                    }
+                    let mut __i = 0_usize;
+                    while __i + 4 <= __nz_len {
+                        let __xs = std::simd::Simd::<f64, 4>::from_array([
+                            __nz_xs[__i] * #scale,
+                            __nz_xs[__i + 1] * #scale,
+                            __nz_xs[__i + 2] * #scale,
+                            __nz_xs[__i + 3] * #scale,
+                        ]);
+                        let __zs = std::simd::Simd::<f64, 4>::from_array([
+                            __nz_zs[__i] * #scale,
+                            __nz_zs[__i + 1] * #scale,
+                            __nz_zs[__i + 2] * #scale,
+                            __nz_zs[__i + 3] * #scale,
+                        ]);
+                        let __vals = noises.#noise_field.get_value_xz_simd(__xs, __zs).to_array();
+                        self.#grid_field[__nz_idxs[__i]] = __vals[0];
+                        self.#grid_field[__nz_idxs[__i + 1]] = __vals[1];
+                        self.#grid_field[__nz_idxs[__i + 2]] = __vals[2];
+                        self.#grid_field[__nz_idxs[__i + 3]] = __vals[3];
+                        __i += 4;
+                    }
+                    while __i < __nz_len {
+                        self.#grid_field[__nz_idxs[__i]] = noises
+                            .#noise_field
+                            .get_value_xz(__nz_xs[__i] * #scale, __nz_zs[__i] * #scale);
+                        __i += 1;
+                    }
+                }
+            });
+        }
+
+        quote! { #(#passes)* }
     }
 
     /// Generate the function parameter list for a density function.
