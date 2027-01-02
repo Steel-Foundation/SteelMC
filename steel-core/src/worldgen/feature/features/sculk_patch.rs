@@ -487,9 +487,10 @@ impl FeatureDecorationRunner {
             starting_face,
             spread_direction,
             same_space_only,
-        );
-        spread_pos
-            .filter(|spread_pos| Self::sculk_vein_spread_to_face(region, spread_pos, post_process))
+        )?;
+        let old_state = region.block_state(spread_pos.pos);
+        Self::sculk_vein_spread_to_face_validated(region, &spread_pos, old_state, post_process)
+            .then_some(spread_pos)
     }
 
     fn sculk_vein_get_spread_from_face_toward_direction(
@@ -528,21 +529,18 @@ impl FeatureDecorationRunner {
         None
     }
 
-    fn sculk_vein_spread_to_face(
+    fn sculk_vein_spread_to_face_validated(
         region: &mut WorldGenRegion<'_>,
 
         spread_pos: &SculkSpreadPos,
+        old_state: BlockStateId,
         post_process: bool,
     ) -> bool {
-        let old_state = region.block_state(spread_pos.pos);
-        let Some(spread_state) = Self::sculk_vein_state_for_placement(
-            region,
-            old_state,
-            spread_pos.pos,
-            spread_pos.face,
-        ) else {
-            return false;
-        };
+        // `sculk_vein_can_spread_into` already validated placement at this
+        // exact position and face, so reuse its state instead of re-reading
+        // and re-checking the neighbor shape.
+        let spread_state =
+            Self::sculk_vein_state_for_validated_placement(old_state, spread_pos.face);
 
         if post_process {
             region.mark_pos_for_postprocessing(spread_pos.pos);
@@ -617,21 +615,10 @@ impl FeatureDecorationRunner {
                 && get_fluid_state_from_block(existing_state).is_source())
     }
 
-    fn sculk_vein_state_for_placement(
-        region: &WorldGenRegion<'_>,
+    fn sculk_vein_state_for_validated_placement(
         old_state: BlockStateId,
-        placement_pos: BlockPos,
         placement_direction: Direction,
-    ) -> Option<BlockStateId> {
-        if !Self::sculk_vein_is_valid_state_for_placement(
-            region,
-            old_state,
-            placement_pos,
-            placement_direction,
-        ) {
-            return None;
-        }
-
+    ) -> BlockStateId {
         let mut new_state = if old_state.get_block() == &vanilla_blocks::SCULK_VEIN {
             old_state
         } else {
@@ -644,7 +631,7 @@ impl FeatureDecorationRunner {
             }
         };
         new_state = new_state.set_value(multiface_face_property(placement_direction), true);
-        Some(new_state)
+        new_state
     }
 
     fn sculk_vein_is_valid_state_for_placement(
