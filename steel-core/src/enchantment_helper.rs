@@ -457,8 +457,9 @@ fn process_value_effects(
     input: f32,
     mut requirements_match: impl FnMut(&'static EnchantmentEffectRequirements, i32) -> bool,
 ) -> f32 {
-    let mut random = Xoroshiro::from_entropy();
+    let mut random = None;
     let mut value = input;
+
     for_each_enchantment(item, |enchantment, level| {
         if level == 0 {
             return;
@@ -469,7 +470,15 @@ fn process_value_effects(
             {
                 continue;
             }
-            value = effect.effect.process_with_random(level, &mut random, value);
+
+            let effect = &effect.effect;
+
+            value = effect
+                .process_without_random(level, value)
+                .unwrap_or_else(|| {
+                    let random = random.get_or_insert_with(Xoroshiro::from_entropy);
+                    effect.process_with_random(level, random, value)
+                });
         }
     });
 
