@@ -159,6 +159,7 @@ fn track_entity_for_player(tracker: &EntityTracker, entity: &SharedEntity, playe
     let pos = entity.position();
     let mut seen_by = FxHashSet::default();
     seen_by.insert(player_id);
+    let registered_chunk = ChunkPos::from_entity_pos(pos);
     let tracked_entity = TrackedEntity {
         entity: Arc::downgrade(entity),
         server_entity: SyncMutex::new(ServerEntityMovementSyncState::new(
@@ -175,7 +176,7 @@ fn track_entity_for_player(tracker: &EntityTracker, entity: &SharedEntity, playe
         tracking_range: EntityTrackingRange::from_client_chunk_range(
             entity.entity_type().client_tracking_range,
         ),
-        registered_chunk: ChunkPos::from_entity_pos(pos),
+        registered_chunk,
         last_frame_section: SyncMutex::new(SectionPos::from_entity_pos(pos)),
         seen_by: SyncRwLock::new(seen_by),
     };
@@ -185,11 +186,15 @@ fn track_entity_for_player(tracker: &EntityTracker, entity: &SharedEntity, playe
             .insert_sync(entity.id(), tracked_entity)
             .is_ok()
     );
+    tracker.index_entity_chunk(registered_chunk, entity.id());
+    tracker.update_players_seen(&[], &[player_id], entity.id());
 }
 
 fn mark_seen_by_player(tracker: &EntityTracker, entity_id: i32, player_id: i32) {
     tracker.entities.update_sync(&entity_id, |_, tracked| {
-        tracked.seen_by.write().insert(player_id);
+        if tracked.seen_by.write().insert(player_id) {
+            tracker.update_players_seen(&[], &[player_id], entity_id);
+        }
     });
 }
 
@@ -216,5 +221,6 @@ fn assert_has_velocity_packet(
 
 mod packet_sync;
 mod passenger_leash;
+mod spatial_index;
 mod spawn_despawn;
 mod visibility_range;

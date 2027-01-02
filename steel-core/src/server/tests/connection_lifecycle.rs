@@ -104,9 +104,11 @@ fn malformed_play_payload_queues_disconnect() {
         connection.listener(reader, server).await;
 
         assert!(connection.closed());
-        let Ok(OutboundPacket::Disconnect(packet)) = receiver.try_recv() else {
-            panic!("listener should queue a disconnect before closing");
-        };
+        let packet = receiver
+            .try_recv()
+            .expect("listener should queue a packet before closing")
+            .into_disconnect()
+            .expect("queued packet should be a disconnect");
         let mut decoder = TCPNetworkDecoder::new(packet.encoded_data.as_slice());
         let packet = decoder
             .get_raw_packet()
