@@ -1,7 +1,7 @@
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
-use smallvec::{SmallVec, smallvec};
+use smallvec::SmallVec;
 use text_components::TextComponent;
 
 use steel_macros::block_behavior;
@@ -53,9 +53,9 @@ pub struct ChestBlock {
 
 /// A chest's inventories in vanilla slot order, retaining their real owners.
 pub struct ChestContainer {
-    pub(crate) owners: SmallVec<[SharedBlockEntity; 2]>,
+    pub(crate) owners: SmallVec<SharedBlockEntity, 2>,
     /// Right half first for doubles; each half remains independently lockable.
-    pub containers: SmallVec<[ContainerRef; 2]>,
+    pub containers: SmallVec<ContainerRef, 2>,
 }
 
 const FACING: &EnumProperty<Direction> = &BlockStateProperties::HORIZONTAL_FACING;
@@ -107,8 +107,10 @@ impl ChestBlock {
         {
             return None;
         }
+
         let chest_type = state.get_value(TYPE);
-        let mut owners: SmallVec<[SharedBlockEntity; 2]> = smallvec![first];
+        let mut owners: SmallVec<SharedBlockEntity, 2> = SmallVec::from([first]);
+
         if chest_type != ChestType::Single {
             let neighbor_pos = pos.relative(Self::connected_direction(state));
             let neighbor = world.get_block_state(neighbor_pos);

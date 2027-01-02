@@ -57,7 +57,7 @@ impl BlockRegionBounds {
 
 struct BlockRegionWorkset {
     bounds: BlockRegionBounds,
-    chunks: SmallVec<[Option<Arc<ChunkHolder>>; 4]>,
+    chunks: SmallVec<Option<Arc<ChunkHolder>>, 4>,
     min_chunk_x: i32,
     min_chunk_z: i32,
     chunk_z_count: usize,
@@ -199,7 +199,7 @@ impl BlockSectionRead<'_> {
 /// Scoped block-state reads over a rectangular set of prelocked sections.
 pub(crate) struct BlockRegionRead<'a> {
     bounds: BlockRegionBounds,
-    sections: SmallVec<[Option<RwLockReadGuard<'a, ChunkSection>>; 8]>,
+    sections: SmallVec<Option<RwLockReadGuard<'a, ChunkSection>>, 8>,
     min_chunk_x: i32,
     min_chunk_z: i32,
     chunk_z_count: usize,

@@ -80,7 +80,8 @@ impl FeatureDecorationRunner {
         let Ok(size) = usize::try_from(config.size) else {
             return false;
         };
-        let mut vein_nodes = SmallVec::<[[f64; 4]; 32]>::from_elem([0.0; 4], size);
+
+        let mut vein_nodes = smallvec::from_elem::<_, 32>([0.0; 4], size);
 
         for i in 0..size {
             let step = i as f32 / config.size as f32;
@@ -108,7 +109,7 @@ impl FeatureDecorationRunner {
         let mut placed = 0_u64;
         let targets = ResolvedOreTargets::from_config(registry, config);
         let batch_no_air_exposure = config.discard_chance_on_air_exposure <= 0.0;
-        let mut pending_no_air_sections = SmallVec::<[PendingOreSection; 8]>::new();
+        let mut pending_no_air_sections = SmallVec::<PendingOreSection, 8>::new();
         let min_y = region.min_y();
 
         {
@@ -186,7 +187,7 @@ impl FeatureDecorationRunner {
         columns: &OreColumns,
         min_y: i32,
         batch_no_air_exposure: bool,
-        pending_no_air_sections: &mut SmallVec<[PendingOreSection; 8]>,
+        pending_no_air_sections: &mut SmallVec<PendingOreSection, 8>,
     ) -> u64 {
         let mut placed = 0_u64;
         for column in columns.iter() {
@@ -397,7 +398,7 @@ struct OreColumns {
     min_z: i32,
     width: usize,
     /// Indexed by X, then Z.
-    y_ranges: SmallVec<[Option<(i32, i32)>; INLINE_ORE_COLUMNS]>,
+    y_ranges: SmallVec<Option<(i32, i32)>, INLINE_ORE_COLUMNS>,
 }
 
 struct OreColumn {
@@ -415,11 +416,11 @@ struct PendingOreSectionKey {
 
 struct PendingOreSection {
     key: PendingOreSectionKey,
-    positions: SmallVec<[PackedSectionBlockPos; 256]>,
+    positions: SmallVec<PackedSectionBlockPos, 256>,
 }
 
 struct ResolvedOreTargets {
-    targets: SmallVec<[ResolvedOreTarget; 2]>,
+    targets: SmallVec<ResolvedOreTarget, 2>,
 }
 
 struct ResolvedOreTarget {
@@ -430,7 +431,7 @@ struct ResolvedOreTarget {
 enum ResolvedOreRuleTest {
     AlwaysTrue,
     Block(usize),
-    Tag(SmallVec<[usize; 8]>),
+    Tag(SmallVec<usize, 8>),
     HeightRange(i32, i32),
     Not(Box<ResolvedOreRuleTest>),
     AllOf(Vec<ResolvedOreRuleTest>),
@@ -452,7 +453,7 @@ impl OreColumns {
             min_x,
             min_z,
             width,
-            y_ranges: smallvec::smallvec![None; width * width],
+            y_ranges: smallvec::from_elem(None, width * width),
         };
 
         for &[center_x, center_y, center_z, radius] in vein_nodes {
@@ -639,7 +640,7 @@ impl PendingOreSectionKey {
 }
 
 fn push_pending_ore_position(
-    sections: &mut SmallVec<[PendingOreSection; 8]>,
+    sections: &mut SmallVec<PendingOreSection, 8>,
     key: PendingOreSectionKey,
     pos: PackedSectionBlockPos,
 ) {
@@ -657,7 +658,7 @@ fn push_pending_ore_position(
 
     sections.push(PendingOreSection {
         key,
-        positions: smallvec::smallvec![pos],
+        positions: smallvec::SmallVec::from([pos]),
     });
 }
 

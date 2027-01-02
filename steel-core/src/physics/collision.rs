@@ -382,7 +382,7 @@ impl<'a> WorldCollisionProvider<'a> {
     fn prefetched_block_collision_candidates(
         &self,
         bounds: BlockCollisionSearchBounds,
-    ) -> Option<SmallVec<[BlockCollisionCandidate; 64]>> {
+    ) -> Option<SmallVec<BlockCollisionCandidate, 64>> {
         if bounds
             .block_count()
             .is_none_or(|count| count > MAX_PREFETCHED_COLLISION_BLOCKS)

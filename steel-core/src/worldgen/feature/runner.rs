@@ -353,11 +353,11 @@ impl FeatureDecorationRunner {
         step_features: &FeatureStepData,
         possible_biomes: &[usize],
     ) {
-        let mut feature_indices = SmallVec::<[usize; 64]>::new();
+        let mut feature_indices = SmallVec::<usize, 64>::new();
 
         for &biome_id in possible_biomes {
             if let Some(indices) = step_features.feature_indices_for_biome(biome_id) {
-                feature_indices.extend_from_slice(indices);
+                feature_indices.extend_from_slice_copy(indices);
             }
         }
 

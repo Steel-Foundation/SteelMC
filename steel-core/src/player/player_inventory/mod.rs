@@ -114,7 +114,7 @@ impl PlayerInventorySyncState {
 struct OpenMenuDispatch {
     container_id: u8,
     overrides_player_slots: bool,
-    opened_containers: SmallVec<[ContainerId; 2]>,
+    opened_containers: SmallVec<ContainerId, 2>,
     actions: Vec<DeferredMenuAction>,
 }
 

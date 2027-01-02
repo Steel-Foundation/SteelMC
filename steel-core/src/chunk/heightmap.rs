@@ -565,8 +565,9 @@ impl ChunkHeightmaps {
         height: i32,
         sections: &[super::section::SectionHolder],
     ) {
-        let mut types_to_prime = SmallVec::<[(HeightmapType, u8); 4]>::new();
+        let mut types_to_prime = SmallVec::<(HeightmapType, u8), 4>::new();
         let mut pending_mask_base = 0;
+
         for &hm_type in types {
             if self.get(hm_type).is_none() {
                 let mask = hm_type.mask();

@@ -27,7 +27,7 @@ use crate::{
 pub trait MenuKind: ErasedType + Send + Sync {
     /// Chest inventories counted as open by this menu's container users.
     /// This identity-only query runs under the player's menu-transition lock.
-    fn opened_containers(&self) -> SmallVec<[ContainerId; 2]> {
+    fn opened_containers(&self) -> SmallVec<ContainerId, 2> {
         SmallVec::new()
     }
     /// Recompute recipe-driven slots after a click touched a real slot.

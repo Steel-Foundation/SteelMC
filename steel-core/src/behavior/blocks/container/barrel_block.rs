@@ -7,7 +7,7 @@ use std::{
     sync::{Arc, Weak},
 };
 
-use smallvec::smallvec;
+use smallvec::SmallVec;
 
 use steel_macros::block_behavior;
 use steel_protocol::packets::game::SoundSource;
@@ -109,8 +109,8 @@ impl BlockBehavior for BarrelBlock {
             block_chest(
                 inventory,
                 context.container_id,
-                smallvec![block_entity],
-                smallvec![container_ref],
+                SmallVec::from([block_entity]),
+                SmallVec::from([container_ref]),
                 BARREL_SLOTS,
             )
         });

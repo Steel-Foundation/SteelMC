@@ -166,7 +166,7 @@ impl EntitySpatialCellBounds {
         width * height * depth
     }
 
-    fn cells(self) -> SmallVec<[EntitySpatialCell; 8]> {
+    fn cells(self) -> SmallVec<EntitySpatialCell, 8> {
         let mut cells = SmallVec::new();
         for x in self.minimum.x..=self.maximum.x {
             for y in self.minimum.y..=self.maximum.y {
@@ -445,7 +445,7 @@ struct EntityEntry {
     section: SectionPos,
     chunk: ChunkPos,
     bounding_box: WorldAabb,
-    spatial_cells: SmallVec<[EntitySpatialCell; 8]>,
+    spatial_cells: SmallVec<EntitySpatialCell, 8>,
     hard_collision_relevant: bool,
     query_order: EntityQueryOrder,
     accessible: bool,
@@ -1556,7 +1556,7 @@ impl WorldEntityManager {
             .movement_collision_candidate_snapshot(aabb, candidates)
             .into_iter()
             .filter(|entity| entity.bounding_box().intersects(*aabb) && predicate(entity.as_ref()))
-            .collect::<SmallVec<[SharedEntity; 8]>>();
+            .collect::<SmallVec<SharedEntity, 8>>();
 
         // Vanilla first completes `getEntities`, including every selector callback, and only then
         // reads the accepted entities' boxes. Keep those phases separate so a plugin callback that
@@ -1584,7 +1584,7 @@ impl WorldEntityManager {
         &self,
         aabb: &WorldAabb,
         candidates: EntityCollisionCandidates,
-    ) -> SmallVec<[SharedEntity; 8]> {
+    ) -> SmallVec<SharedEntity, 8> {
         let state = self.state.read();
         let mut snapshot = SmallVec::new();
 
@@ -1643,7 +1643,7 @@ impl WorldEntityManager {
     ) -> Option<Vec<SharedEntity>> {
         let state = self.state.read();
         let mut entries = Self::entity_query_entries(&state, aabb).filter(|entry| entry.accessible);
-        let mut entities = SmallVec::<[&SharedEntity; INLINE_QUERY_CAPACITY]>::new();
+        let mut entities = SmallVec::<&SharedEntity, INLINE_QUERY_CAPACITY>::new();
 
         if let Some(limit) = borrow_limit {
             entries

@@ -37,14 +37,14 @@ impl CompileModifier for ExplorationMap {
             }
             HolderSet::Single(key) => {
                 let key = format_ident!("STRUCTURE_{}", ident(key));
-                quote! { smallvec::smallvec![&*steel_registry::vanilla_structures::#key] }
+                quote! { smallvec::SmallVec::from([&*steel_registry::vanilla_structures::#key]) }
             }
             HolderSet::List(keys) => {
                 let structures = keys.iter().map(|key| {
                     let key = format_ident!("STRUCTURE_{}", ident(key));
                     quote! { &*steel_registry::vanilla_structures::#key }
                 });
-                quote! { smallvec::smallvec![#(#structures),*] }
+                quote! { smallvec::SmallVec::from([#(#structures),*]) }
             }
         };
         let decoration = ident(self.decoration.as_deref().unwrap_or("minecraft:mansion"));

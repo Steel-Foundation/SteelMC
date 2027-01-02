@@ -218,12 +218,10 @@ impl BlockBehavior for ShulkerBoxBlock {
             && let Some(shulker_box_block_entity) =
                 block_entity.downcast_ref::<ShulkerBoxBlockEntity>()
         {
-            return BlockCollisionBoxes::from_slice(&[
-                shulker_box_block_entity.get_bounding_box(state)
-            ]);
+            return BlockCollisionBoxes::from([shulker_box_block_entity.get_bounding_box(state)]);
         }
 
-        BlockCollisionBoxes::from_slice(VoxelShape::FULL_BLOCK.boxes())
+        BlockCollisionBoxes::from(VoxelShape::FULL_BLOCK.boxes())
     }
 
     fn get_block_support_boxes(
@@ -244,7 +242,7 @@ impl BlockBehavior for ShulkerBoxBlock {
             VoxelShape::FULL_BLOCK
         };
 
-        BlockCollisionBoxes::from_slice(shape.boxes())
+        BlockCollisionBoxes::from(shape.boxes())
     }
 
     fn affect_neighbors_after_removal(

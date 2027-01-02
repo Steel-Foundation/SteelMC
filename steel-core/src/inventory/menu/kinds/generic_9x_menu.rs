@@ -98,8 +98,8 @@ unsafe impl steel_utils::DowncastType for Generic9xKind {
 }
 
 impl MenuKind for Generic9xKind {
-    fn opened_containers(&self) -> smallvec::SmallVec<[ContainerId; 2]> {
-        smallvec::smallvec![self.container.container_id()]
+    fn opened_containers(&self) -> smallvec::SmallVec<ContainerId, 2> {
+        smallvec::SmallVec::from([self.container.container_id()])
     }
 
     /// Returns true if the backing container is still valid for the player.

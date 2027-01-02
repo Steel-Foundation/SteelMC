@@ -307,9 +307,11 @@ impl StableAirOccupancy {
             BlockPalette::Heterogeneous(data) => data,
             BlockPalette::Building(_) => return Self::Unknown,
         };
+
         // Classify each palette entry once instead of every block position.
-        let mut air_states = SmallVec::<[BlockStateId; 3]>::new();
+        let mut air_states = SmallVec::<BlockStateId, 3>::new();
         let mut occupied_count = 0_u16;
+
         for &(state, count) in data.palette() {
             if is_stable_vanilla_air(state) {
                 air_states.push(state);

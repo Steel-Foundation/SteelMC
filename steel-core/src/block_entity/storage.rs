@@ -59,7 +59,7 @@ pub(crate) struct ClearedBlockEntities {
     pub(crate) positions: Vec<BlockPos>,
 }
 
-pub(crate) type LifecycleDispatchers = SmallVec<[SharedBlockEntity; 2]>;
+pub(crate) type LifecycleDispatchers = SmallVec<SharedBlockEntity, 2>;
 
 impl BlockEntityStorage {
     /// Creates a new empty block entity storage.

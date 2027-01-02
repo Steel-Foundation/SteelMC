@@ -233,7 +233,7 @@ pub struct TeleportTransition {
 /// Vanilla post-teleport side effects, composed in transition order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TeleportPostTransition {
-    actions: SmallVec<[TeleportPostAction; 2]>,
+    actions: SmallVec<TeleportPostAction, 2>,
 }
 
 impl TeleportPostTransition {

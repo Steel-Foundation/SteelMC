@@ -142,7 +142,7 @@ impl BlockEntityTicker {
 
 struct BlockEntityLifecycle {
     block_state: BlockStateId,
-    events: SmallVec<[BlockEntityLifecycleEvent; 2]>,
+    events: SmallVec<BlockEntityLifecycleEvent, 2>,
     dispatching_events: bool,
 }
 

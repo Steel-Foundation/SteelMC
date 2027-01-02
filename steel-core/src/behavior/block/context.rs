@@ -101,7 +101,7 @@ pub trait Fallable: Send + Sync {
 /// Most blocks materialize their extracted static voxel shape here. Dynamic
 /// blocks such as moving pistons can instead return boxes computed from live
 /// world data without forcing runtime shapes into the static registry.
-pub type BlockCollisionBoxes = SmallVec<[BlockLocalAabb; 4]>;
+pub type BlockCollisionBoxes = SmallVec<BlockLocalAabb, 4>;
 
 /// Live parameters used to resolve a block's loot.
 ///

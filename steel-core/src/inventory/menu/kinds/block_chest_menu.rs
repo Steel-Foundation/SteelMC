@@ -17,8 +17,8 @@ use crate::{
 pub(crate) fn block_chest(
     inventory: Shared<PlayerInventory>,
     container_id: u8,
-    owners: SmallVec<[SharedBlockEntity; 2]>,
-    containers: SmallVec<[ContainerRef; 2]>,
+    owners: SmallVec<SharedBlockEntity, 2>,
+    containers: SmallVec<ContainerRef, 2>,
     slots_per_container: usize,
 ) -> Menu {
     build_chest_menu(
@@ -35,8 +35,8 @@ pub(crate) fn block_chest(
 pub(crate) fn jukebox_chest(
     inventory: Shared<PlayerInventory>,
     container_id: u8,
-    owners: SmallVec<[SharedBlockEntity; 2]>,
-    containers: SmallVec<[ContainerRef; 2]>,
+    owners: SmallVec<SharedBlockEntity, 2>,
+    containers: SmallVec<ContainerRef, 2>,
     jukebox: SharedBlockEntity,
 ) -> Menu {
     build_chest_menu(
@@ -52,8 +52,8 @@ pub(crate) fn jukebox_chest(
 fn build_chest_menu(
     inventory: Shared<PlayerInventory>,
     container_id: u8,
-    owners: SmallVec<[SharedBlockEntity; 2]>,
-    containers: SmallVec<[ContainerRef; 2]>,
+    owners: SmallVec<SharedBlockEntity, 2>,
+    containers: SmallVec<ContainerRef, 2>,
     slots_per_container: usize,
     jukebox: Option<SharedBlockEntity>,
 ) -> Menu {
@@ -89,8 +89,8 @@ fn build_chest_menu(
 }
 
 struct BlockChestKind {
-    owners: SmallVec<[SharedBlockEntity; 2]>,
-    containers: SmallVec<[ContainerRef; 2]>,
+    owners: SmallVec<SharedBlockEntity, 2>,
+    containers: SmallVec<ContainerRef, 2>,
     jukebox_playlist: Option<(SharedBlockEntity, DataSlot)>,
     opened: bool,
 }
@@ -101,7 +101,7 @@ unsafe impl DowncastType for BlockChestKind {
 }
 
 impl MenuKind for BlockChestKind {
-    fn opened_containers(&self) -> SmallVec<[ContainerId; 2]> {
+    fn opened_containers(&self) -> SmallVec<ContainerId, 2> {
         self.containers
             .iter()
             .map(ContainerRef::container_id)
