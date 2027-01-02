@@ -12,6 +12,10 @@ pub enum PartialSurfaceRule {
     Condition(PartialSurfaceCondition, &'static Self),
     /// A result that depends on more than Y and biome (e.g. badlands bands).
     Opaque,
+    /// A material ore-vein placement supplied at runtime. When no ore vein
+    /// matched, it places nothing; callers must fall back to the full rule
+    /// whenever a runtime ore-vein result exists.
+    OreVein,
 }
 
 /// A surface condition reduced to what is decidable below the preliminary surface.
@@ -71,6 +75,7 @@ impl PartialSurfaceRule {
                 }
             }
             Self::Opaque => PartialSurfaceOutcome::Evaluate,
+            Self::OreVein => PartialSurfaceOutcome::Keep,
         }
     }
 }
@@ -118,6 +123,7 @@ mod tests {
             },
             &R::Block(0),
         ),
+        R::OreVein,
         R::Condition(C::AbovePreliminarySurface, &R::Block(1)),
         R::Condition(
             C::BiomeSet(3),

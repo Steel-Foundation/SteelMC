@@ -315,13 +315,25 @@ impl<'a, N: DimensionNoises> ChunkTerrainBuilder<'a, N> {
                 index - next_ceiling + 1
             };
             let biome_id = (!self.biomes.is_empty()).then(|| self.biome_at(pos.y()));
+            let ore_veins = rule.ore_vein_results(pos.y());
+            let has_ore_vein_result = ore_veins.iter().any(Option::is_some);
+            let outcome = if has_ore_vein_result {
+                PartialSurfaceOutcome::Evaluate
+            } else {
+                rule.below_preliminary_outcome(pos.y(), biome_id)
+            };
 
-            let mut block = match rule.below_preliminary_outcome(pos.y(), biome_id) {
+            let mut block = match outcome {
                 PartialSurfaceOutcome::Keep => None,
                 PartialSurfaceOutcome::Place(state) => Some(N::surface_rule_block_states()[state]),
-                PartialSurfaceOutcome::Evaluate => {
-                    rule.apply(pos.y(), biome_id, solid_above, solid_below(), fluid_height)
-                }
+                PartialSurfaceOutcome::Evaluate => rule.apply(
+                    pos.y(),
+                    biome_id,
+                    solid_above,
+                    solid_below(),
+                    fluid_height,
+                    &ore_veins,
+                ),
             };
 
             if carved && !block.is_some_and(is_uncarvable) {
@@ -347,7 +359,14 @@ impl<'a, N: DimensionNoises> ChunkTerrainBuilder<'a, N> {
 
             if carved_top {
                 if block.is_some_and(|state| state.get_block() == &vanilla_blocks::DIRT) {
-                    block = rule.apply(pos.y(), biome_id, 1, solid_below(), fluid_height);
+                    block = rule.apply(
+                        pos.y(),
+                        biome_id,
+                        1,
+                        solid_below(),
+                        fluid_height,
+                        &ore_veins,
+                    );
                 }
                 carved_top = false;
             }
@@ -528,8 +547,8 @@ impl<'a, N: DimensionNoises> MaterialRule<'a, N> {
         stone_depth_above: i32,
         stone_depth_below: i32,
         water_height: i32,
+        ore_veins: &[Option<BlockStateId>],
     ) -> Option<BlockStateId> {
-        let ore_veins = self.ore_vein_results(block_y);
         let condition_noises = self.condition_noises();
         let mut context = SurfaceRuleContext::new(
             self.column.block_x,
@@ -547,7 +566,7 @@ impl<'a, N: DimensionNoises> MaterialRule<'a, N> {
             &condition_noises,
             N::surface_rule_block_states(),
         )
-        .with_ore_vein_results(&ore_veins);
+        .with_ore_vein_results(ore_veins);
         N::try_apply_surface_rule(&mut context)
     }
 
@@ -567,11 +586,21 @@ impl<'a, N: DimensionNoises> MaterialRule<'a, N> {
         };
 
         let start = self.column.ore_vein_start + index_y * value_count;
+        let values = &self.ore_vein_values[start..start + value_count];
+        // Each ore-vein rule stores density in an even slot and only evaluates
+        // when that density is not <= 0.
+        if !values
+            .iter()
+            .step_by(2)
+            .any(|&density| density > 0.0 || density.is_nan())
+        {
+            return results;
+        }
         N::fill_prefilled_material_ore_vein_results(
             &self.generator.noises,
             &mut self.ore_vein_cache,
             ore_veinifier,
-            &self.ore_vein_values[start..start + value_count],
+            values,
             self.column.block_x,
             block_y,
             self.column.block_z,

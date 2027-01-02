@@ -24,11 +24,6 @@ impl FeatureDecorationRunner {
             );
         };
 
-        region
-            .biome(origin)
-            .features
-            .iter()
-            .flatten()
-            .any(|feature_key| feature_key == target_feature_key)
+        region.biome(origin).has_feature(target_feature_key)
     }
 }
