@@ -355,6 +355,9 @@ impl ColumnRegionStore {
 
     /// Loads one column's raw uncompressed payload, if present.
     pub async fn load_column(&self, pos: ChunkPos) -> io::Result<Option<Vec<u8>>> {
+        if self.core.is_entry_absent_cached(pos) {
+            return Ok(None);
+        }
         let core = Arc::clone(&self.core);
         run_blocking_io(move || load_column_sync_core(&core, pos)).await
     }
@@ -382,6 +385,9 @@ impl ColumnRegionStore {
 
     /// Deletes one column asynchronously if present.
     pub async fn delete_column(&self, pos: ChunkPos) -> io::Result<()> {
+        if self.core.is_entry_absent_cached(pos) {
+            return Ok(());
+        }
         let core = Arc::clone(&self.core);
         run_blocking_io(move || delete_column_sync_core(&core, pos)).await
     }
@@ -509,6 +515,9 @@ fn delete_column_locked(
     let handle = if let Some(handle) = guard.as_mut() {
         handle
     } else {
+        if core.is_region_missing(region_pos) {
+            return Ok(());
+        }
         let Some(opened) = core.open_region_sync(region_pos, false)? else {
             return Ok(());
         };

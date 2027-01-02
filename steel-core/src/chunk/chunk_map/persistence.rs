@@ -1,3 +1,5 @@
+use rayon::prelude::*;
+
 use super::{
     Arc, Chunk, ChunkHolder, ChunkMap, ChunkPos, ChunkStatus, ChunkStorage, ClearedBlockEntities,
     FinalizedBlockEntityUnload, World, instrument, io,
@@ -8,6 +10,7 @@ use crate::save::SaveDurability;
 /// Most modified chunks copied for unloading in one tick, about 2 ms of work. The rest wait,
 /// so a long teleport does not stall the tick.
 const MAX_UNLOAD_COPIES_PER_TICK: usize = 256;
+const PARALLEL_HOLDER_DROP_THRESHOLD: usize = 64;
 
 impl ChunkMap {
     fn copy_dirty_chunk_at(chunk: &Chunk, status: ChunkStatus) -> Option<PreparedChunkSave> {
@@ -70,46 +73,66 @@ impl ChunkMap {
         }
 
         let mut to_release = Vec::new();
+        let mut deferred_drops = Vec::new();
         for (pos, holder) in unloaded {
             if holder.try_chunk(ChunkStatus::Empty).is_some() {
                 to_release.push(pos);
             }
-            self.finalize_unload(&world, pos, holder);
+            self.finalize_unload(&world, pos, holder, &mut deferred_drops);
         }
-        self.spawn_unload_writes(to_write, to_release);
+        self.spawn_unload_writes(to_write, to_release, deferred_drops);
     }
 
-    fn finalize_unload(&self, world: &Arc<World>, pos: ChunkPos, holder: Arc<ChunkHolder>) {
+    fn finalize_unload(
+        &self,
+        world: &Arc<World>,
+        pos: ChunkPos,
+        holder: Arc<ChunkHolder>,
+        deferred_drops: &mut Vec<Arc<ChunkHolder>>,
+    ) {
         let cleared = if let Some(full) = holder.try_full_chunk() {
             Self::register_pending_promotion_entities(world, pos, full);
-            full.clear_all_block_entities_staged()
+            let mut cleared = full.clear_all_block_entities_staged();
+            if cleared.positions.is_empty() && cleared.lifecycle_dispatchers.is_empty() {
+                cleared.lifecycle_dispatchers = full.deactivate_block_entities(&holder);
+            }
+            cleared
         } else if let Some(chunk) = holder.try_chunk(ChunkStatus::Empty) {
             chunk.clear_all_block_entities();
             ClearedBlockEntities::default()
         } else {
             ClearedBlockEntities::default()
         };
-        self.finalized_block_entity_unloads
-            .lock()
-            .push(FinalizedBlockEntityUnload {
-                holder,
-                lifecycle_dispatchers: cleared.lifecycle_dispatchers,
-                positions: cleared.positions,
-            });
+        if cleared.positions.is_empty() && cleared.lifecycle_dispatchers.is_empty() {
+            deferred_drops.push(holder);
+        } else {
+            self.finalized_block_entity_unloads
+                .lock()
+                .push(FinalizedBlockEntityUnload {
+                    holder,
+                    lifecycle_dispatchers: cleared.lifecycle_dispatchers,
+                    positions: cleared.positions,
+                });
+        }
         world.unregister_full_chunk_ticks(pos);
     }
 
-    /// Writes queued chunks in the background, then lets their region files close.
+    /// Writes queued chunks in the background, drops unloaded holders off-tick, and lets
+    /// their region files close.
     fn spawn_unload_writes(
         self: &Arc<Self>,
         mut to_write: Vec<ChunkPos>,
         to_release: Vec<ChunkPos>,
+        deferred_drops: Vec<Arc<ChunkHolder>>,
     ) {
-        if !matches!(self.storage.as_ref(), ChunkStorage::Disk(_)) {
-            return;
+        let is_disk = matches!(self.storage.as_ref(), ChunkStorage::Disk(_));
+        if is_disk {
+            to_write.extend(self.storage.take_due_retries());
+        } else {
+            to_write.clear();
         }
-        to_write.extend(self.storage.take_due_retries());
-        if to_write.is_empty() && to_release.is_empty() {
+        let has_disk_work = is_disk && (!to_write.is_empty() || !to_release.is_empty());
+        if !has_disk_work && deferred_drops.is_empty() {
             return;
         }
 
@@ -117,13 +140,20 @@ impl ChunkMap {
         let token = self.task_tracker.token();
         self.chunk_runtime.spawn_blocking(move || {
             let _token = token;
-            for pos in to_write {
-                // Storage logs a failed write and keeps the chunk queued.
-                let _ = storage.write_queued_sync(pos);
+            if deferred_drops.len() >= PARALLEL_HOLDER_DROP_THRESHOLD {
+                deferred_drops.into_par_iter().for_each(drop);
+            } else {
+                drop(deferred_drops);
             }
-            for pos in to_release {
-                if let Err(error) = storage.release_chunk_sync(pos) {
-                    tracing::error!(?pos, "Error releasing chunk: {error}");
+            if has_disk_work {
+                for pos in to_write {
+                    // Storage logs a failed write and keeps the chunk queued.
+                    let _ = storage.write_queued_sync(pos);
+                }
+                for pos in to_release {
+                    if let Err(error) = storage.release_chunk_sync(pos) {
+                        tracing::error!(?pos, "Error releasing chunk: {error}");
+                    }
                 }
             }
         });

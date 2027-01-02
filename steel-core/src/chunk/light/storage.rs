@@ -415,6 +415,39 @@ impl ChunkLightData {
         Self::new(min_y, height).expect("invalid world height for chunk light data")
     }
 
+    /// Returns whether both layers' stored emptiness maps already match `sections`.
+    pub fn emptiness_maps_match_sections(
+        &self,
+        sections: &Sections,
+    ) -> Result<bool, ChunkLightEmptinessMapLengthError> {
+        let actual = sections.sections.len();
+        if actual != self.block.chunk_section_count() {
+            return Err(ChunkLightEmptinessMapLengthError {
+                expected: self.block.chunk_section_count(),
+                actual,
+            });
+        }
+        if actual != self.sky.chunk_section_count() {
+            return Err(ChunkLightEmptinessMapLengthError {
+                expected: self.sky.chunk_section_count(),
+                actual,
+            });
+        }
+        let (Some(block_map), Some(sky_map)) =
+            (self.block.emptiness_map(), self.sky.emptiness_map())
+        else {
+            return Ok(false);
+        };
+        Ok(sections
+            .sections
+            .iter()
+            .zip(block_map.iter().zip(sky_map.iter()))
+            .all(|(section, (&block_empty, &sky_empty))| {
+                let empty = section.is_empty();
+                block_empty == empty && sky_empty == empty
+            }))
+    }
+
     /// Refreshes both layer emptiness maps from current chunk section counters.
     pub fn refresh_emptiness_maps_from_sections(
         &mut self,

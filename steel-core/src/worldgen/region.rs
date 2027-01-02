@@ -4,12 +4,16 @@
 //! stay inside the stage's block-state write radius. `WorldGenRegion` centralizes that
 //! contract so feature, structure, and vegetation code cannot bypass the chunk pyramid.
 
-use std::{cell::RefCell, sync::Weak, time::Instant};
+use std::{
+    cell::RefCell,
+    ops::RangeInclusive,
+    sync::{Arc, Weak, atomic::Ordering},
+    time::Instant,
+};
 
 use parking_lot::{RwLockReadGuard, RwLockWriteGuard};
 use simdnbt::owned::NbtCompound;
 use small_map::FxSmallMap;
-use smallvec::SmallVec;
 
 use steel_registry::{
     REGISTRY, RegistryExt as _, biome::BiomeRef, block_entity_type::BlockEntityTypeRef,
@@ -33,6 +37,7 @@ use crate::chunk::{
     full_chunk::FullChunkRef,
     heightmap::{Heightmap, HeightmapType},
     light::{ChunkLightData, LightLayer, MAX_LIGHT_LEVEL},
+    paletted_container::{BlockPalette, BuildingCube},
     section::{SectionHolder, SectionWriteGuard, Sections},
     status::ChunkStatus,
 };
@@ -87,6 +92,8 @@ struct CachedWorldGenChunk<'region> {
     chunk: &'region Chunk,
     verified_status: ChunkStatus,
     access_mode: WorldGenAccessMode,
+    /// Per-section lock-free [`BuildingCube`] cache populated lazily on heterogeneous reads.
+    building_cubes: Box<[Option<Arc<BuildingCube>>]>,
 }
 
 /// A generation dependency with access semantics captured when it was acquired.
@@ -112,6 +119,10 @@ impl WorldGenChunkRef<'_> {
     #[must_use]
     pub(crate) const fn sections(&self) -> &Sections {
         self.chunk.sections()
+    }
+
+    pub(crate) fn structure_starts(&self) -> RwLockReadGuard<'_, StructureStartMap> {
+        self.chunk.structure_starts()
     }
 
     pub(crate) fn structure_starts_mut(&self) -> RwLockWriteGuard<'_, StructureStartMap> {
@@ -163,16 +174,6 @@ impl WorldGenAccessMode {
     }
 }
 
-// keep four probed chunks inline bigger scans spill to the heap
-const INLINE_PROBED_HEIGHT_CHUNKS: usize = 4;
-
-/// a chunk already reached by the height scan
-struct ProbedHeightChunk {
-    chunk: (i32, i32),
-    /// no cached columns means regular lookups including readonly full chunks
-    columns: Option<[i32; 256]>,
-}
-
 #[derive(Default)]
 struct CachedWorldgenHeightmaps {
     world_surface_wg: Option<Box<[i32; 256]>>,
@@ -222,8 +223,12 @@ impl<'a> WorldGenRegion<'a> {
         center: ChunkPos,
         random: RandomSource,
     ) -> Self {
-        let chunk_cache_radius =
-            i32::try_from(step.direct_dependencies.get_radius()).unwrap_or(i32::MAX);
+        let step_radius = i32::try_from(step.direct_dependencies.get_radius()).unwrap_or(i32::MAX);
+        let chunk_cache_radius = if cache.is_empty() {
+            step_radius
+        } else {
+            step_radius.min(cache.radius())
+        };
         let chunk_cache_size = chunk_cache_radius.saturating_mul(2).saturating_add(1);
         let chunk_cache_len =
             usize::try_from(chunk_cache_size.saturating_mul(chunk_cache_size)).unwrap_or(0);
@@ -412,14 +417,23 @@ impl<'a> WorldGenRegion<'a> {
             return f(chunk);
         };
 
-        let cache_needs_update = self.chunks.borrow().get(cache_index).is_none_or(|cached| {
-            cached
-                .as_ref()
-                .is_none_or(|cached| status > cached.verified_status)
-        });
+        let cached_hit = self
+            .chunks
+            .borrow()
+            .get(cache_index)
+            .and_then(Option::as_ref)
+            .filter(|cached| status <= cached.verified_status)
+            .map(|cached| WorldGenChunkRef {
+                holder: cached.holder,
+                chunk: cached.chunk,
+                access_mode: cached.access_mode,
+            });
+        if let Some(chunk_ref) = cached_hit {
+            return f(chunk_ref);
+        }
 
-        if cache_needs_update {
-            let chunk = self.chunk(chunk_x, chunk_z, status);
+        let chunk = self.chunk(chunk_x, chunk_z, status);
+        {
             let mut chunks = self.chunks.borrow_mut();
             let Some(slot) = chunks.get_mut(cache_index) else {
                 panic!("Worldgen region cache index {cache_index} escaped its storage");
@@ -432,41 +446,140 @@ impl<'a> WorldGenRegion<'a> {
                     holder: chunk.holder,
                     chunk: chunk.chunk,
                     verified_status: status,
+                    building_cubes: Box::default(),
                 });
             }
         }
 
-        let chunks = self.chunks.borrow();
-        let Some(Some(cached)) = chunks.get(cache_index) else {
-            panic!("Worldgen region cache failed to store chunk ({chunk_x}, {chunk_z})");
-        };
-        f(WorldGenChunkRef {
-            holder: cached.holder,
-            chunk: cached.chunk,
-            access_mode: cached.access_mode,
-        })
+        f(chunk)
     }
 
-    fn chunk_cache_index(&self, chunk_x: i32, chunk_z: i32) -> Option<usize> {
+    const fn chunk_cache_index(&self, chunk_x: i32, chunk_z: i32) -> Option<usize> {
         let radius = self.chunk_cache_radius;
-        let size = radius.checked_mul(2)?.checked_add(1)?;
-        let rel_x = chunk_x.checked_sub(self.center.0.x)?.checked_add(radius)?;
-        let rel_z = chunk_z.checked_sub(self.center.0.y)?.checked_add(radius)?;
-        if rel_x < 0 || rel_x >= size || rel_z < 0 || rel_z >= size {
-            return None;
+        let size = (radius * 2 + 1) as u32;
+        let rel_x = chunk_x.wrapping_sub(self.center.0.x).wrapping_add(radius) as u32;
+        let rel_z = chunk_z.wrapping_sub(self.center.0.y).wrapping_add(radius) as u32;
+        if rel_x < size && rel_z < size {
+            Some((rel_z * size + rel_x) as usize)
+        } else {
+            None
         }
-
-        usize::try_from(rel_z.checked_mul(size)?.checked_add(rel_x)?).ok()
     }
 
     /// Gets a block state through the region dependency contract.
     ///
+    /// Uses per-section lock-free [`BuildingCube`] caching for heterogeneous sections
+    /// in worldgen `Building` mode and lock-free homogeneous mirrors to avoid section
+    /// `RwLock` atomic traffic across concurrent feature workers.
+    ///
     /// # Panics
     /// Panics if the position's chunk is outside this step's direct dependencies.
+    #[inline]
     #[must_use]
     pub fn block_state(&self, pos: BlockPos) -> BlockStateId {
+        let y = pos.0.y;
+        let min_y = self.min_y();
+        if y < min_y || y >= min_y + self.height() {
+            return REGISTRY.blocks.get_default_state_id(&vanilla_blocks::AIR);
+        }
         let chunk_x = SectionPos::block_to_section_coord(pos.x());
         let chunk_z = SectionPos::block_to_section_coord(pos.z());
+        let section_index = ((y - min_y) as usize) >> 4;
+        let local_x = (pos.0.x & 15) as usize;
+        let local_y = (y & 15) as usize;
+        let local_z = (pos.0.z & 15) as usize;
+        let linear = (local_y << 8) | (local_z << 4) | local_x;
+
+        if let Some(cache_index) = self.chunk_cache_index(chunk_x, chunk_z) {
+            let chunks = self.chunks.borrow();
+            if let Some(cached) = chunks[cache_index].as_ref() {
+                if let Some(cube) = cached
+                    .building_cubes
+                    .get(section_index)
+                    .and_then(Option::as_ref)
+                    && let Some(raw) = cube.get_if_attached(linear)
+                {
+                    return BlockStateId(raw);
+                }
+                if let Some(state) =
+                    cached.chunk.sections().sections[section_index].try_get_homogeneous()
+                {
+                    return state;
+                }
+            }
+            drop(chunks);
+            return self.block_state_cached_slow(
+                cache_index,
+                chunk_x,
+                chunk_z,
+                section_index,
+                local_x,
+                local_y,
+                local_z,
+            );
+        }
+
+        self.block_state_uncached(pos, chunk_x, chunk_z)
+    }
+
+    #[cold]
+    #[inline(never)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "cold slow path unpacked by inline block_state fast path"
+    )]
+    fn block_state_cached_slow(
+        &self,
+        cache_index: usize,
+        chunk_x: i32,
+        chunk_z: i32,
+        section_index: usize,
+        local_x: usize,
+        local_y: usize,
+        local_z: usize,
+    ) -> BlockStateId {
+        let mut chunks = self.chunks.borrow_mut();
+        if let Some(cached) = chunks[cache_index].as_mut() {
+            if !cached.building_cubes.is_empty() {
+                cached.building_cubes[section_index] = None;
+            }
+            let sections = &cached.chunk.sections().sections;
+            let (state, maybe_cube) =
+                sections[section_index].get_block_state_or_building(local_x, local_y, local_z);
+            if let Some(cube) = maybe_cube {
+                if cached.building_cubes.is_empty() {
+                    cached.building_cubes = vec![None; sections.len()].into_boxed_slice();
+                }
+                cached.building_cubes[section_index] = Some(cube);
+            }
+            return state;
+        }
+        drop(chunks);
+
+        let chunk = self.chunk(chunk_x, chunk_z, ChunkStatus::Empty);
+        let sections = &chunk.chunk.sections().sections;
+        let (state, maybe_cube) =
+            sections[section_index].get_block_state_or_building(local_x, local_y, local_z);
+        let mut building_cubes = Box::default();
+        if let Some(cube) = maybe_cube {
+            let mut cubes = vec![None; sections.len()].into_boxed_slice();
+            cubes[section_index] = Some(cube);
+            building_cubes = cubes;
+        }
+        let mut chunks = self.chunks.borrow_mut();
+        chunks[cache_index] = Some(CachedWorldGenChunk {
+            access_mode: chunk.access_mode,
+            holder: chunk.holder,
+            chunk: chunk.chunk,
+            verified_status: ChunkStatus::Empty,
+            building_cubes,
+        });
+        state
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn block_state_uncached(&self, pos: BlockPos, chunk_x: i32, chunk_z: i32) -> BlockStateId {
         self.with_cached_chunk(chunk_x, chunk_z, ChunkStatus::Empty, |chunk| {
             chunk.chunk.get_block_state(pos)
         })
@@ -750,8 +863,11 @@ impl<'a> WorldGenRegion<'a> {
         })
     }
 
-    /// any column in this inclusive rectangle reaching `min_height`
-    /// scans x then z the first lookup per chunk keeps normal access and cache order
+    /// Returns whether any column in this inclusive rectangle reaches `min_height`.
+    ///
+    /// Visits chunks in x-then-z order so the first lookup per chunk preserves
+    /// normal access validation and cache population order without copying
+    /// cached heightmap arrays.
     #[must_use]
     pub fn any_height_at_least(
         &self,
@@ -760,45 +876,66 @@ impl<'a> WorldGenRegion<'a> {
         (max_x, max_z): (i32, i32),
         min_height: i32,
     ) -> bool {
-        let mut probed: SmallVec<[ProbedHeightChunk; INLINE_PROBED_HEIGHT_CHUNKS]> =
-            SmallVec::new();
+        if min_x > max_x || min_z > max_z {
+            return false;
+        }
 
-        for x in min_x..=max_x {
-            for z in min_z..=max_z {
-                let chunk = (
-                    SectionPos::block_to_section_coord(x),
-                    SectionPos::block_to_section_coord(z),
-                );
-                let column_index = (x & 15) as usize + (z & 15) as usize * 16;
-                let height = match probed.iter().find(|probed| probed.chunk == chunk) {
-                    Some(ProbedHeightChunk {
-                        columns: Some(columns),
-                        ..
-                    }) => columns[column_index],
-                    Some(_) => self.height_at(heightmap_type, x, z),
-                    None => {
-                        let height = self.height_at(heightmap_type, x, z);
-                        probed.push(ProbedHeightChunk {
-                            chunk,
-                            columns: self.cached_proto_columns(heightmap_type, chunk),
-                        });
-                        height
-                    }
-                };
-                if height >= min_height {
+        let min_chunk_x = SectionPos::block_to_section_coord(min_x);
+        let max_chunk_x = SectionPos::block_to_section_coord(max_x);
+        let min_chunk_z = SectionPos::block_to_section_coord(min_z);
+        let max_chunk_z = SectionPos::block_to_section_coord(max_z);
+
+        for chunk_x in min_chunk_x..=max_chunk_x {
+            let x0 = min_x.max(chunk_x << 4);
+            let x1 = max_x.min((chunk_x << 4) + 15);
+            for chunk_z in min_chunk_z..=max_chunk_z {
+                let z0 = min_z.max(chunk_z << 4);
+                let z1 = max_z.min((chunk_z << 4) + 15);
+
+                // First lookup validates chunk access and populates the proto cache.
+                if self.height_at(heightmap_type, x0, z0) >= min_height {
                     return true;
+                }
+                if x0 == x1 && z0 == z1 {
+                    continue;
+                }
+
+                if let Some(found) = self.scan_cached_proto_height_rect(
+                    heightmap_type,
+                    chunk_x,
+                    chunk_z,
+                    (x0 & 15) as usize..=(x1 & 15) as usize,
+                    (z0 & 15) as usize..=(z1 & 15) as usize,
+                    min_height,
+                ) {
+                    if found {
+                        return true;
+                    }
+                    continue;
+                }
+
+                for x in x0..=x1 {
+                    let z_start = if x == x0 { z0 + 1 } else { z0 };
+                    for z in z_start..=z1 {
+                        if self.height_at(heightmap_type, x, z) >= min_height {
+                            return true;
+                        }
+                    }
                 }
             }
         }
         false
     }
 
-    /// copy the proto chunk columns if `height_at` already cached them
-    fn cached_proto_columns(
+    fn scan_cached_proto_height_rect(
         &self,
         heightmap_type: HeightmapType,
-        (chunk_x, chunk_z): (i32, i32),
-    ) -> Option<[i32; 256]> {
+        chunk_x: i32,
+        chunk_z: i32,
+        x_bounds: RangeInclusive<usize>,
+        z_bounds: RangeInclusive<usize>,
+        min_height: i32,
+    ) -> Option<bool> {
         let cache_index = self.chunk_cache_index(chunk_x, chunk_z)?;
         let writable = self
             .chunks
@@ -811,7 +948,17 @@ impl<'a> WorldGenRegion<'a> {
         }
 
         let heightmaps = self.worldgen_heightmaps.borrow();
-        heightmaps.get(cache_index)?.get(heightmap_type).copied()
+        let columns = heightmaps.get(cache_index)?.get(heightmap_type)?;
+        for local_z in z_bounds {
+            let row = &columns[local_z * 16..(local_z + 1) * 16];
+            if row[*x_bounds.start()..=*x_bounds.end()]
+                .iter()
+                .any(|&height| height >= min_height)
+            {
+                return Some(true);
+            }
+        }
+        Some(false)
     }
 
     fn cached_proto_height_at(
@@ -1061,6 +1208,10 @@ impl<'region, 'world, 'profile> WorldGenBulkSectionAccess<'region, 'world, 'prof
     }
 
     /// Replaces already-filtered ore target positions that all belong to one section.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keeps homogeneous, building, and heterogeneous ore-replacement fast paths together"
+    )]
     pub(crate) fn replace_ore_target_block_states_in_section(
         &mut self,
         chunk_x: i32,
@@ -1103,6 +1254,16 @@ impl<'region, 'world, 'profile> WorldGenBulkSectionAccess<'region, 'world, 'prof
             );
         };
 
+        // Skip acquiring the exclusive write lock when a homogeneous section has no matching targets.
+        if ore_profile.is_none()
+            && let Some(old_state) = section.try_get_homogeneous()
+            && !positions
+                .iter()
+                .any(|pos| replacement(old_state, section_base_y + i32::from(pos.y())).is_some())
+        {
+            return 0;
+        }
+
         let mut section_guard = Self::ore_section_write_guard(ore_profile, section, key);
         let mut placed = 0_u64;
         let mut dirty = false;
@@ -1129,22 +1290,85 @@ impl<'region, 'world, 'profile> WorldGenBulkSectionAccess<'region, 'world, 'prof
                 }
             }
         } else {
-            for &pos in positions {
-                let local_x = usize::from(pos.x());
-                let local_y = usize::from(pos.y());
-                let local_z = usize::from(pos.z());
-                let old_state = section_guard.states().get(local_x, local_y, local_z);
-                if let Some(state) = replacement(old_state, section_base_y + local_y as i32) {
-                    let old_state = Self::set_bulk_block_state(
-                        chunk.holder,
-                        &mut section_guard,
-                        local_x,
-                        local_y,
-                        local_z,
-                        state,
-                    );
-                    dirty |= old_state != state;
+            let Some(published_status) = chunk.holder.published_status() else {
+                panic!("worldgen chunk data cannot lose its published status");
+            };
+            if chunk.chunk.tracks_generation_writes(published_status) {
+                for &pos in positions {
+                    let local_x = usize::from(pos.x());
+                    let local_y = usize::from(pos.y());
+                    let local_z = usize::from(pos.z());
+                    let old_state = section_guard.states().get(local_x, local_y, local_z);
+                    if let Some(state) = replacement(old_state, section_base_y + local_y as i32) {
+                        section_guard.finalize_generation_counts_if_needed();
+                        let old_state =
+                            section_guard.set_block_state(local_x, local_y, local_z, state);
+                        dirty |= old_state != state;
+                        placed += 1;
+                    }
+                }
+            } else if let BlockPalette::Homogeneous(old_state) = section_guard.states() {
+                let old_state = *old_state;
+                let mut first_match = None;
+                for (idx, &pos) in positions.iter().enumerate() {
+                    let local_y = usize::from(pos.y());
+                    if let Some(state) = replacement(old_state, section_base_y + local_y as i32) {
+                        first_match = Some((idx, pos, state));
+                        break;
+                    }
+                }
+                if let Some((start_idx, first_pos, first_state)) = first_match {
+                    section_guard.states_mut().enter_building_mode();
+                    let Some(cube) = section_guard.states().as_building_atomics() else {
+                        unreachable!("just entered building mode");
+                    };
+                    let first_linear = (usize::from(first_pos.y()) << 8)
+                        | (usize::from(first_pos.z()) << 4)
+                        | usize::from(first_pos.x());
+                    cube[first_linear].store(first_state.0, Ordering::Relaxed);
+                    dirty |= old_state != first_state;
                     placed += 1;
+                    for &pos in &positions[start_idx + 1..] {
+                        let local_y = usize::from(pos.y());
+                        let linear =
+                            (local_y << 8) | (usize::from(pos.z()) << 4) | usize::from(pos.x());
+                        let prev = BlockStateId(cube[linear].load(Ordering::Relaxed));
+                        if let Some(state) = replacement(prev, section_base_y + local_y as i32) {
+                            cube[linear].store(state.0, Ordering::Relaxed);
+                            dirty |= prev != state;
+                            placed += 1;
+                        }
+                    }
+                }
+            } else if matches!(section_guard.states(), BlockPalette::Building(_)) {
+                // Trigger DerefMut once so stable_air_occupancy is invalidated before mutation.
+                let _ = section_guard.states_mut();
+                let Some(cube) = section_guard.states().as_building_atomics() else {
+                    unreachable!("checked Building variant");
+                };
+                for &pos in positions {
+                    let local_y = usize::from(pos.y());
+                    let linear =
+                        (local_y << 8) | (usize::from(pos.z()) << 4) | usize::from(pos.x());
+                    let prev = BlockStateId(cube[linear].load(Ordering::Relaxed));
+                    if let Some(state) = replacement(prev, section_base_y + local_y as i32) {
+                        cube[linear].store(state.0, Ordering::Relaxed);
+                        dirty |= prev != state;
+                        placed += 1;
+                    }
+                }
+            } else {
+                for &pos in positions {
+                    let local_x = usize::from(pos.x());
+                    let local_y = usize::from(pos.y());
+                    let local_z = usize::from(pos.z());
+                    let old_state = section_guard.states().get(local_x, local_y, local_z);
+                    if let Some(state) = replacement(old_state, section_base_y + local_y as i32) {
+                        let old_state = section_guard
+                            .set_block_state_for_generation(local_x, local_y, local_z, state);
+                        dirty |= old_state != state;
+                        placed += 1;
+                    }
                 }
             }
         }
@@ -1176,6 +1400,9 @@ impl<'region, 'world, 'profile> WorldGenBulkSectionAccess<'region, 'world, 'prof
         let chunk_x = SectionPos::block_to_section_coord(pos.x());
         let chunk_z = SectionPos::block_to_section_coord(pos.z());
         let chunk = self.chunk(chunk_x, chunk_z, ChunkStatus::Empty);
+        if ore_profile.is_none() && chunk.access_mode.allows_writes() {
+            return self.region.block_state(pos);
+        }
         let Some(section) = Self::section_for_read(chunk, section_index) else {
             Self::record_ore_read_time(ore_profile, started_at);
             return air;
@@ -1383,6 +1610,7 @@ impl<'region, 'world, 'profile> WorldGenBulkSectionAccess<'region, 'world, 'prof
                         holder: chunk.holder,
                         chunk: chunk.chunk,
                         verified_status: status,
+                        building_cubes: Box::default(),
                     },
                 );
             }
@@ -1585,7 +1813,11 @@ mod tests {
     use std::sync::{Arc, Weak};
 
     use steel_registry::{init_vanilla_registry, vanilla_blocks};
-    use steel_utils::{BlockPos, ChunkPos, types::UpdateFlags};
+    use steel_utils::{
+        BlockPos, ChunkPos, PackedSectionBlockPos,
+        random::{RandomSource, legacy_random::LegacyRandom},
+        types::UpdateFlags,
+    };
     use steel_worldgen::density_functions::overworld::OverworldNoiseSettings;
 
     use super::{
@@ -1596,11 +1828,14 @@ mod tests {
     use crate::chunk::{
         Chunk,
         chunk_holder::ChunkHolder,
+        chunk_holder_cache::ChunkHolderCache,
+        chunk_pyramid::GENERATION_PYRAMID,
         chunk_ticket_manager::ChunkTicketLevel,
         heightmap::{Heightmap, HeightmapType},
         section::{ChunkSection, SectionHolder, Sections},
         status::ChunkStatus,
     };
+    use crate::test_support::fresh_test_world;
 
     fn test_holder() -> ChunkHolder {
         ChunkHolder::new(
@@ -1726,12 +1961,14 @@ mod tests {
             chunk: &chunk,
             verified_status: ChunkStatus::Empty,
             access_mode: WorldGenAccessMode::WritableProto,
+            building_cubes: Box::default(),
         };
         let full_imposter = CachedWorldGenChunk {
             holder: &holder,
             chunk: &chunk,
             verified_status: ChunkStatus::Full,
             access_mode: WorldGenAccessMode::ReadOnlyFull,
+            building_cubes: Box::default(),
         };
 
         assert!(WorldGenBulkSectionAccess::section_for_read(&writable, 0).is_some());
@@ -1834,5 +2071,46 @@ mod tests {
         let mut section = chunk.sections().sections[0].write();
         WorldGenBulkSectionAccess::set_bulk_block_state(&holder, &mut section, 4, 5, 6, stone);
         assert_eq!(section.non_empty_block_count(), 2);
+    }
+
+    /// A neighbor's ore vein can reach this chunk between its light initialization and its
+    /// publication, while it still reports the Features status.
+    #[test]
+    fn ore_write_during_light_initialization_updates_section_counts() {
+        let world = fresh_test_world("ore_write_during_light_initialization");
+        let center = ChunkPos::new(0, 0);
+        let holder = published_holder(ChunkStatus::Features);
+        let Some(chunk) = holder.try_chunk(ChunkStatus::Features) else {
+            panic!("test chunk was not published");
+        };
+        chunk.initialize_light_sources();
+
+        let cache =
+            ChunkHolderCache::from_pinned(0, 0, 0, vec![Some(holder.add_save_dependency())]);
+        let region = WorldGenRegion::new(
+            &world.world.chunk_map.world_gen_context,
+            GENERATION_PYRAMID.get_step_to(ChunkStatus::Features),
+            &cache,
+            center,
+            RandomSource::Legacy(LegacyRandom::from_seed(0)),
+        );
+        let stone = vanilla_blocks::STONE.default_state();
+        let placed = region
+            .bulk_section_access_for_ore(None)
+            .replace_ore_target_block_states_in_section(
+                0,
+                0,
+                0,
+                &[PackedSectionBlockPos::from_block_pos(BlockPos::new(
+                    1, 2, 3,
+                ))],
+                |_, _| Some(stone),
+            );
+
+        assert_eq!(placed, 1);
+        assert_eq!(
+            chunk.sections().sections[0].read().non_empty_block_count(),
+            1
+        );
     }
 }

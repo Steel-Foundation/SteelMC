@@ -2,10 +2,59 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
 
 use steel_registry::biome::BiomeRef;
 use steel_registry::feature::PlacedFeatureEntryRef;
 use steel_registry::{Registry, RegistryEntry as _, RegistryExt as _};
+
+/// Compact bitset over registered biome IDs (inline up to 128 biomes).
+#[derive(Clone, Debug)]
+pub(super) struct BiomeBitset {
+    words: SmallVec<[u64; 2]>,
+}
+
+impl BiomeBitset {
+    pub(super) fn with_biome_count(biome_count: usize) -> Self {
+        let word_count = biome_count.div_ceil(u64::BITS as usize);
+        Self {
+            words: SmallVec::from_elem(0, word_count),
+        }
+    }
+
+    #[inline]
+    pub(super) fn insert(&mut self, biome_id: usize) {
+        let word_index = biome_id / u64::BITS as usize;
+        if word_index >= self.words.len() {
+            self.words.resize(word_index + 1, 0);
+        }
+        self.words[word_index] |= 1_u64 << (biome_id % u64::BITS as usize);
+    }
+
+    #[inline]
+    #[must_use]
+    pub(super) fn contains(&self, biome_id: usize) -> bool {
+        let word_index = biome_id / u64::BITS as usize;
+        self.words
+            .get(word_index)
+            .is_some_and(|&word| word & (1_u64 << (biome_id % u64::BITS as usize)) != 0)
+    }
+
+    #[inline]
+    #[must_use]
+    pub(super) fn is_subset_of(&self, other: &Self) -> bool {
+        for (i, &word) in self.words.iter().enumerate() {
+            if word == 0 {
+                continue;
+            }
+            let other_word = other.words.get(i).copied().unwrap_or(0);
+            if word & !other_word != 0 {
+                return false;
+            }
+        }
+        true
+    }
+}
 
 /// Cached vanilla ordering for all placed features reachable from a biome source.
 #[derive(Debug)]
@@ -16,6 +65,7 @@ pub(super) struct FeatureSorter {
 #[derive(Debug)]
 pub(super) struct FeatureStepData {
     features: Box<[PlacedFeatureEntryRef]>,
+    allowed_biomes: Box<[BiomeBitset]>,
     index_by_placed_feature_id: FxHashMap<usize, usize>,
     feature_indices_by_biome_id: FxHashMap<usize, Box<[usize]>>,
 }
@@ -163,9 +213,23 @@ impl FeatureSorter {
             };
         };
 
+        let biome_count = registry.biomes.len();
+        let mut allowed_by_placed_feature_id = FxHashMap::<usize, BiomeBitset>::default();
+        for (biome_id, biome) in registry.biomes.iter() {
+            for feature_key in biome.features.iter().flatten() {
+                if let Some(placed_feature_id) = registry.placed_features.id_from_key(feature_key) {
+                    allowed_by_placed_feature_id
+                        .entry(placed_feature_id)
+                        .or_insert_with(|| BiomeBitset::with_biome_count(biome_count))
+                        .insert(biome_id);
+                }
+            }
+        }
+
         let mut steps = Vec::with_capacity(max_step + 1);
         for step in 0..=max_step {
             let mut features = Vec::new();
+            let mut allowed_biomes = Vec::new();
             let mut index_by_placed_feature_id = FxHashMap::default();
 
             for feature in sorted_features
@@ -182,11 +246,18 @@ impl FeatureSorter {
                 };
                 let index = features.len();
                 features.push(placed_feature);
+                allowed_biomes.push(
+                    allowed_by_placed_feature_id
+                        .get(&feature.placed_feature_id)
+                        .cloned()
+                        .unwrap_or_else(|| BiomeBitset::with_biome_count(biome_count)),
+                );
                 index_by_placed_feature_id.insert(feature.placed_feature_id, index);
             }
 
             steps.push(FeatureStepData {
                 features: features.into_boxed_slice(),
+                allowed_biomes: allowed_biomes.into_boxed_slice(),
                 index_by_placed_feature_id,
                 feature_indices_by_biome_id: FxHashMap::default(),
             });
@@ -247,6 +318,10 @@ impl FeatureStepData {
 
     pub(super) fn feature(&self, index: usize) -> Option<PlacedFeatureEntryRef> {
         self.features.get(index).copied()
+    }
+
+    pub(super) fn allowed_biomes(&self, index: usize) -> Option<&BiomeBitset> {
+        self.allowed_biomes.get(index)
     }
 
     pub(super) fn feature_indices_for_biome(&self, biome_id: usize) -> Option<&[usize]> {

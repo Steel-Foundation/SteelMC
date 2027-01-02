@@ -3,14 +3,21 @@
     reason = "geode placement is kept linear to preserve vanilla parity"
 )]
 
+use std::simd::f64x8;
+use std::sync::Arc;
+
 use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
 
 use steel_utils::locks::SyncMutex;
 
 use crate::worldgen::feature::prelude::*;
 use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
-static GEODE_NOISE_BY_SEED: LazyLock<SyncMutex<FxHashMap<i64, NormalNoise>>> =
+const GEODE_SIMD_LANES: usize = 8;
+const GEODE_INLINE_POINTS: usize = 8;
+
+static GEODE_NOISE_BY_SEED: LazyLock<SyncMutex<FxHashMap<i64, Arc<NormalNoise>>>> =
     LazyLock::new(|| SyncMutex::new(FxHashMap::default()));
 
 impl FeatureDecorationRunner {
@@ -62,79 +69,161 @@ impl FeatureDecorationRunner {
             config.max_gen_offset,
             config.max_gen_offset,
         );
-        Self::for_each_vanilla_between_closed(min, max, |pos| {
-            let noise_offset = f64::from(noise.get_value(
-                f64::from(pos.x()),
-                f64::from(pos.y()),
-                f64::from(pos.z()),
-            )) * config.noise_multiplier;
-            let dist_sum_shell =
-                Self::geode_distance_sum(pos, &points, noise_offset, |offset| offset);
-            let dist_sum_crack = Self::geode_distance_sum(pos, &crack_points, noise_offset, |_| {
-                crack.crack_point_offset
-            });
+        let width = (max.x() - min.x() + 1) as usize;
+        let height = (max.y() - min.y() + 1) as usize;
+        let mut noise_slice = vec![0.0_f32; width * height];
+        let mut row_terms =
+            SmallVec::<[(f64, f64); GEODE_INLINE_POINTS]>::with_capacity(points.len());
 
-            if dist_sum_shell >= outer_crust {
-                if should_generate_crack
-                    && dist_sum_crack >= crack_size
-                    && dist_sum_shell < inner_air
-                {
-                    Self::safe_set_geode_block(
-                        region,
-                        registry,
-                        pos,
-                        vanilla_blocks::AIR.default_state(),
-                        blocks.cannot_replace,
-                    );
-                    Self::schedule_geode_adjacent_fluid_ticks(region, pos);
-                } else if dist_sum_shell >= inner_air {
-                    let state = BlockStateProviderEvaluator::sample_block_state_provider(
-                        region,
-                        registry,
-                        random,
-                        &blocks.filling_provider,
-                        pos,
-                    );
-                    Self::safe_set_geode_block(region, registry, pos, state, blocks.cannot_replace);
-                } else if dist_sum_shell >= innermost_block_layer {
-                    let use_alternate_layer =
-                        random.next_f32() < config.use_alternate_layer0_chance as f32;
-                    let provider = if use_alternate_layer {
-                        &blocks.alternate_inner_layer_provider
-                    } else {
-                        &blocks.inner_layer_provider
-                    };
-                    let state = BlockStateProviderEvaluator::sample_block_state_provider(
-                        region, registry, random, provider, pos,
-                    );
-                    Self::safe_set_geode_block(region, registry, pos, state, blocks.cannot_replace);
-
-                    if (!config.placements_require_layer0_alternate || use_alternate_layer)
-                        && random.next_f32() < config.use_potential_placements_chance as f32
-                    {
-                        potential_crystal_placements.push(pos);
+        for z in min.z()..=max.z() {
+            let z_f64 = f64::from(z);
+            for x_idx in 0..width {
+                let x_f64 = f64::from(min.x() + x_idx as i32);
+                let mut y_idx = 0;
+                while y_idx + GEODE_SIMD_LANES <= height {
+                    let base_y = min.y() + y_idx as i32;
+                    let ys = f64x8::from_array([
+                        f64::from(base_y),
+                        f64::from(base_y + 1),
+                        f64::from(base_y + 2),
+                        f64::from(base_y + 3),
+                        f64::from(base_y + 4),
+                        f64::from(base_y + 5),
+                        f64::from(base_y + 6),
+                        f64::from(base_y + 7),
+                    ]);
+                    let vals = noise.get_value_y_simd(x_f64, ys, z_f64).to_array();
+                    for lane in 0..GEODE_SIMD_LANES {
+                        noise_slice[(y_idx + lane) * width + x_idx] = vals[lane];
                     }
-                } else if dist_sum_shell >= inner_crust {
-                    let state = BlockStateProviderEvaluator::sample_block_state_provider(
-                        region,
-                        registry,
-                        random,
-                        &blocks.middle_layer_provider,
-                        pos,
-                    );
-                    Self::safe_set_geode_block(region, registry, pos, state, blocks.cannot_replace);
-                } else if dist_sum_shell >= outer_crust {
-                    let state = BlockStateProviderEvaluator::sample_block_state_provider(
-                        region,
-                        registry,
-                        random,
-                        &blocks.outer_layer_provider,
-                        pos,
-                    );
-                    Self::safe_set_geode_block(region, registry, pos, state, blocks.cannot_replace);
+                    y_idx += GEODE_SIMD_LANES;
+                }
+                while y_idx < height {
+                    let y = min.y() + y_idx as i32;
+                    noise_slice[y_idx * width + x_idx] =
+                        noise.get_value(x_f64, f64::from(y), z_f64);
+                    y_idx += 1;
                 }
             }
-        });
+
+            for y_idx in 0..height {
+                let y = min.y() + y_idx as i32;
+                row_terms.clear();
+                for &(point, point_offset) in &points {
+                    let dy = f64::from(y - point.y());
+                    let dz = f64::from(z - point.z());
+                    row_terms.push((
+                        f64::from(point.x()),
+                        dy * dy + dz * dz + f64::from(point_offset),
+                    ));
+                }
+                let row_offset = y_idx * width;
+
+                for x_idx in 0..width {
+                    let x = min.x() + x_idx as i32;
+                    let x_f64 = f64::from(x);
+                    let noise_offset =
+                        f64::from(noise_slice[row_offset + x_idx]) * config.noise_multiplier;
+                    let dist_sum_shell: f64 = row_terms
+                        .iter()
+                        .map(|&(px, dy2_dz2_off)| {
+                            let dx = x_f64 - px;
+                            1.0 / (dx * dx + dy2_dz2_off).sqrt() + noise_offset
+                        })
+                        .sum();
+
+                    if dist_sum_shell < outer_crust {
+                        continue;
+                    }
+
+                    let pos = BlockPos::new(x, y, z);
+                    if should_generate_crack
+                        && dist_sum_shell < inner_air
+                        && Self::geode_distance_sum(pos, &crack_points, noise_offset, |_| {
+                            crack.crack_point_offset
+                        }) >= crack_size
+                    {
+                        Self::safe_set_geode_block(
+                            region,
+                            registry,
+                            pos,
+                            vanilla_blocks::AIR.default_state(),
+                            blocks.cannot_replace,
+                        );
+                        Self::schedule_geode_adjacent_fluid_ticks(region, pos);
+                    } else if dist_sum_shell >= inner_air {
+                        let state = BlockStateProviderEvaluator::sample_block_state_provider(
+                            region,
+                            registry,
+                            random,
+                            &blocks.filling_provider,
+                            pos,
+                        );
+                        Self::safe_set_geode_block(
+                            region,
+                            registry,
+                            pos,
+                            state,
+                            blocks.cannot_replace,
+                        );
+                    } else if dist_sum_shell >= innermost_block_layer {
+                        let use_alternate_layer =
+                            random.next_f32() < config.use_alternate_layer0_chance as f32;
+                        let provider = if use_alternate_layer {
+                            &blocks.alternate_inner_layer_provider
+                        } else {
+                            &blocks.inner_layer_provider
+                        };
+                        let state = BlockStateProviderEvaluator::sample_block_state_provider(
+                            region, registry, random, provider, pos,
+                        );
+                        Self::safe_set_geode_block(
+                            region,
+                            registry,
+                            pos,
+                            state,
+                            blocks.cannot_replace,
+                        );
+
+                        if (!config.placements_require_layer0_alternate || use_alternate_layer)
+                            && random.next_f32() < config.use_potential_placements_chance as f32
+                        {
+                            potential_crystal_placements.push(pos);
+                        }
+                    } else if dist_sum_shell >= inner_crust {
+                        let state = BlockStateProviderEvaluator::sample_block_state_provider(
+                            region,
+                            registry,
+                            random,
+                            &blocks.middle_layer_provider,
+                            pos,
+                        );
+                        Self::safe_set_geode_block(
+                            region,
+                            registry,
+                            pos,
+                            state,
+                            blocks.cannot_replace,
+                        );
+                    } else {
+                        let state = BlockStateProviderEvaluator::sample_block_state_provider(
+                            region,
+                            registry,
+                            random,
+                            &blocks.outer_layer_provider,
+                            pos,
+                        );
+                        Self::safe_set_geode_block(
+                            region,
+                            registry,
+                            pos,
+                            state,
+                            blocks.cannot_replace,
+                        );
+                    }
+                }
+            }
+        }
 
         Self::place_geode_crystals(
             region,
@@ -146,15 +235,19 @@ impl FeatureDecorationRunner {
         true
     }
 
-    fn geode_noise(seed: i64) -> NormalNoise {
+    fn geode_noise(seed: i64) -> Arc<NormalNoise> {
         let mut cache = GEODE_NOISE_BY_SEED.lock();
         if let Some(noise) = cache.get(&seed) {
-            return noise.clone();
+            return Arc::clone(noise);
         }
 
         let mut random_source = RandomSource::Legacy(LegacyRandom::from_seed(seed as u64));
-        let noise = NormalNoise::create_from_random(&mut random_source, -4, &[1.0]);
-        cache.insert(seed, noise.clone());
+        let noise = Arc::new(NormalNoise::create_from_random(
+            &mut random_source,
+            -4,
+            &[1.0],
+        ));
+        cache.insert(seed, Arc::clone(&noise));
         noise
     }
 

@@ -3,15 +3,80 @@
 //! Emits noise generator fields, seed-based constructors (including legacy-random
 //! overrides), and the per-column flat-cache with optional grid backing stores.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use proc_macro2::{Literal, TokenStream};
 use quote::{format_ident, quote};
 
 use super::TranspilerInput;
 use super::context::TranspileContext;
+use super::fingerprint::collect_inline_flat_noises;
+use super::graph::{collect_references, unwrap_markers};
 use super::naming::{
     grid_field_ident, named_fn_field_ident, named_fn_ident, noise_field_ident,
     router_cache_field_ident, router_compute_fn_ident, router_grid_field_ident,
 };
+
+const BIOME_ROUTER_NAMES: &[&str] = &[
+    "temperature",
+    "vegetation",
+    "continentalness",
+    "erosion",
+    "depth",
+    "ridges",
+];
+
+fn collect_reachable_cache_subsets(
+    ctx: &TranspileContext,
+    input: &TranspilerInput,
+    router_filter: impl Fn(&str) -> bool,
+) -> (BTreeSet<String>, BTreeSet<String>, BTreeSet<usize>) {
+    let mut visited_names = BTreeSet::new();
+    let mut queue = Vec::new();
+    let mut used_flat_routers = BTreeSet::new();
+    let mut seen_inline = BTreeMap::new();
+
+    for (name, df) in &input.router_entries {
+        if !router_filter(name) {
+            continue;
+        }
+        if ctx.flat_routers.contains(name) {
+            used_flat_routers.insert(name.clone());
+        } else {
+            collect_inline_flat_noises(unwrap_markers(df), &mut seen_inline);
+        }
+        for dep in collect_references(df) {
+            if visited_names.insert(dep.clone()) {
+                queue.push(dep);
+            }
+        }
+    }
+
+    while let Some(name) = queue.pop() {
+        let Some(df) = input.registry.get(&name) else {
+            continue;
+        };
+        if !ctx.flat_cached.contains(&name) {
+            collect_inline_flat_noises(unwrap_markers(df), &mut seen_inline);
+        }
+        for dep in collect_references(df) {
+            if visited_names.insert(dep.clone()) {
+                queue.push(dep);
+            }
+        }
+    }
+
+    let used_flat_names = visited_names
+        .into_iter()
+        .filter(|name| ctx.flat_cached.contains(name))
+        .collect();
+    let used_inline_indices = seen_inline
+        .keys()
+        .filter_map(|fp| ctx.inline_flat_noises.get(fp).map(|(idx, _, _)| *idx))
+        .collect();
+
+    (used_flat_names, used_flat_routers, used_inline_indices)
+}
 
 impl TranspileContext {
     pub(super) fn gen_noises_struct(&self) -> TokenStream {
@@ -421,6 +486,75 @@ impl TranspileContext {
             })
             .collect();
 
+        let (biome_flat_set, biome_router_set, biome_inline_set) =
+            collect_reachable_cache_subsets(self, input, |name| BIOME_ROUTER_NAMES.contains(&name));
+        let (terrain_flat_set, terrain_router_set, terrain_inline_set) =
+            collect_reachable_cache_subsets(self, input, |name| {
+                !BIOME_ROUTER_NAMES.contains(&name)
+            });
+
+        let filter_flat_stmts =
+            |stmts: &[TokenStream], pred: &dyn Fn(&str) -> bool| -> Vec<TokenStream> {
+                flat_names
+                    .iter()
+                    .zip(stmts.iter())
+                    .filter(|(name, _)| pred(name.as_str()))
+                    .map(|(_, stmt)| stmt.clone())
+                    .collect()
+            };
+        let filter_router_stmts =
+            |stmts: &[TokenStream], pred: &dyn Fn(&str) -> bool| -> Vec<TokenStream> {
+                self.flat_routers
+                    .iter()
+                    .zip(stmts.iter())
+                    .filter(|(name, _)| pred(name.as_str()))
+                    .map(|(_, stmt)| stmt.clone())
+                    .collect()
+            };
+        let filter_inline_stmts =
+            |stmts: &[TokenStream], pred: &dyn Fn(usize) -> bool| -> Vec<TokenStream> {
+                self.inline_flat_noises
+                    .values()
+                    .zip(stmts.iter())
+                    .filter(|((idx, _, _), _)| pred(*idx))
+                    .map(|(_, stmt)| stmt.clone())
+                    .collect()
+            };
+
+        let biome_grid_ensure_stmts =
+            filter_flat_stmts(&ensure_stmts, &|n| biome_flat_set.contains(n));
+        let biome_grid_store_stmts =
+            filter_flat_stmts(&grid_store_stmts, &|n| biome_flat_set.contains(n));
+        let biome_router_ensure_stmts =
+            filter_router_stmts(&router_ensure_stmts, &|n| biome_router_set.contains(n));
+        let biome_router_store_stmts =
+            filter_router_stmts(&router_grid_store_stmts, &|n| biome_router_set.contains(n));
+        let biome_inline_ensure_stmts = filter_inline_stmts(&inline_noise_ensure_stmts, &|i| {
+            biome_inline_set.contains(&i)
+        });
+        let biome_inline_store_stmts = filter_inline_stmts(&inline_noise_grid_store_stmts, &|i| {
+            biome_inline_set.contains(&i)
+        });
+
+        let terrain_grid_ensure_stmts =
+            filter_flat_stmts(&grid_ensure_stmts, &|n| terrain_flat_set.contains(n));
+        let terrain_grid_store_stmts =
+            filter_flat_stmts(&grid_store_stmts, &|n| terrain_flat_set.contains(n));
+        let terrain_router_ensure_stmts =
+            filter_router_stmts(&router_ensure_stmts, &|n| terrain_router_set.contains(n));
+        let terrain_router_store_stmts = filter_router_stmts(&router_grid_store_stmts, &|n| {
+            terrain_router_set.contains(n)
+        });
+        let terrain_inline_ensure_stmts = filter_inline_stmts(&inline_noise_ensure_stmts, &|i| {
+            terrain_inline_set.contains(&i)
+        });
+        let terrain_inline_store_stmts =
+            filter_inline_stmts(&inline_noise_grid_store_stmts, &|i| {
+                terrain_inline_set.contains(&i)
+            });
+
+        let biome_grid_side = grid_side.min(4);
+        let biome_grid_side_lit = Literal::i32_unsuffixed(biome_grid_side);
         let noises = &self.noises_ident;
         let cache = &self.cache_ident;
         quote! {
@@ -448,7 +582,7 @@ impl TranspileContext {
                 // ── Grid backing store ──
                 grid_first_quart_x: i32,
                 grid_first_quart_z: i32,
-                has_grid: bool,
+                grid_limit: i32,
                 // Active value fields (read by compute functions)
                 #(#cache_fields,)*
                 #(#router_fields,)*
@@ -474,7 +608,7 @@ impl TranspileContext {
                         valid: false,
                         grid_first_quart_x: 0,
                         grid_first_quart_z: 0,
-                        has_grid: false,
+                        grid_limit: 0,
                         #(#default_fields,)*
                         #(#router_default_fields,)*
                         #(#inline_noise_default_fields,)*
@@ -493,7 +627,7 @@ impl TranspileContext {
                                  noises: &#noises) {
                     self.grid_first_quart_x = chunk_block_x >> 2;
                     self.grid_first_quart_z = chunk_block_z >> 2;
-                    self.has_grid = true;
+                    self.grid_limit = Self::GRID_SIDE;
                     self.valid = false;
 
                     #end_grid_setup
@@ -518,6 +652,58 @@ impl TranspileContext {
                     }
                 }
 
+                /// Pre-compute only the 4×4 in-chunk biome-router grid entries.
+                pub fn init_biome_grid(&mut self, chunk_block_x: i32, chunk_block_z: i32,
+                                       noises: &#noises) {
+                    self.grid_first_quart_x = chunk_block_x >> 2;
+                    self.grid_first_quart_z = chunk_block_z >> 2;
+                    self.grid_limit = #biome_grid_side_lit;
+                    self.valid = false;
+
+                    for rel_z in 0..#biome_grid_side_lit {
+                        for rel_x in 0..#biome_grid_side_lit {
+                            let x = ((self.grid_first_quart_x + rel_x) << 2) as f64;
+                            let z = ((self.grid_first_quart_z + rel_z) << 2) as f64;
+                            let idx = (rel_z * Self::GRID_SIDE + rel_x) as usize;
+                            let _ = (x, z, idx, noises);
+
+                            #(#biome_grid_ensure_stmts)*
+                            #(#biome_grid_store_stmts)*
+                            #(#biome_router_ensure_stmts)*
+                            #(#biome_router_store_stmts)*
+                            #(#biome_inline_ensure_stmts)*
+                            #(#biome_inline_store_stmts)*
+                        }
+                    }
+                }
+
+                /// Pre-compute only terrain/aquifer/ore grid entries (skipping biome-only noises).
+                pub fn init_terrain_grid(&mut self, chunk_block_x: i32, chunk_block_z: i32,
+                                         noises: &#noises) {
+                    self.grid_first_quart_x = chunk_block_x >> 2;
+                    self.grid_first_quart_z = chunk_block_z >> 2;
+                    self.grid_limit = Self::GRID_SIDE;
+                    self.valid = false;
+
+                    #end_grid_setup
+
+                    for rel_z in 0..Self::GRID_SIDE {
+                        for rel_x in 0..Self::GRID_SIDE {
+                            let x = ((self.grid_first_quart_x + rel_x) << 2) as f64;
+                            let z = ((self.grid_first_quart_z + rel_z) << 2) as f64;
+                            let idx = (rel_z * Self::GRID_SIDE + rel_x) as usize;
+                            let _ = (x, z, idx, noises);
+
+                            #(#terrain_grid_ensure_stmts)*
+                            #(#terrain_grid_store_stmts)*
+                            #(#terrain_router_ensure_stmts)*
+                            #(#terrain_router_store_stmts)*
+                            #(#terrain_inline_ensure_stmts)*
+                            #(#terrain_inline_store_stmts)*
+                        }
+                    }
+                }
+
                 /// Ensure the cache is populated for the given `(x, z)` block coordinates.
                 ///
                 /// Grid-aligned in-bounds positions load from the pre-computed grid.
@@ -529,13 +715,13 @@ impl TranspileContext {
                     let quart_x = x >> 2;
                     let quart_z = z >> 2;
 
-                    if self.has_grid {
+                    if self.grid_limit > 0 {
                         let rel_x = quart_x - self.grid_first_quart_x;
                         let rel_z = quart_z - self.grid_first_quart_z;
                         if x & 3 == 0 && z & 3 == 0
                             && rel_x >= 0 && rel_z >= 0
-                            && rel_x < Self::GRID_SIDE
-                            && rel_z < Self::GRID_SIDE
+                            && rel_x < self.grid_limit
+                            && rel_z < self.grid_limit
                         {
                             // In-bounds: load from grid
                             let eval_x = quart_x << 2;

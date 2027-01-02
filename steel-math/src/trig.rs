@@ -20,23 +20,19 @@ const QUADRANT_LEN: usize = TABLE_LEN / 4;
 const TABLE_LEN: usize = 65_536;
 const TABLE_MASK: i64 = 0xFFFF;
 
-/// The `Mth.SIN` table (one entry per 2π / 65536 radians, float-valued).
-static SIN_TABLE: LazyLock<Box<[f32; TABLE_LEN]>> = LazyLock::new(|| {
-    // Box on the heap to keep the binary's .bss section small.
-    let mut table: Box<[f32; TABLE_LEN]> = vec![0.0_f32; TABLE_LEN]
-        .into_boxed_slice()
-        .try_into()
-        .expect("65536-element vec");
-    for (i, slot) in table.iter_mut().enumerate() {
-        *slot = (i as f64 / INDEX_SCALE).sin() as f32;
-    }
-    // The rounded constant leaves the quadrant angles slightly off their exact values.
-    table[0] = 0.0;
-    table[QUADRANT_LEN] = 1.0;
-    table[2 * QUADRANT_LEN] = 0.0;
-    table[3 * QUADRANT_LEN] = -1.0;
-    table
-});
+/// 4-byte-aligned static storage for the `Mth.SIN` table (one entry per 2π / 65536 radians).
+#[repr(C, align(4))]
+struct AlignedSinTable([u8; TABLE_LEN * 4]);
+
+static SIN_TABLE_BYTES: AlignedSinTable =
+    AlignedSinTable(*include_bytes!(concat!(env!("OUT_DIR"), "/sin_table.bin")));
+
+#[inline]
+fn sin_table_at(idx: usize) -> f32 {
+    let off = (idx & (TABLE_LEN - 1)) * 4;
+    let bytes = &SIN_TABLE_BYTES.0;
+    f32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]])
+}
 
 /// Arcsine angles in radians for inputs from 0 to 1 in steps of 1/256.
 static ASIN_TAB: LazyLock<[f64; ATAN_TABLE_LEN]> = LazyLock::new(|| {
@@ -54,7 +50,7 @@ static COS_TAB: LazyLock<[f64; ATAN_TABLE_LEN]> =
 #[inline]
 fn nearest_sin(angle: f64, offset: usize) -> f32 {
     let index = (angle * INDEX_SCALE + offset as f64 + 0.5) as i64 & TABLE_MASK;
-    SIN_TABLE[index as usize]
+    sin_table_at(index as usize)
 }
 
 /// Returns vanilla's table-based sine of an angle in radians.
@@ -162,8 +158,8 @@ mod test {
 
     #[test]
     fn angles_round_to_the_nearest_table_entry() {
-        assert_eq!(sin(999.6 / INDEX_SCALE), SIN_TABLE[1000]);
-        assert_eq!(sin(1000.4 / INDEX_SCALE), SIN_TABLE[1000]);
+        assert_eq!(sin(999.6 / INDEX_SCALE), sin_table_at(1000));
+        assert_eq!(sin(1000.4 / INDEX_SCALE), sin_table_at(1000));
     }
 
     #[test]

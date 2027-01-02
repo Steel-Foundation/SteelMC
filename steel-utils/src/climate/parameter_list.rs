@@ -13,6 +13,7 @@
 )]
 
 use std::cmp::Ordering;
+use std::mem::size_of;
 
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
 
@@ -25,6 +26,25 @@ use depth_grid::DepthGrid;
 
 /// Maximum children per tree node.
 const CHILDREN_PER_NODE: usize = 19;
+
+/// Coordinate bound within which `i32` differences and the sum of 7 `i64` squared
+/// distances are guaranteed not to overflow. Vanilla climate coordinates lie in
+/// roughly `[-20_000, 20_000]`.
+const SAFE_COMPACT_COORD: i64 = 500_000_000;
+
+#[inline]
+const fn fits_compact_coord(value: i64) -> bool {
+    value >= -SAFE_COMPACT_COORD && value <= SAFE_COMPACT_COORD
+}
+
+#[inline]
+fn target_to_compact(target: &[i64; PARAMETER_COUNT]) -> Option<[i32; PARAMETER_COUNT]> {
+    if target.iter().all(|&v| fits_compact_coord(v)) {
+        Some(target.map(|v| v as i32))
+    } else {
+        None
+    }
+}
 
 /// R-Tree node used during construction only. After building, the tree is
 /// flattened into a `Vec<FlatNode>` for search.
@@ -339,6 +359,182 @@ fn flatten_tree(root: RTreeNode) -> Vec<FlatNode> {
     nodes
 }
 
+/// Cache-line-sized (64-byte) flattened R-Tree node for coordinates within
+/// `±SAFE_COMPACT_COORD`.
+#[repr(C, align(64))]
+struct CompactFlatNode {
+    mins: [i32; PARAMETER_COUNT],
+    maxs: [i32; PARAMETER_COUNT],
+    /// Leaf: index into `values`. Subtree: start index of children in `nodes`.
+    payload: u32,
+    /// Number of children (`0` = leaf, `1..=CHILDREN_PER_NODE` = subtree).
+    children_count: u8,
+}
+
+const _: () = assert!(size_of::<CompactFlatNode>() == 64);
+
+impl CompactFlatNode {
+    #[inline]
+    fn distance(&self, target: &[i32; PARAMETER_COUNT]) -> i64 {
+        let mut d = 0i64;
+        for i in 0..PARAMETER_COUNT {
+            let di = (target[i] - self.maxs[i] + 1)
+                .max(self.mins[i] - target[i])
+                .max(0);
+            let di = i64::from(di);
+            d += di * di;
+        }
+        d
+    }
+
+    #[inline]
+    fn distance_wide(&self, target: &[i64; PARAMETER_COUNT]) -> i64 {
+        let mut d = 0i64;
+        for i in 0..PARAMETER_COUNT {
+            let di = (target[i] - i64::from(self.maxs[i]) + 1)
+                .max(i64::from(self.mins[i]) - target[i])
+                .max(0);
+            d += di * di;
+        }
+        d
+    }
+
+    #[inline]
+    const fn is_leaf(&self) -> bool {
+        self.children_count == 0
+    }
+}
+
+/// Flattened R-Tree node storage, using 64-byte compact nodes whenever all tree
+/// bounds fit in `±SAFE_COMPACT_COORD`.
+enum FlatNodes {
+    Compact(Vec<CompactFlatNode>),
+    Wide(Vec<FlatNode>),
+}
+
+impl FlatNodes {
+    fn from_wide(wide: Vec<FlatNode>) -> Self {
+        let fits_compact = wide.iter().all(|node| {
+            node.mins.iter().all(|&v| fits_compact_coord(v))
+                && node.maxs.iter().all(|&v| fits_compact_coord(v))
+        });
+        if !fits_compact {
+            return Self::Wide(wide);
+        }
+
+        let compact = wide
+            .into_iter()
+            .map(|node| CompactFlatNode {
+                mins: node.mins.map(|v| v as i32),
+                maxs: node.maxs.map(|v| v as i32),
+                payload: if node.is_leaf() {
+                    node.value_index
+                } else {
+                    node.children_start
+                },
+                children_count: node.children_count,
+            })
+            .collect();
+        Self::Compact(compact)
+    }
+
+    #[inline]
+    fn root_leaf_value_index(&self) -> Option<usize> {
+        match self {
+            Self::Compact(nodes) => nodes[0].is_leaf().then_some(nodes[0].payload as usize),
+            Self::Wide(nodes) => nodes[0].is_leaf().then_some(nodes[0].value_index as usize),
+        }
+    }
+
+    #[inline]
+    fn search_nearest(
+        &self,
+        target: &[i64; PARAMETER_COUNT],
+        best_dist: &mut i64,
+        best_idx: &mut Option<u32>,
+    ) {
+        match self {
+            Self::Compact(nodes) => {
+                if let Some(compact_target) = target_to_compact(target) {
+                    let root_dist = nodes[0].distance(&compact_target);
+                    if *best_dist <= root_dist {
+                        return;
+                    }
+                    search_nearest_compact(
+                        nodes,
+                        &nodes[0],
+                        &compact_target,
+                        root_dist,
+                        best_dist,
+                        best_idx,
+                    );
+                } else {
+                    search_nearest_compact_wide(nodes, &nodes[0], target, best_dist, best_idx);
+                }
+            }
+            Self::Wide(nodes) => {
+                search_nearest(nodes, &nodes[0], target, best_dist, best_idx);
+            }
+        }
+    }
+}
+
+/// Search the compact flat R-Tree for the nearest leaf to the target.
+fn search_nearest_compact(
+    nodes: &[CompactFlatNode],
+    node: &CompactFlatNode,
+    target: &[i32; PARAMETER_COUNT],
+    root_dist: i64,
+    best_dist: &mut i64,
+    best_idx: &mut Option<u32>,
+) {
+    let start = node.payload as usize;
+    let end = start + usize::from(node.children_count);
+    let children = &nodes[start..end];
+
+    for child in children {
+        let child_dist = child.distance(target);
+        // Vanilla uses strict > for pruning (skips equal distance).
+        if *best_dist > child_dist {
+            if child.is_leaf() {
+                *best_dist = child_dist;
+                *best_idx = Some(child.payload);
+            } else {
+                search_nearest_compact(nodes, child, target, root_dist, best_dist, best_idx);
+            }
+            // No leaf in the tree can have distance strictly below the root bounding box.
+            if *best_dist <= root_dist {
+                return;
+            }
+        }
+    }
+}
+
+/// Fallback search for compact trees queried with an out-of-range `i64` target.
+fn search_nearest_compact_wide(
+    nodes: &[CompactFlatNode],
+    node: &CompactFlatNode,
+    target: &[i64; PARAMETER_COUNT],
+    best_dist: &mut i64,
+    best_idx: &mut Option<u32>,
+) {
+    let start = node.payload as usize;
+    let end = start + usize::from(node.children_count);
+    let children = &nodes[start..end];
+
+    for child in children {
+        let child_dist = child.distance_wide(target);
+        if *best_dist > child_dist {
+            if child.is_leaf() {
+                *best_dist = child_dist;
+                *best_idx = Some(child.payload);
+            } else {
+                search_nearest_compact_wide(nodes, child, target, best_dist, best_idx);
+            }
+        }
+    }
+}
+
 /// Search the flat R-Tree for the nearest leaf to the target.
 ///
 /// Matches vanilla's `SubTree.search()` which passes the candidate through
@@ -379,7 +575,7 @@ pub struct ParameterList<T> {
     /// Cached parameter spaces for each value (for distance computation in lastResult)
     param_spaces: Vec<[Parameter; PARAMETER_COUNT]>,
     /// Flat R-Tree nodes in BFS order. Root is at index 0.
-    nodes: Vec<FlatNode>,
+    nodes: FlatNodes,
     depth_grid: Option<DepthGrid>,
 }
 
@@ -428,7 +624,7 @@ impl<T> ParameterList<T> {
         } else {
             None
         };
-        let nodes = flatten_tree(root);
+        let nodes = FlatNodes::from_wide(flatten_tree(root));
 
         Self {
             values,
@@ -458,20 +654,19 @@ impl<T> ParameterList<T> {
     /// Panics if the R-Tree search fails to find any matching value.
     #[must_use]
     pub fn find_value(&self, target: &TargetPoint) -> &T {
+        if let Some(grid) = &self.depth_grid
+            && let Some(index) = grid.find(&self.values, target, None)
+        {
+            return &self.values[index].1;
+        }
         let target_array = target.to_parameter_array();
-        let root = &self.nodes[0];
-        if root.is_leaf() {
-            return &self.values[root.value_index as usize].1;
+        if let Some(leaf_idx) = self.nodes.root_leaf_value_index() {
+            return &self.values[leaf_idx].1;
         }
         let mut best_dist = i64::MAX;
         let mut best_idx = None;
-        search_nearest(
-            &self.nodes,
-            root,
-            &target_array,
-            &mut best_dist,
-            &mut best_idx,
-        );
+        self.nodes
+            .search_nearest(&target_array, &mut best_dist, &mut best_idx);
         &self.values[best_idx.expect("R-Tree search should always find a value") as usize].1
     }
 
@@ -495,9 +690,7 @@ impl<T> ParameterList<T> {
         }
         let target_array = target.to_parameter_array();
 
-        let root = &self.nodes[0];
-        if root.is_leaf() {
-            let idx = root.value_index as usize;
+        if let Some(idx) = self.nodes.root_leaf_value_index() {
             *cache = Some(idx);
             return &self.values[idx].1;
         }
@@ -511,19 +704,20 @@ impl<T> ParameterList<T> {
                     let di = ps[i].distance(target_array[i]);
                     d += di * di;
                 }
+                if d == 0
+                    && matches!(self.nodes, FlatNodes::Compact(_))
+                    && target_to_compact(&target_array).is_some()
+                {
+                    return &self.values[idx].1;
+                }
                 (d, Some(idx as u32))
             }
             None => (i64::MAX, None),
         };
 
         let mut best_idx = init_idx;
-        search_nearest(
-            &self.nodes,
-            root,
-            &target_array,
-            &mut best_dist,
-            &mut best_idx,
-        );
+        self.nodes
+            .search_nearest(&target_array, &mut best_dist, &mut best_idx);
         let result_idx = best_idx.expect("R-Tree search should always find a value") as usize;
 
         *cache = Some(result_idx);
@@ -566,6 +760,9 @@ mod tests {
                     reference.find_value_cached(&target, &mut reference_cache),
                 );
                 assert_eq!(grid_cache, reference_cache);
+                if start.is_none() {
+                    assert_eq!(grid.find_value(&target), reference.find_value(&target));
+                }
             }
         }
     }
@@ -608,5 +805,70 @@ mod tests {
         // Hot biome should match positive temperature
         let hot_target = TargetPoint::new(5000, 0, 0, 0, 0, 0);
         assert_eq!(*list.find_value(&hot_target), "hot");
+    }
+
+    #[test]
+    fn compact_and_wide_rtree_match_including_zero_distance_cache_tiebreaking() {
+        let mut values = Vec::new();
+        for i in 0..30_i64 {
+            let min = (i - 15) * 1000;
+            let max = min + 1500; // overlapping ranges create exact zero-distance ties
+            values.push((
+                ParameterPoint::new(
+                    Parameter::new(min, max),
+                    Parameter::new(-5000, 5000),
+                    Parameter::new(-5000, 5000),
+                    Parameter::new(-5000, 5000),
+                    Parameter::new(-5000, 5000),
+                    Parameter::new(-5000, 5000),
+                    0,
+                ),
+                i,
+            ));
+        }
+
+        let compact_list = ParameterList::new(values.clone());
+        assert!(matches!(compact_list.nodes, FlatNodes::Compact(_)));
+
+        let mut wide_entries: Vec<BuildEntry> = values
+            .iter()
+            .enumerate()
+            .map(|(i, (pp, _))| BuildEntry {
+                parameter_space: pp.parameter_space(),
+                index: i,
+            })
+            .collect();
+        let wide_nodes = flatten_tree(build_tree(&mut wide_entries));
+        let wide_list = ParameterList {
+            param_spaces: values.iter().map(|(pp, _)| pp.parameter_space()).collect(),
+            values,
+            nodes: FlatNodes::Wide(wide_nodes),
+            depth_grid: None,
+        };
+
+        let mut compact_cache = None;
+        let mut wide_cache = None;
+        for step in -20_000_i64..=20_000 {
+            if step % 317 != 0 {
+                continue;
+            }
+            let target = TargetPoint::new(step, step / 3, -step / 5, 0, 0, 0);
+            assert_eq!(
+                compact_list.find_value(&target),
+                wide_list.find_value(&target)
+            );
+            assert_eq!(
+                compact_list.find_value_cached(&target, &mut compact_cache),
+                wide_list.find_value_cached(&target, &mut wide_cache)
+            );
+            assert_eq!(compact_cache, wide_cache);
+        }
+
+        // Out-of-compact-range target must fall back cleanly on a compact tree.
+        let far_target = TargetPoint::new(SAFE_COMPACT_COORD + 1000, 0, 0, 0, 0, 0);
+        assert_eq!(
+            compact_list.find_value(&far_target),
+            wide_list.find_value(&far_target)
+        );
     }
 }

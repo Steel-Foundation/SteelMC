@@ -313,7 +313,7 @@ impl BlendedNoise {
         let grid = self
             .column_y_grid
             .get_or_init(|| self.prepare_y_grid::<S>());
-        if block_ys != grid.block_ys.as_ref() || out.len() < block_ys.len() {
+        if !grid.block_ys.starts_with(block_ys) || out.len() < block_ys.len() {
             self.compute_column(block_x, block_ys, block_z, out);
             return;
         }
@@ -342,12 +342,14 @@ impl BlendedNoise {
             .to_array();
         }
 
-        self.compute_column(
-            block_x,
-            &block_ys[block_ys.len() - tail.len()..],
-            block_z,
-            tail,
-        );
+        if !tail.is_empty() {
+            self.compute_column(
+                block_x,
+                &block_ys[block_ys.len() - tail.len()..],
+                block_z,
+                tail,
+            );
+        }
     }
 
     /// Samples one X/Z column into the supplied float buffer.

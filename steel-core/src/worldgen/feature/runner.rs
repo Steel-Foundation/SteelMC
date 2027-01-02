@@ -9,7 +9,7 @@ use steel_worldgen::structure::StructureReferenceMap;
 use steel_worldgen::structure::StructureStart;
 
 use super::prelude::*;
-use super::sorter::{FeatureSorter, FeatureStepData};
+use super::sorter::{BiomeBitset, FeatureSorter, FeatureStepData};
 use crate::worldgen::structure::piece_placer::StructurePiecePlacer;
 
 /// Runs the structure-piece and placed-feature decoration pass for a generator.
@@ -95,18 +95,14 @@ impl FeatureDecorationRunner {
         max: BlockPos,
         mut visitor: impl FnMut(BlockPos),
     ) {
-        let width = max.x() - min.x() + 1;
-        let height = max.y() - min.y() + 1;
-        let depth = max.z() - min.z() + 1;
-        debug_assert!(width > 0 && height > 0 && depth > 0);
+        debug_assert!(min.x() <= max.x() && min.y() <= max.y() && min.z() <= max.z());
 
-        let end = i64::from(width) * i64::from(height) * i64::from(depth);
-        for index in 0..end {
-            let x = (index % i64::from(width)) as i32;
-            let slice = index / i64::from(width);
-            let y = (slice % i64::from(height)) as i32;
-            let z = (slice / i64::from(height)) as i32;
-            visitor(BlockPos::new(min.x() + x, min.y() + y, min.z() + z));
+        for z in min.z()..=max.z() {
+            for y in min.y()..=max.y() {
+                for x in min.x()..=max.x() {
+                    visitor(BlockPos::new(x, y, z));
+                }
+            }
         }
     }
 
@@ -149,7 +145,7 @@ impl FeatureDecorationRunner {
     pub(crate) fn decorate(&self, region: &mut WorldGenRegion<'_>, registry: &Registry, seed: i64) {
         let center = region.center();
         let origin = BlockPos::new(center.0.x * 16, region.min_y(), center.0.y * 16);
-        let possible_biomes = self.collect_possible_biome_ids(region);
+        let (possible_biomes, neighborhood_biomes) = self.collect_possible_biome_ids(region);
 
         let mut random = WorldgenRandom::from_seed(0);
         let decoration_seed = random.set_decoration_seed(seed, origin.x(), origin.z());
@@ -170,20 +166,26 @@ impl FeatureDecorationRunner {
                 step,
                 step_features,
                 &possible_biomes,
+                &neighborhood_biomes,
             );
         }
     }
 
-    pub(super) fn collect_possible_biome_ids(&self, region: &WorldGenRegion<'_>) -> Vec<usize> {
+    pub(super) fn collect_possible_biome_ids(
+        &self,
+        region: &WorldGenRegion<'_>,
+    ) -> (Vec<usize>, BiomeBitset) {
         let center = region.center();
         let mut seen = vec![false; self.source_biome_lookup.len()];
         let mut biomes = Vec::new();
+        let mut neighborhood_biomes = BiomeBitset::with_biome_count(self.source_biome_lookup.len());
 
         for chunk_z in center.0.y - 1..=center.0.y + 1 {
             for chunk_x in center.0.x - 1..=center.0.x + 1 {
                 let chunk = region.chunk(chunk_x, chunk_z, ChunkStatus::Biomes);
                 chunk.sections().for_each_biome_id(|biome_id| {
                     let biome_id = usize::from(biome_id);
+                    neighborhood_biomes.insert(biome_id);
                     if self
                         .source_biome_lookup
                         .get(biome_id)
@@ -199,7 +201,7 @@ impl FeatureDecorationRunner {
         }
 
         biomes.sort_unstable();
-        biomes
+        (biomes, neighborhood_biomes)
     }
 
     pub(super) fn structures_for_decoration_step(
@@ -290,6 +292,49 @@ impl FeatureDecorationRunner {
                 else {
                     continue;
                 };
+                let has_after_place = StructurePiecePlacer::has_after_place_structure(structure);
+                {
+                    let source_starts = source_chunk.structure_starts();
+                    let Some(start) = source_starts.get(&structure.key) else {
+                        continue;
+                    };
+                    if start.chunk_pos != source_pos || start.pieces.is_empty() {
+                        continue;
+                    }
+                    let Some(reference_pos) = start.placement_reference_pos() else {
+                        continue;
+                    };
+                    let mut any_intersects = false;
+                    let mut all_intersecting_read_only = !has_after_place;
+                    for piece in &start.pieces {
+                        if piece.bounding_box.intersects(writable_box) {
+                            any_intersects = true;
+                            if !StructurePiecePlacer::piece_is_read_only(piece) {
+                                all_intersecting_read_only = false;
+                                break;
+                            }
+                        }
+                    }
+                    if !any_intersects && !has_after_place {
+                        continue;
+                    }
+                    if all_intersecting_read_only {
+                        for piece in &start.pieces {
+                            if piece.bounding_box.intersects(writable_box) {
+                                StructurePiecePlacer::place_read_only_piece(
+                                    region,
+                                    registry,
+                                    piece,
+                                    reference_pos,
+                                    writable_box,
+                                    random,
+                                );
+                            }
+                        }
+                        continue;
+                    }
+                }
+
                 let mut source_starts = source_chunk.structure_starts_mut();
                 let Some(start) = source_starts.get_mut(&structure.key) else {
                     continue;
@@ -352,6 +397,7 @@ impl FeatureDecorationRunner {
         step: usize,
         step_features: &FeatureStepData,
         possible_biomes: &[usize],
+        neighborhood_biomes: &BiomeBitset,
     ) {
         let mut feature_indices = SmallVec::<[usize; 64]>::new();
 
@@ -374,8 +420,22 @@ impl FeatureDecorationRunner {
             let Some(feature) = step_features.feature(feature_index) else {
                 panic!("decoration step {step} references missing feature index {feature_index}");
             };
+            let Some(allowed_biomes) = step_features.allowed_biomes(feature_index) else {
+                panic!(
+                    "decoration step {step} missing allowed biomes for feature index {feature_index}"
+                );
+            };
+            let all_neighborhood_biomes_allow = neighborhood_biomes.is_subset_of(allowed_biomes);
             random.set_feature_seed(decoration_seed, feature_index_i32, step_i32);
-            Self::place_placed_feature_entry(region, registry, random, origin, feature);
+            Self::place_placed_feature_entry(
+                region,
+                registry,
+                random,
+                origin,
+                feature,
+                allowed_biomes,
+                all_neighborhood_biomes_allow,
+            );
         }
     }
 }

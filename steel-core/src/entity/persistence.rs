@@ -403,4 +403,69 @@ mod tests {
                 .expect("loads and writes should both finish");
         }
     }
+
+    #[tokio::test]
+    async fn missing_region_cache_short_circuits_siblings_and_clears_on_create() {
+        let directory = test_directory("missing-region-cache");
+        let storage = EntityColumnStorage::disk(&directory);
+        let first = ChunkPos::new(4, 5);
+        let sibling = ChunkPos::new(6, 7);
+
+        // Before the first probe, sibling isn't cached yet.
+        assert!(
+            storage
+                .try_load_cached_or_ram(sibling)
+                .expect("cache lookup should succeed")
+                .is_none()
+        );
+
+        // Probing `first` observes NotFound and caches the missing region for all siblings.
+        assert!(
+            storage
+                .load_column(first)
+                .await
+                .expect("missing column load should succeed")
+                .is_empty()
+        );
+        assert_eq!(
+            storage
+                .try_load_cached_or_ram(sibling)
+                .expect("sibling should short-circuit via missing-region cache")
+                .expect("sibling should resolve without blocking IO")
+                .len(),
+            0
+        );
+        assert!(
+            !storage.queue_save(sibling, Vec::new()),
+            "empty save into a known-missing region should be skipped"
+        );
+
+        // Saving an entity into `sibling` must clear its absent status while `first` remains
+        // known absent via the open region header table.
+        assert!(storage.queue_save(sibling, vec![sample_entity(9, 100.5)]));
+        storage
+            .write_queued_sync(sibling)
+            .expect("saving entity should create region and clear missing cache");
+        assert!(
+            !storage.inner.backend.is_column_absent_cached(sibling),
+            "saved column must not be reported absent"
+        );
+        assert!(
+            storage.inner.backend.is_column_absent_cached(first),
+            "empty sibling in open region should remain known absent via header table"
+        );
+        assert!(
+            !storage.queue_save(first, Vec::new()),
+            "empty save for absent sibling in open region should be skipped"
+        );
+        let loaded = storage
+            .load_column(sibling)
+            .await
+            .expect("saved entity column should load");
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].uuid, [9; 16]);
+
+        storage.close_all().await.expect("store should close");
+        fs::remove_dir_all(directory).expect("test directory should be removable");
+    }
 }

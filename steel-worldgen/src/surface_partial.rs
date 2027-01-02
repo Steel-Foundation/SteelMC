@@ -5,11 +5,14 @@
 #[derive(Debug)]
 pub enum PartialSurfaceRule {
     /// Place the rule's block state at this index.
-    Block(usize),
+    Block(u16),
     /// Children in order; the first that places a block wins.
     Sequence(&'static [Self]),
     /// Run the rule when the condition holds.
     Condition(PartialSurfaceCondition, &'static Self),
+    /// Material ore-vein rule: a no-op when the block has no active ore-vein sample.
+    /// Callers must fall back to full evaluation whenever an ore vein is active at the block.
+    OreVein,
     /// A result that depends on more than Y and biome (e.g. badlands bands).
     Opaque,
 }
@@ -38,19 +41,20 @@ pub enum PartialSurfaceCondition {
 }
 
 /// What a surface rule does to a default block, when decidable.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PartialSurfaceOutcome {
     /// The rule places nothing.
     Keep,
     /// The rule places the block state at this index.
-    Place(usize),
+    Place(u16),
     /// The full rule must run for this block.
     Evaluate,
 }
 
 impl PartialSurfaceRule {
-    /// resolve below the preliminary surface using y and biome memberships
-    /// first placing child wins; unknown conditions matter only if their body can place
+    /// Resolves below the preliminary surface using Y and biome memberships.
+    ///
+    /// First placing child wins; unknown conditions matter only if their body can place.
     #[must_use]
     pub fn resolve(&self, block_y: i32, biome_set_mask: u64) -> PartialSurfaceOutcome {
         match self {
@@ -70,6 +74,7 @@ impl PartialSurfaceRule {
                     },
                 }
             }
+            Self::OreVein => PartialSurfaceOutcome::Keep,
             Self::Opaque => PartialSurfaceOutcome::Evaluate,
         }
     }

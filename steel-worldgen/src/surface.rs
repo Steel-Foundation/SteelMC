@@ -3,6 +3,7 @@
 use std::cell::Cell;
 
 use crate::BlockStateId;
+use crate::noise::OreVeinMaterial;
 
 /// Context data passed to transpiled surface rule functions.
 ///
@@ -38,10 +39,12 @@ pub struct SurfaceRuleContext<'a> {
     condition_noises: &'a SurfaceConditionNoiseCache<'a>,
     /// Pre-resolved block states returned by generated surface rules.
     block_states: &'a [BlockStateId],
-    /// Results of material ore-vein rules at this exact block position.
-    ore_vein_results: &'a [Option<BlockStateId>],
+    /// Packed 2-bit material ore-vein decisions at this exact block position.
+    ore_vein_decisions: u32,
     /// Lazily computed temperature condition value.
     cold_enough_to_snow: Option<bool>,
+    /// Which of the dimension's `surface_rule_biome_sets` contain the current biome.
+    biome_set_mask: Option<u64>,
 }
 
 impl<'a> SurfaceRuleContext<'a> {
@@ -81,15 +84,32 @@ impl<'a> SurfaceRuleContext<'a> {
             system,
             condition_noises,
             block_states,
-            ore_vein_results: &[],
+            ore_vein_decisions: 0,
             cold_enough_to_snow: None,
+            biome_set_mask: None,
         }
     }
 
-    /// Supplies the already-evaluated ore-vein nodes for this material-rule evaluation.
+    /// Supplies the precomputed `surface_rule_biome_sets` memberships of the current biome.
+    #[inline]
     #[must_use]
-    pub const fn with_ore_vein_results(mut self, results: &'a [Option<BlockStateId>]) -> Self {
-        self.ore_vein_results = results;
+    pub const fn with_biome_set_mask(mut self, mask: Option<u64>) -> Self {
+        self.biome_set_mask = mask;
+        self
+    }
+
+    /// Returns the biome-set memberships, if the caller supplied them.
+    #[inline]
+    #[must_use]
+    pub const fn biome_set_mask(&self) -> Option<u64> {
+        self.biome_set_mask
+    }
+
+    /// Supplies the already-evaluated packed ore-vein decisions for this material-rule evaluation.
+    #[inline]
+    #[must_use]
+    pub const fn with_ore_vein_decisions(mut self, decisions: u32) -> Self {
+        self.ore_vein_decisions = decisions;
         self
     }
 
@@ -113,19 +133,47 @@ impl<'a> SurfaceRuleContext<'a> {
         self.block_states[block_state_index]
     }
 
-    /// Returns the result of an ore-vein node, if that node matched.
+    /// Returns the decision of an ore-vein node, if that node matched.
+    #[inline]
     #[must_use]
-    pub fn ore_vein_result(&self, ore_vein_index: usize) -> Option<BlockStateId> {
-        match self.ore_vein_results.get(ore_vein_index) {
-            Some(result) => *result,
-            None => None,
+    pub const fn ore_vein_decision(&self, ore_vein_index: usize) -> Option<OreVeinMaterial> {
+        let shift = ore_vein_index * 2;
+        if shift >= u32::BITS as usize {
+            return None;
         }
+        OreVeinMaterial::from_bits((self.ore_vein_decisions >> shift) & 0b11)
     }
 
     /// Returns the current biome ID if this context was built with one.
     #[must_use]
     pub const fn biome_id(&self) -> Option<u16> {
         self.biome_id
+    }
+
+    /// Evaluates a vertical gradient condition, short-circuiting outside the
+    /// gradient band before dispatching to the provider's positional random.
+    #[inline]
+    #[must_use]
+    pub fn vertical_gradient(
+        &self,
+        gradient_index: usize,
+        true_at_and_below: i32,
+        false_at_and_above: i32,
+    ) -> bool {
+        if self.block_y <= true_at_and_below {
+            return true;
+        }
+        if self.block_y >= false_at_and_above {
+            return false;
+        }
+        self.system.vertical_gradient(
+            gradient_index,
+            self.block_x,
+            self.block_y,
+            self.block_z,
+            true_at_and_below,
+            false_at_and_above,
+        )
     }
 
     /// Lazily evaluates the vanilla temperature surface condition.

@@ -66,6 +66,24 @@ impl ChunkHolderCache {
         }
     }
 
+    /// Returns whether this cache holds no entries (radius-0 empty cache).
+    #[inline]
+    #[must_use]
+    pub(crate) const fn is_empty(&self) -> bool {
+        self.bounds.size == 0
+    }
+
+    /// Returns the Chebyshev chunk radius covered by this cache.
+    #[inline]
+    #[must_use]
+    pub(crate) const fn radius(&self) -> i32 {
+        if self.bounds.size == 0 {
+            0
+        } else {
+            (self.bounds.size - 1) / 2
+        }
+    }
+
     /// Gets a reference to a holder by chunk coordinates.
     ///
     /// # Panics

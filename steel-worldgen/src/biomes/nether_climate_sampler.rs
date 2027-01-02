@@ -69,7 +69,7 @@ impl NetherClimateSampler {
         chunk_block_x: i32,
         chunk_block_z: i32,
     ) {
-        cache.init_grid(chunk_block_x, chunk_block_z, &self.noises);
+        cache.init_biome_grid(chunk_block_x, chunk_block_z, &self.noises);
     }
 
     /// Sample climate at a quart position.

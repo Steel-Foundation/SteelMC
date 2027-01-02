@@ -8,7 +8,7 @@ use rustc_hash::FxHashMap;
 
 use super::NoiseParameters;
 use crate::BlockStateId;
-use crate::noise::OreVeinifier;
+use crate::noise::{OreVeinMaterial, OreVeinifier};
 use crate::random::RandomSplitter;
 use crate::surface::SurfaceRuleContext;
 use crate::surface_partial::PartialSurfaceRule;
@@ -62,6 +62,47 @@ pub trait ColumnCache: Clone + Default + Send + Sync {
     /// lookup. Out-of-bounds positions fall back to on-the-fly evaluation at
     /// raw (non-quantized) coordinates.
     fn init_grid(&mut self, chunk_block_x: i32, chunk_block_z: i32, noises: &Self::Noises);
+
+    /// Pre-compute only the 4×4 in-chunk biome-router grid entries.
+    fn init_biome_grid(&mut self, chunk_block_x: i32, chunk_block_z: i32, noises: &Self::Noises) {
+        self.init_grid(chunk_block_x, chunk_block_z, noises);
+    }
+
+    /// Pre-compute only terrain/aquifer/ore grid entries (skipping biome-only noises).
+    fn init_terrain_grid(&mut self, chunk_block_x: i32, chunk_block_z: i32, noises: &Self::Noises) {
+        self.init_grid(chunk_block_x, chunk_block_z, noises);
+    }
+}
+
+/// Static channel-dependency metadata for tiered Overworld-style noise evaluation.
+///
+/// Allows `NoiseChunk` to skip evaluating gated noise channels (noodle ridges,
+/// ore vein A/B) and provably-air sky corners (entrances + upper blended noise)
+/// while remaining bit-identical to evaluating all channels eagerly.
+#[derive(Debug, Clone, Copy)]
+pub struct ChannelDependencyGates {
+    /// Exclusive upper Y above which channel 0 is constant and never reads blended noise.
+    pub blended_y_max_exclusive: i32,
+    /// Minimum Y at which channel 0's sloped-cheese upper bound is valid for air culling.
+    pub min_air_cull_y: i32,
+    /// Interpolation channel gating noodle cave ridge channels (`2..=4`).
+    pub noodle_gate_channel: usize,
+    /// Inclusive lower bound of the inactive noodle range (`[-1e6, 0)` with rounding margin).
+    pub noodle_inactive_min: f32,
+    /// Inclusive upper bound of the inactive noodle range (`[-1e6, 0)` with rounding margin).
+    pub noodle_inactive_max: f32,
+    /// Interpolation channel gating ore vein ridge channels (`6..=7`).
+    pub ore_vein_gate_channel: usize,
+    /// Absolute-value threshold below which ore vein ridge channels cannot activate.
+    pub ore_vein_inactive_abs: f32,
+    /// Lower iron ore-vein Y range `[iron_y_min, iron_y_max_exclusive)`.
+    pub iron_y_min: i32,
+    /// Exclusive upper Y of iron ore veins.
+    pub iron_y_max_exclusive: i32,
+    /// Lower copper ore-vein Y range `[copper_y_min, copper_y_max_exclusive)`.
+    pub copper_y_min: i32,
+    /// Exclusive upper Y of copper ore veins.
+    pub copper_y_max_exclusive: i32,
 }
 
 /// All noise generators and density functions for a dimension.
@@ -230,6 +271,52 @@ pub trait DimensionNoises: Sized + Send + Sync {
         }
     }
 
+    /// Optional tiered channel-dependency gates enabling lazy evaluation of
+    /// conditionally-used noise channels and air-culled sky corners.
+    #[must_use]
+    fn channel_dependency_gates() -> Option<ChannelDependencyGates> {
+        None
+    }
+
+    /// Computes channel-0's pre-blended sloped-cheese base density across `block_ys`
+    /// without evaluating any 3D noise. Returns `false` if unsupported.
+    fn fill_sloped_cheese_base_column(
+        &self,
+        _cache: &Self::ColumnCache,
+        _block_ys: &[i32],
+        _out: &mut [f32],
+    ) -> bool {
+        false
+    }
+
+    /// Evaluate the subset of `Interpolated` marker channels selected by `CHANNEL_MASK`.
+    ///
+    /// Channels whose bit is `0` in `CHANNEL_MASK` are left untouched in `out`.
+    fn fill_cell_corner_densities_masked<const CHANNEL_MASK: u16>(
+        &self,
+        cache: &mut Self::ColumnCache,
+        x: i32,
+        y: i32,
+        z: i32,
+        blended_noise_value: f32,
+        out: &mut [f32],
+    ) {
+        self.fill_cell_corner_densities(cache, x, y, z, blended_noise_value, out);
+    }
+
+    /// SIMD form of [`Self::fill_cell_corner_densities_masked`].
+    fn fill_cell_corner_densities_masked_y_simd<const N: usize, const CHANNEL_MASK: u16>(
+        &self,
+        cache: &mut Self::ColumnCache,
+        x: i32,
+        ys: [i32; N],
+        z: i32,
+        blended_noise_values: [f32; N],
+        out: &mut [f32],
+    ) {
+        self.fill_cell_corner_densities_y_simd(cache, x, ys, z, blended_noise_values, out);
+    }
+
     /// Combine trilinearly interpolated values for `final_density`.
     fn combine_interpolated(
         &self,
@@ -297,48 +384,28 @@ pub trait DimensionNoises: Sized + Send + Sync {
     /// Apply the transpiled surface rule at the given context position.
     fn try_apply_surface_rule(ctx: &mut SurfaceRuleContext<'_>) -> Option<BlockStateId>;
 
-    /// Number of prefilled density/richness values for this dimension's material ore rules.
-    fn material_ore_vein_value_count() -> usize;
+    /// Number of ore-vein nodes in this dimension's material rule.
+    fn material_ore_vein_count() -> usize;
 
-    /// Height of the prefilled Y prefix, starting at [`NoiseSettings::MIN_Y`].
+    /// Height of the active Y prefix, starting at [`NoiseSettings::MIN_Y`].
     /// Keep it within `HEIGHT`; every omitted ore density must be `<= 0.0`.
     #[must_use]
-    fn material_ore_vein_value_height() -> usize {
+    fn material_ore_vein_height() -> usize {
         Self::Settings::HEIGHT as usize
     }
 
-    /// Fill one block's material ore density/richness values.
-    ///
-    /// Vanilla samples these functions over the complete chunk volume before
-    /// surface rules start evaluating. `out` has
-    /// [`Self::material_ore_vein_value_count`] entries, two per ore rule.
-    fn fill_material_ore_vein_values(
+    /// Evaluates each ore-vein node for one block and packs non-empty decisions
+    /// as 2-bit [`OreVeinMaterial`] codes (`rule * 2` bit offset).
+    fn eval_material_ore_vein_decisions(
         &self,
         cache: &mut Self::ColumnCache,
+        ore_veinifier: &OreVeinifier,
         interpolated: &[f32],
         x: i32,
         y: i32,
         z: i32,
-        out: &mut [f32],
-    );
+    ) -> u32;
 
-    /// Evaluates each ore-vein node from this dimension's material rule using
-    /// density/richness values prefilled for this exact block position.
-    ///
-    /// `out` is ordered by the material-rule tree's depth-first traversal, so
-    /// generated rule code can preserve vanilla's sequence ordering.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "mirrors the generated Vanilla material-rule call"
-    )]
-    fn fill_prefilled_material_ore_vein_results(
-        &self,
-        cache: &mut Self::ColumnCache,
-        ore_veinifier: &OreVeinifier,
-        values: &[f32],
-        x: i32,
-        y: i32,
-        z: i32,
-        out: &mut [Option<BlockStateId>],
-    );
+    /// Resolves a selected material to the rule's configured block state.
+    fn material_ore_vein_state(rule: usize, material: OreVeinMaterial) -> BlockStateId;
 }

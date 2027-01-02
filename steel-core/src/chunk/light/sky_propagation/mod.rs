@@ -5,10 +5,11 @@ use steel_utils::{BlockPos, BlockStateId, ChunkPos, Direction, SectionPos};
 
 use super::{
     CHUNK_EDGE, CachedLightBlock, LIGHT_BLOCKED, LightAxisDirection, LightCacheLayout,
-    LightDirectionSet, LightLayer, LightLayerEdit, LightQueueFlags, LightSectionEmptinessChange,
-    LightSectionReadCache, LightWorkset, MAX_LIGHT_LEVEL, NEGATIVE_INFINITY,
-    PackedLightPropagationQueues, PackedLightQueueEntry, PooledPackedLightQueues,
-    get_light_block_into, get_light_opacity, light_occlusion_shape,
+    LightChunkReadCache, LightDirectionSet, LightLayer, LightLayerEdit, LightQueueFlags,
+    LightSectionEmptinessChange, LightSectionReadCache, LightWorkset, MAX_LIGHT_LEVEL,
+    NEGATIVE_INFINITY, PackedLightPropagationQueues, PackedLightQueueEntry,
+    PooledPackedLightQueues, compute_propagated_light, get_light_block_into, get_light_opacity,
+    light_occlusion_shape,
 };
 
 type NeighborLowestSkySources = [[i32; CHUNK_EDGE]; LightAxisDirection::HORIZONTAL.len()];
@@ -67,6 +68,73 @@ pub fn propagate_sky_light_chunk_without_edge_checks(
     propagate_sky_light_chunk(workset, SkyLightChunkEdgeChecks::Skipped)
 }
 
+/// Seeds and propagates sky light for the center chunk using pre-acquired read caches.
+pub fn propagate_sky_light_chunk_with_caches(
+    chunk_cache: &LightChunkReadCache<'_>,
+    section_cache: &LightSectionReadCache<'_>,
+    edge_checks: SkyLightChunkEdgeChecks,
+) -> Result<SkyLightUpdateResult, SkyLightPropagationContextError> {
+    let layout = chunk_cache.layout();
+    let Some(center_slot) = layout.cached_chunk(layout.center_chunk()) else {
+        return Err(SkyLightPropagationContextError::MissingCenterChunk {
+            chunk_pos: layout.center_chunk(),
+        });
+    };
+    if chunk_cache.chunk(center_slot).is_none() {
+        return Err(SkyLightPropagationContextError::MissingCenterChunk {
+            chunk_pos: layout.center_chunk(),
+        });
+    }
+
+    let center = layout.center_chunk();
+    let neighbor_lowest_source_ys: NeighborLowestSkySources = array::from_fn(|index| {
+        let (dx, _, dz) = LightAxisDirection::HORIZONTAL[index].offset();
+        let Some(neighbor) = layout
+            .cached_chunk_by_coords(center.0.x + dx, center.0.y + dz)
+            .and_then(|cached| chunk_cache.chunk(cached))
+        else {
+            return [NEGATIVE_INFINITY; CHUNK_EDGE];
+        };
+
+        let sources = neighbor.sky_light_sources();
+
+        array::from_fn(|along_edge| {
+            let x = match dx {
+                0 => along_edge,
+                1 => 0,
+                _ => CHUNK_EDGE - 1,
+            };
+
+            let z = match dz {
+                0 => along_edge,
+                1 => 0,
+                _ => CHUNK_EDGE - 1,
+            };
+
+            sources.get_lowest_source_y(x, z)
+        })
+    });
+
+    chunk_cache.with_light_edit(LightLayer::Sky, |mut light_edit| {
+        let mut queues = PooledPackedLightQueues::take();
+
+        {
+            let mut context =
+                SkyLightPropagationContext::new(section_cache, &mut light_edit, &mut queues)?;
+            context.handle_unlit_empty_section_changes(center);
+            context.light_chunk(center, edge_checks, &neighbor_lowest_source_ys);
+
+            if edge_checks == SkyLightChunkEdgeChecks::Required {
+                context.deinit_and_lazy_init_empty_sections(center, true);
+            }
+        }
+
+        let mut updated_sections = Vec::new();
+        light_edit.commit(None, |section_pos| updated_sections.push(section_pos));
+        Ok(SkyLightUpdateResult { updated_sections })
+    })
+}
+
 /// Seeds and propagates sky light for the center chunk of a scoped workset.
 ///
 /// This matches `ScalableLux` `SkyStarLightEngine.lightChunk`: sky sections
@@ -78,70 +146,8 @@ pub fn propagate_sky_light_chunk(
     edge_checks: SkyLightChunkEdgeChecks,
 ) -> Result<SkyLightUpdateResult, SkyLightPropagationContextError> {
     workset.with_chunk_read_cache(|chunk_cache| {
-        let layout = chunk_cache.layout();
-        let Some(center_slot) = layout.cached_chunk(layout.center_chunk()) else {
-            return Err(SkyLightPropagationContextError::MissingCenterChunk {
-                chunk_pos: layout.center_chunk(),
-            });
-        };
-        if chunk_cache.chunk(center_slot).is_none() {
-            return Err(SkyLightPropagationContextError::MissingCenterChunk {
-                chunk_pos: layout.center_chunk(),
-            });
-        }
-
-        let center = layout.center_chunk();
-        let neighbor_lowest_source_ys: NeighborLowestSkySources = array::from_fn(|index| {
-            let (dx, _, dz) = LightAxisDirection::HORIZONTAL[index].offset();
-            let Some(neighbor) = layout
-                .cached_chunk_by_coords(center.0.x + dx, center.0.y + dz)
-                .and_then(|cached| chunk_cache.chunk(cached))
-            else {
-                return [NEGATIVE_INFINITY; CHUNK_EDGE];
-            };
-
-            let sources = neighbor.sky_light_sources();
-
-            array::from_fn(|along_edge| {
-                let x = match dx {
-                    0 => along_edge,
-                    1 => 0,
-                    _ => CHUNK_EDGE - 1,
-                };
-
-                let z = match dz {
-                    0 => along_edge,
-                    1 => 0,
-                    _ => CHUNK_EDGE - 1,
-                };
-
-                sources.get_lowest_source_y(x, z)
-            })
-        });
-
         chunk_cache.with_section_read_cache(|section_cache| {
-            chunk_cache.with_light_edit(LightLayer::Sky, |mut light_edit| {
-                let mut queues = PooledPackedLightQueues::take();
-
-                {
-                    let mut context = SkyLightPropagationContext::new(
-                        section_cache,
-                        &mut light_edit,
-                        &mut queues,
-                    )?;
-
-                    context.handle_unlit_empty_section_changes(layout.center_chunk());
-                    context.light_chunk(center, edge_checks, &neighbor_lowest_source_ys);
-
-                    if edge_checks == SkyLightChunkEdgeChecks::Required {
-                        context.deinit_and_lazy_init_empty_sections(layout.center_chunk(), true);
-                    }
-                }
-
-                let mut updated_sections = Vec::new();
-                light_edit.commit(None, |section_pos| updated_sections.push(section_pos));
-                Ok(SkyLightUpdateResult { updated_sections })
-            })
+            propagate_sky_light_chunk_with_caches(chunk_cache, section_cache, edge_checks)
         })
     })
 }

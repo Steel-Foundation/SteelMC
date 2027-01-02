@@ -1,33 +1,27 @@
 //! bounds the materialore prefill to y levels where a rule may accept a block
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use crate::density::DensityFunction;
 
-/// height of the required dense prefix starting at `min_y`
-pub(crate) fn value_height(
-    densities: &[DensityFunction],
+/// The inclusive start and exclusive end where a rule can pass its density test.
+pub(crate) fn active_y_range(
+    density: &DensityFunction,
     registry: &BTreeMap<String, DensityFunction>,
     min_y: i32,
-    height: usize,
-) -> usize {
+    height: i32,
+) -> Range<i32> {
+    let Some(end) = min_y.checked_add(height) else {
+        unreachable!("noise settings must have a representable Y range");
+    };
     let mut visiting = Vec::new();
-    for relative_y in (0..height).rev() {
-        let Some(y) = i32::try_from(relative_y)
-            .ok()
-            .and_then(|offset| min_y.checked_add(offset))
-        else {
-            return height;
-        };
-
-        if densities.iter().any(|density| {
-            !constant_at_y(density, registry, y, &mut visiting).is_some_and(|value| value <= 0.0)
-        }) {
-            return relative_y + 1;
-        }
-    }
-
-    0
+    let mut active = (min_y..end).filter(|&y| {
+        !constant_at_y(density, registry, y, &mut visiting).is_some_and(|value| value <= 0.0)
+    });
+    active.next().map_or(min_y..min_y, |first| {
+        first..active.next_back().unwrap_or(first) + 1
+    })
 }
 
 fn constant_at_y<'a>(
