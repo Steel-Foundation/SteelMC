@@ -12,10 +12,11 @@ use steel_registry::vanilla_mob_effects::{ABSORPTION, HEALTH_BOOST, SPEED};
 use steel_registry::{
     REGISTRY, init_vanilla_registry, vanilla_blocks, vanilla_custom_stats, vanilla_items,
 };
+use steel_utils::version::DATA_VERSION;
 
 use crate::bootstrap::init_globals;
+use crate::entity::MobEffectInstance;
 use crate::entity::prelude::*;
-use crate::entity::{DEFAULT_MAX_AIR_SUPPLY, MobEffectInstance};
 use crate::permission::PermissionSet;
 use crate::player::KnownPlayer;
 use crate::player::advancement::progress::AdvancementProgress;
@@ -72,6 +73,7 @@ fn sample_player_file(data_version: i32) -> PlayerDataFile {
         respawn_config: None,
         ender_pearls: Vec::new(),
         ender_items: Vec::new(),
+        pending_menu_items: Vec::new(),
     }
 }
 
@@ -89,25 +91,6 @@ fn sample_persistent_entity() -> PersistentEntity {
         entity_type: Identifier::vanilla_static("minecart"),
         uuid: [7; 16],
         pos: [4.0, 65.0, 6.0],
-        motion: [0.0, 0.0, 0.0],
-        rotation: [45.0, 0.0],
-        fall_distance: 0.0,
-        remaining_fire_ticks: 0,
-        ticks_frozen: 0,
-        is_in_powder_snow: false,
-        was_in_powder_snow: false,
-        has_visual_fire: false,
-        on_ground: true,
-        no_gravity: false,
-        invulnerable: false,
-        air_supply: DEFAULT_MAX_AIR_SUPPLY,
-        portal_cooldown: 0,
-        custom_name_nbt: Vec::new(),
-        custom_name_visible: false,
-        silent: false,
-        glowing: false,
-        tags: Vec::new(),
-        custom_data_nbt: Vec::new(),
         nbt_data: Vec::new(),
         passengers: Vec::new(),
     }
@@ -434,8 +417,7 @@ fn known_player_cache_persists_vanillas_mru_limit() {
     let Ok(encoded) = encoded else {
         panic!("known player cache should encode");
     };
-    let decoded =
-        decode_known_players_file(&encoded).and_then(KnownPlayersFile::into_known_players);
+    let decoded = decode_known_players_file(&encoded).map(KnownPlayersFile::into_known_players);
     let Ok(decoded) = decoded else {
         panic!("known player cache should decode");
     };
@@ -447,7 +429,7 @@ fn known_player_cache_persists_vanillas_mru_limit() {
 
 #[test]
 fn player_file_roundtrip_preserves_domain_world_data() {
-    let file = sample_player_file(PLAYER_DATA_VERSION);
+    let file = sample_player_file(DATA_VERSION);
 
     let encoded = encode_player_file(&file).expect("player file should encode");
     let decoded = decode_current_player_file(&encoded);
@@ -526,7 +508,7 @@ fn player_effects_survive_snapshot_disk_restore_and_domain_reset() {
 
 #[test]
 fn player_file_roundtrip_preserves_absent_previous_game_mode() {
-    let mut file = sample_player_file(PLAYER_DATA_VERSION);
+    let mut file = sample_player_file(DATA_VERSION);
     file.prev_game_mode = None;
 
     let encoded = encode_player_file(&file).expect("player file should encode");
@@ -541,7 +523,6 @@ fn player_file_roundtrip_preserves_absent_previous_game_mode() {
 #[test]
 fn global_file_roundtrip_preserves_last_active_domain() {
     let file = GlobalPlayerDataFile {
-        data_version: GLOBAL_PLAYER_DATA_VERSION,
         last_active_domain: "minecraft".to_owned(),
     };
 
@@ -621,7 +602,7 @@ async fn permission_subject_snapshot_removes_noncanonical_uuid_key() {
 
 #[test]
 fn player_file_roundtrip_preserves_root_vehicle() {
-    let mut file = sample_player_file(PLAYER_DATA_VERSION);
+    let mut file = sample_player_file(DATA_VERSION);
     file.root_vehicle = Some(RootVehicleFile {
         attach: [3; 16],
         entity: sample_persistent_entity(),
@@ -650,7 +631,7 @@ fn player_file_roundtrip_preserves_root_vehicle() {
 
 #[test]
 fn player_file_roundtrip_preserves_respawn_config() {
-    let mut file = sample_player_file(PLAYER_DATA_VERSION);
+    let mut file = sample_player_file(DATA_VERSION);
     file.respawn_config = Some(RespawnConfigFile {
         dimension: "minecraft:overworld".to_owned(),
         pos: [10, 64, -3],
@@ -704,14 +685,70 @@ fn player_file_roundtrip_preserves_respawn_config() {
 }
 
 #[test]
-fn stale_player_payload_version_is_rejected() {
-    let file = sample_player_file(PLAYER_DATA_VERSION - 1);
+fn player_file_rejects_corrupted_checksum_and_trailing_bytes() {
+    let file = sample_player_file(DATA_VERSION);
+    let mut encoded = encode_player_file(&file).expect("player file should encode");
+    let last = encoded.len() - 1;
+    encoded[last] ^= 0xFF;
 
-    let error = file
-        .into_persistent()
-        .expect_err("stale payload should fail");
-
+    let error = decode_player_file(&encoded)
+        .err()
+        .expect("corrupted zstd checksum should fail");
     assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+}
+
+#[test]
+fn live_player_snapshot_preserves_and_restores_carried_menu_items() {
+    init_globals();
+    let world = fresh_test_world("player_live_save_menu_items");
+    let player = TestPlayerBuilder::new(Arc::clone(&world.world), "MenuCarrier", 1).build();
+    {
+        let mut menu = player.inventory_menu.lock();
+        *menu.behavior_mut().carried_mut() = ItemStack::with_count(&vanilla_items::DIAMOND, 3);
+        let mut guard = menu
+            .behavior()
+            .lock_all_containers()
+            .expect("inventory menu containers should lock");
+        // Slot 1 in PlayerInventoryMenu is the first 2x2 crafting input slot.
+        menu.behavior().slots()[1]
+            .set_item(&mut guard, ItemStack::with_count(&vanilla_items::STICK, 2));
+    }
+
+    let saved = PersistentPlayerData::from_player(&player);
+    assert_eq!(saved.pending_menu_items.len(), 2);
+    // Live capture must not clear the player's active cursor or crafting grid.
+    assert_eq!(player.inventory_menu.lock().behavior().carried().count(), 3);
+
+    let file = PlayerDataFile::from_persistent(&saved).expect("snapshot should encode");
+    let bytes = encode_player_file(&file).expect("player file should encode");
+    let restored = decode_current_player_file(&bytes)
+        .into_persistent()
+        .expect("snapshot should decode");
+
+    let rejoining = TestPlayerBuilder::new(Arc::clone(&world.world), "MenuCarrier", 2).build();
+    // Applying only sets state, so a repeated apply or a save before spawning keeps one copy.
+    restored.apply_to_player_without_location(&rejoining);
+    restored.apply_to_player_without_location(&rejoining);
+    let resaved = PersistentPlayerData::from_player(&rejoining);
+    assert_eq!(resaved.pending_menu_items.len(), 2);
+
+    rejoining.give_pending_menu_items();
+    rejoining.give_pending_menu_items();
+    let inventory = rejoining.inventory.lock();
+    let total_diamonds: i32 = inventory
+        .get_items()
+        .iter()
+        .filter(|stack| stack.is(&vanilla_items::DIAMOND))
+        .map(ItemStack::count)
+        .sum();
+    let total_sticks: i32 = inventory
+        .get_items()
+        .iter()
+        .filter(|stack| stack.is(&vanilla_items::STICK))
+        .map(ItemStack::count)
+        .sum();
+    assert_eq!(total_diamonds, 3);
+    assert_eq!(total_sticks, 2);
 }
 
 #[test]
@@ -773,7 +810,7 @@ fn duplicate_stat_fails_conversion() {
 async fn in_memory_player_data_round_trips_per_domain() {
     let storage = PlayerDataStorage::in_memory();
     let uuid = Uuid::from_u128(7);
-    let data = sample_player_file(PLAYER_DATA_VERSION)
+    let data = sample_player_file(DATA_VERSION)
         .into_persistent()
         .expect("player file should convert");
 
@@ -852,7 +889,7 @@ async fn disk_player_data_advancements_round_trip() {
     progress.update(advancement.requirements());
     progress.grant_progress(&criterion);
 
-    let mut data = sample_player_file(PLAYER_DATA_VERSION)
+    let mut data = sample_player_file(DATA_VERSION)
         .into_persistent()
         .expect("player file should convert");
     data.advancements = vec![(advancement.key().clone(), progress)];
@@ -1000,5 +1037,63 @@ async fn in_memory_permission_subjects_round_trip() {
             .await
             .expect("permission subjects should load"),
         subjects
+    );
+}
+
+#[tokio::test]
+async fn stale_save_ticket_stays_rejected_after_its_slot_is_dropped() {
+    let storage = PlayerDataStorage::in_memory();
+    let uuid = Uuid::from_u128(1);
+    let data = GlobalPlayerData {
+        last_active_domain: "minecraft".to_owned(),
+    };
+
+    let stale = storage.reserve_player_save(uuid);
+    let latest = storage.reserve_player_save(uuid);
+    assert!(
+        storage
+            .save_global_if_current(latest, &data)
+            .await
+            .expect("latest save should succeed")
+    );
+
+    // The latest write dropped the player's slot; a fresh reservation must not
+    // revive the stale ticket's sequence.
+    let fresh = storage.reserve_player_save(uuid);
+    assert!(
+        !storage
+            .save_global_if_current(stale, &data)
+            .await
+            .expect("stale save check should succeed")
+    );
+    assert!(
+        storage
+            .save_global_if_current(fresh, &data)
+            .await
+            .expect("fresh save should succeed")
+    );
+    assert!(storage.save_ordering.lock().slots.is_empty());
+}
+
+#[test]
+fn dropping_unused_save_ticket_releases_its_ordering_slot() {
+    let storage = PlayerDataStorage::in_memory();
+    let uuid = Uuid::from_u128(2);
+
+    let first = storage.reserve_player_save(uuid);
+    let second = storage.reserve_player_save(uuid);
+    assert_eq!(storage.save_ordering.lock().slots.len(), 1);
+
+    drop(second);
+    assert_eq!(
+        storage.save_ordering.lock().slots.len(),
+        1,
+        "slot must stay alive while an earlier ticket is still outstanding"
+    );
+
+    drop(first);
+    assert!(
+        storage.save_ordering.lock().slots.is_empty(),
+        "slot must be removed once the last ticket for the player drops"
     );
 }

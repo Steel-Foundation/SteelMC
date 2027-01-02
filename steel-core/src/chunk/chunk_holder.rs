@@ -40,20 +40,12 @@ use crate::entity::EntityVisibility;
 use crate::worldgen::WorldGenContext;
 use crate::{
     ChunkMap,
-    chunk::{
-        Chunk,
-        chunk_pyramid::ChunkStep,
-        full_chunk::{FullChunkPromotion, FullChunkRef},
-        status::ChunkStatus,
-    },
+    chunk::{Chunk, chunk_pyramid::ChunkStep, full_chunk::FullChunkRef, status::ChunkStatus},
 };
 
 const STATUS_NONE: u8 = u8::MAX;
 const UNPUBLISHED_STATUS: u8 = 0;
 const NO_TICKET_LEVEL: u8 = u8::MAX;
-const SAVE_LIFECYCLE_ACTIVE: u8 = 0;
-const SAVE_LIFECYCLE_UNLOADING: u8 = 1;
-const SAVE_LIFECYCLE_PREPARING: u8 = 2;
 
 fn optional_ticket_level_raw(level: Option<ChunkTicketLevel>) -> u8 {
     level.map_or(NO_TICKET_LEVEL, ChunkTicketLevel::raw)
@@ -167,8 +159,6 @@ pub struct ChunkHolder {
     simulation_level: AtomicU8,
     started_work: AtomicUsize,
     active_save_dependencies: AtomicUsize,
-    /// Coordinates unloading revival with the short immutable save-preparation phase.
-    save_lifecycle: AtomicU8,
     highest_allowed_status: AtomicU8,
     min_y: i32,
     height: i32,
@@ -233,36 +223,6 @@ impl Drop for ChunkSaveDependency {
     }
 }
 
-/// Reservation of a holder's save-preparation phase.
-///
-/// [`Self::finish`] discards the snapshot if revival won. Its strong reference prevents a second
-/// preparation: `ChunkMap::process_unloads` requires a holder's strong count to be 1.
-pub(crate) struct ChunkSavePreparationGuard {
-    holder: Arc<ChunkHolder>,
-    /// Whether the lifecycle was already handed back, so `Drop` does not repeat it.
-    released: bool,
-}
-
-impl ChunkSavePreparationGuard {
-    /// Ends the phase, returning `value` only if no revival reclaimed the holder meanwhile.
-    #[must_use = "a snapshot prepared while losing a revival race must be discarded"]
-    pub(crate) fn finish<T>(mut self, value: T) -> Option<T> {
-        self.released = true;
-        self.holder.end_save_preparation().then_some(value)
-    }
-}
-
-impl Drop for ChunkSavePreparationGuard {
-    fn drop(&mut self) {
-        if self.released {
-            return;
-        }
-
-        // The preparation bailed before a snapshot existed, so nothing escaped.
-        let _ = self.holder.end_save_preparation();
-    }
-}
-
 impl ChunkHolder {
     /// Gets the chunk position.
     pub const fn get_pos(&self) -> ChunkPos {
@@ -324,7 +284,6 @@ impl ChunkHolder {
             simulation_level: AtomicU8::new(optional_ticket_level_raw(simulation_level)),
             started_work: AtomicUsize::new(usize::MAX),
             active_save_dependencies: AtomicUsize::new(0),
-            save_lifecycle: AtomicU8::new(SAVE_LIFECYCLE_ACTIVE),
             highest_allowed_status: AtomicU8::new(highest_allowed_status),
             min_y,
             height,
@@ -565,13 +524,21 @@ impl ChunkHolder {
         status.get_index() > allowed as usize
     }
 
+    /// Gets access to the chunk and its published status from a single atomic read.
+    #[inline]
+    pub fn try_chunk_with_status(&self, status: ChunkStatus) -> Option<(&Chunk, ChunkStatus)> {
+        let published = self.published_status.load(Ordering::Acquire);
+        if published < encoded_published_status(status) {
+            return None;
+        }
+        let published_status = decoded_published_status(published)?;
+        Some((self.data.get()?, published_status))
+    }
+
     /// Gets access to the chunk if it has reached the given status.
     #[inline]
     pub fn try_chunk(&self, status: ChunkStatus) -> Option<&Chunk> {
-        let published = self.published_status.load(Ordering::Acquire);
-        (published >= encoded_published_status(status))
-            .then(|| self.data.get())
-            .flatten()
+        self.try_chunk_with_status(status).map(|(chunk, _)| chunk)
     }
 
     /// Gets the Full-only capability after Full status is published.
@@ -630,65 +597,6 @@ impl ChunkHolder {
         ChunkSaveDependency {
             holder: Arc::clone(self),
         }
-    }
-
-    /// Moves an active holder into the unloading lifecycle.
-    pub(crate) fn begin_unloading(&self) {
-        let result = self.save_lifecycle.compare_exchange(
-            SAVE_LIFECYCLE_ACTIVE,
-            SAVE_LIFECYCLE_UNLOADING,
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        );
-        assert!(
-            result.is_ok(),
-            "an active chunk holder entered unloading from an invalid lifecycle"
-        );
-    }
-
-    /// Reserves the unloading holder while its immutable save input is assembled.
-    pub(crate) fn try_begin_save_preparation(
-        self: &Arc<Self>,
-    ) -> Option<ChunkSavePreparationGuard> {
-        self.save_lifecycle
-            .compare_exchange(
-                SAVE_LIFECYCLE_UNLOADING,
-                SAVE_LIFECYCLE_PREPARING,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            )
-            .ok()
-            .map(|_| ChunkSavePreparationGuard {
-                holder: Arc::clone(self),
-                released: false,
-            })
-    }
-
-    /// Leaves the preparing lifecycle, reporting whether the phase still owned the holder.
-    fn end_save_preparation(&self) -> bool {
-        self.save_lifecycle
-            .compare_exchange(
-                SAVE_LIFECYCLE_PREPARING,
-                SAVE_LIFECYCLE_UNLOADING,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            )
-            .is_ok()
-    }
-
-    /// Reactivates an unloading holder even while a save snapshot is in flight.
-    /// A single `try_update` handles preparation finishing concurrently, which could make
-    /// separate CAS attempts for `PREPARING` and `UNLOADING` both fail.
-    pub(crate) fn revive_from_unloading(&self) {
-        let previous =
-            self.save_lifecycle
-                .try_update(Ordering::AcqRel, Ordering::Acquire, |lifecycle| {
-                    (lifecycle != SAVE_LIFECYCLE_ACTIVE).then_some(SAVE_LIFECYCLE_ACTIVE)
-                });
-        debug_assert!(
-            previous.is_ok(),
-            "an already active chunk holder was revived from unloading"
-        );
     }
 
     /// Runs the step producing `status` on the calling generation thread.
@@ -758,10 +666,8 @@ impl ChunkHolder {
 
         let step = GENERATION_PYRAMID.get_step_to(ChunkStatus::Empty);
         let empty_cache = ChunkHolderCache::empty();
-        let world = context.world();
         (step.task)(context.as_ref(), step, &empty_cache, self);
         self.finish_generation_status(target_status);
-        world.on_entity_chunk_loaded(self.pos);
 
         #[cfg(feature = "slow_chunk_gen")]
         maybe_sleep_for_slow_chunk_gen();
@@ -815,12 +721,6 @@ impl ChunkHolder {
         self.abort_if_empty_disallowed(storage)?;
 
         self.store_and_publish_chunk_status(loaded.chunk, loaded_status);
-        let world = context.world();
-        world.on_entity_chunk_loaded(self.pos);
-        world.update_entity_chunk_visibility(self.pos, self.entity_visibility());
-        if !loaded.pending_entities.is_empty() {
-            world.register_loaded_chunk_entities(self.pos, loaded_status, loaded.pending_entities);
-        }
         if loaded_status == ChunkStatus::Full {
             self.publish_full();
         }
@@ -943,13 +843,7 @@ impl ChunkHolder {
         let Some(chunk) = self.data.get() else {
             panic!("cannot promote an uninitialized chunk holder");
         };
-        let FullChunkPromotion {
-            chunk: full,
-            pending_entities,
-        } = chunk.promote_to_full();
-        if let Some(world) = full.get_level() {
-            world.register_loaded_chunk_entities(chunk.pos, ChunkStatus::Full, pending_entities);
-        }
+        let _ = chunk.promote_to_full();
     }
 
     /// Runs Full-load post-processing and returns the number of packed positions attempted.
@@ -1058,11 +952,8 @@ impl ChunkHolder {
     }
 
     fn publish_full(self: &Arc<Self>) {
-        let Some(full) = self.try_full_chunk() else {
+        if self.try_full_chunk().is_none() {
             return;
-        };
-        if let Some(world) = full.get_level() {
-            world.update_entity_chunk_visibility(self.pos, self.entity_visibility());
         }
         self.full_status_initialized.store(true, Ordering::Release);
         if let Some(publications) = self.full_publications.upgrade() {
@@ -1407,47 +1298,5 @@ mod tests {
 
         drop(second);
         assert!(holder.is_ready_for_saving());
-    }
-
-    #[test]
-    fn revival_wins_over_an_in_flight_save_preparation() {
-        let holder = test_holder();
-        holder.begin_unloading();
-        let preparation = holder
-            .try_begin_save_preparation()
-            .expect("an unloading holder should begin save preparation");
-
-        holder.revive_from_unloading();
-
-        assert!(
-            preparation.finish(()).is_none(),
-            "a preparation that lost the revival race must discard its snapshot"
-        );
-        assert!(holder.try_begin_save_preparation().is_none());
-    }
-
-    #[test]
-    fn an_uncontested_save_preparation_keeps_its_snapshot() {
-        let holder = test_holder();
-        holder.begin_unloading();
-        let preparation = holder
-            .try_begin_save_preparation()
-            .expect("an unloading holder should begin save preparation");
-
-        assert_eq!(preparation.finish(7), Some(7));
-        assert!(
-            holder.try_begin_save_preparation().is_some(),
-            "finishing an uncontested phase must return the holder to the unloading lifecycle"
-        );
-    }
-
-    #[test]
-    fn a_revived_holder_refuses_a_new_save_preparation() {
-        let holder = test_holder();
-        holder.begin_unloading();
-
-        holder.revive_from_unloading();
-
-        assert!(holder.try_begin_save_preparation().is_none());
     }
 }

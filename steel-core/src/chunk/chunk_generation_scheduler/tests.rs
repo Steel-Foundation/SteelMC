@@ -12,7 +12,6 @@ use super::{ChunkGenerationScheduler, DispatchedJob, FinishedJob, ReadyStep};
 use crate::chunk::{
     Chunk,
     chunk_holder::ChunkHolder,
-    chunk_holder_cache::ChunkHolderCache,
     chunk_request::{ChunkRequestState, ChunkTicketKind},
     chunk_ticket_manager::ChunkTicketLevel,
     light::LightWorkWindowGate,
@@ -41,18 +40,6 @@ impl DispatchedJob {
 impl ChunkGenerationScheduler {
     pub(crate) fn pop_job(&self, light_gate: &Arc<LightWorkWindowGate>) -> Option<DispatchedJob> {
         self.state.lock().pop_next_job(light_gate)
-    }
-
-    pub(crate) fn build_cache(
-        &self,
-        pos: ChunkPos,
-        status: ChunkStatus,
-        holder: &ChunkHolder,
-    ) -> Option<Arc<ChunkHolderCache>> {
-        self.state
-            .lock()
-            .tiles()
-            .build_step_cache(pos, status, holder)
     }
 
     pub(crate) fn tile_count(&self) -> usize {

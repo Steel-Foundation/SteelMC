@@ -123,7 +123,7 @@ pub(in crate::server) fn portal_entity_still_valid(
         && entity
             .level()
             .is_some_and(|world| Arc::ptr_eq(&world, source_world))
-        && source_world.contains_live_or_unloading_entity(entity)
+        && source_world.contains_live_entity(entity)
         && !entity
             .cast::<Player>()
             .is_some_and(|player| player.connection.closed())
@@ -840,11 +840,6 @@ fn restore_root_vehicle_for_player(
         attach_entity.position_rider(player.as_ref(), RiderMove::SetPosition);
         player.send_restored_vehicle_mount_sync(attach_entity.as_ref());
     }
-
-    world.mark_chunk_dirty(root_chunk);
-    for entity in &entities {
-        world.mark_chunk_dirty(ChunkPos::from_entity_pos(entity.position()));
-    }
 }
 
 fn discard_restored_entities(entities: &[SharedEntity]) {
@@ -986,6 +981,5 @@ fn restore_ender_pearl_for_player(
 
     player.register_ender_pearl(&pearl);
     world.chunk_map.place_ender_pearl_ticket(chunk);
-    world.mark_chunk_dirty(chunk);
     true
 }
