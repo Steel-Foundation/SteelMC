@@ -595,13 +595,10 @@ impl Player {
         if critical_attack {
             base_damage *= CRITICAL_ATTACK_DAMAGE_MULTIPLIER;
         }
+
         let total_damage = base_damage + magic_boost;
-        let sweep_attack = self.is_sweep_attack(
-            &attacking_item,
-            full_strength_attack,
-            critical_attack,
-            knockback_attack,
-        );
+        let sweep_attack =
+            self.is_sweep_attack(full_strength_attack, critical_attack, knockback_attack);
 
         let old_entity_living_health = entity
             .cast::<Living<'_>>()
@@ -656,7 +653,6 @@ impl Player {
 
     fn is_sweep_attack(
         &self,
-        main_hand_item: &ItemStack,
         full_strength_attack: bool,
         critical_attack: bool,
         knockback_attack: bool,
@@ -674,10 +670,12 @@ impl Player {
             .required_value(vanilla_attributes::MOVEMENT_SPEED);
         let max_speed_for_sweep_attack =
             f64::from(movement_speed as f32) * MAX_SWEEP_SPEED_MOVEMENT_SPEED_FACTOR;
+
         approximate_speed_sq < max_speed_for_sweep_attack * max_speed_for_sweep_attack
-            && REGISTRY
-                .items
-                .is_in_tag(main_hand_item.item(), ItemTag::SWORDS)
+            && REGISTRY.items.is_in_tag(
+                self.inventory.lock().get_selected_item().item(),
+                ItemTag::SWORDS,
+            )
     }
 
     fn do_sweep_attack(
@@ -930,7 +928,7 @@ impl Player {
             return;
         }
 
-        let main_hand_item = self.weapon_item();
+        let main_hand_item = self.item_in_hand(InteractionHand::MainHand);
 
         if !self.is_within_attack_range_with_buffer(
             &main_hand_item,
