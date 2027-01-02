@@ -795,6 +795,8 @@ impl Player {
         let parent = entity.cast::<dyn PartEntity>().and_then(PartEntity::parent);
         let hurt_target = parent.as_deref().unwrap_or(entity);
         let post_attack_context = EnchantmentPostAttackContext::new(target, damage_source);
+
+        // TODO: apply riptide hit durability to the original stack after slot/hand swaps
         let matches_attacking_item =
             |stack: &ItemStack| !stack.is_empty() && stack.item() == attacking_item.item();
         let (source_item, item_hurt_enemy) = {
