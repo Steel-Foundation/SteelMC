@@ -5,7 +5,7 @@ pub(crate) mod piece_placer;
 use steel_utils::Identifier;
 use steel_worldgen::structure::StructureGenerationContext;
 pub use steel_worldgen::structure::{
-    StructureGenerator, StructureLocateCandidate, StructureLocatePlan, squared_distance,
+    StructureGenerator, StructureLocateCandidate, StructureLocatePlan,
 };
 
 use crate::chunk::Chunk;

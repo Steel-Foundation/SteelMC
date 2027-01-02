@@ -19,7 +19,7 @@ pub const fn default_gravity<E: Parts>(_: &E) -> f64 {
 /// `ThrowableProjectile`'s [`EntityProps::air_drag`].
 #[must_use]
 pub const fn air_drag<E: Parts>(_: &E) -> f32 {
-    0.99
+    projectile::PROJECTILE_AIR_DRAG
 }
 
 /// `ThrowableProjectile`'s [`EntityProps::can_use_portal`].

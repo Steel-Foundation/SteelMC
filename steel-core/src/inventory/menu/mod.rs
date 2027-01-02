@@ -25,6 +25,7 @@ use crate::inventory::container::Container as _;
 use crate::inventory::container::CraftingContainer;
 use crate::inventory::menu::kinds::InventoryKind;
 use crate::loot::OperationResult;
+use crate::maps::{ExplorationFailureNotice, MapItemSavedData};
 use crate::player::player_inventory::Prediction;
 use crate::{
     inventory::lock::{ContainerId, ContainerLockGuard, ContainerRef},
@@ -38,7 +39,7 @@ pub use builder::{
 };
 pub(crate) use grid::GRID_WIDTH;
 pub use grid::{ColSpan, GridPlacer, PlacementBuilder, Rect, Region, RowSpan, SpanBounds};
-pub use kind::{MenuKind, still_valid_block};
+pub use kind::{MenuKind, OpenedContainers, still_valid_block};
 pub(crate) use layout::MenuLayout;
 
 /// A menu opened by a player: the shared click machinery plus one
@@ -149,6 +150,14 @@ impl Menu {
         accepted
     }
 
+    /// Clones the cursor item and any transient input-section items without modifying the menu.
+    pub fn snapshot_transient_items(&self, out: &mut Vec<ItemStack>) {
+        if !self.behavior.carried().is_empty() {
+            out.push(self.behavior.carried().clone());
+        }
+        self.layout.snapshot_drained_items(&self.behavior, out);
+    }
+
     /// Called when the menu is closed. Hands the carried item and input sections
     /// back to the player, then runs the kind's cleanup. Items drop into the
     /// world if the player can't take them (see
@@ -240,7 +249,12 @@ impl Menu {
             return;
         };
         let Self { behavior, kind, .. } = self;
+        let notices = Self::refresh_exploration_maps(behavior, &mut guard, player);
         kind.on_open(behavior, &mut guard, player);
+        drop(guard);
+        for notice in notices {
+            notice.send(player);
+        }
     }
 
     /// Runs the kind's `on_tick` hook. Called once per server tick while open.
@@ -249,7 +263,42 @@ impl Menu {
             return;
         };
         let Self { behavior, kind, .. } = self;
+        let notices = Self::refresh_exploration_maps(behavior, &mut guard, player);
         kind.on_tick(behavior, &mut guard, player);
+        drop(guard);
+        for notice in notices {
+            notice.send(player);
+        }
+    }
+
+    fn refresh_exploration_maps(
+        behavior: &mut MenuBehavior,
+        guard: &mut ContainerLockGuard,
+        player: &Player,
+    ) -> Vec<ExplorationFailureNotice> {
+        let world = player.get_world();
+        let mut notices = Vec::new();
+        for slot in behavior.slots() {
+            if slot.is_fake() {
+                continue;
+            }
+            let (changed, notice) = MapItemSavedData::refresh_exploration_stack(
+                &world,
+                slot.get_item_mut(guard),
+                Some(player),
+            );
+            if changed {
+                slot.set_changed(guard);
+            }
+            notices.extend(notice);
+        }
+        let (_, notice) = MapItemSavedData::refresh_exploration_stack(
+            &world,
+            behavior.carried_mut(),
+            Some(player),
+        );
+        notices.extend(notice);
+        notices
     }
 
     /// Shift-click (quick move) for a slot: the kind's override if any, else the

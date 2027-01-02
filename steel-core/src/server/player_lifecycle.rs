@@ -1,7 +1,7 @@
 use std::net::IpAddr;
 use std::ptr;
 
-use steel_protocol::packets::game::CUpdateRecipes;
+use steel_protocol::packets::game::{CRecipeBookAdd, CUpdateRecipes, RecipeBookAddEntry};
 use steel_registry::REGISTRY;
 
 use super::{
@@ -303,12 +303,19 @@ impl Server {
         )
     }
 
+    /// Hands back saved menu items and schedules the vehicle and pearls, now that the player is
+    /// in the world.
     pub(super) fn schedule_domain_restores(
         &self,
         player: &Arc<Player>,
         residence_token: DomainResidenceToken,
         restores: PreparedDomainRestores,
     ) {
+        // A player who already left keeps the items pending, so the disconnect saves them.
+        if !player.connection.closed() {
+            player.give_pending_menu_items();
+        }
+
         if let Some(root_vehicle) = restores.root_vehicle {
             if let Some(job) = RootVehicleRestoreJob::new(
                 Arc::clone(player),
@@ -393,13 +400,12 @@ impl Server {
         Some(Arc::clone(world))
     }
 
-    pub(super) fn send_login_packet(&self, player: &Player, world: &World) {
+    pub(super) fn send_login_packet(&self, player: &Player, state: &DomainPlayerState) {
+        let world = &state.world;
+        let (game_type, previous_game_type) = state.game_modes();
         let reduced_debug_info = world.get_game_rule(&REDUCED_DEBUG_INFO);
         let immediate_respawn = world.get_game_rule(&IMMEDIATE_RESPAWN);
         let do_limited_crafting = world.get_game_rule(&LIMITED_CRAFTING);
-
-        // Get world data
-        let hashed_seed = world.obfuscated_seed();
 
         player.send_packet(CLogin {
             player_id: player.id(),
@@ -414,10 +420,8 @@ impl Server {
             common_player_spawn_info: CommonPlayerSpawnInfo {
                 dimension_type: world.dimension_type.id() as i32,
                 dimension: world.key.clone(),
-                seed: hashed_seed,
-                game_type: player.game_mode(),
-                previous_game_type: player.previous_game_mode(),
-                is_debug: false,
+                game_type,
+                previous_game_type,
                 is_flat: world.is_flat,
                 last_death_location: None,
                 portal_cooldown: 0,
@@ -429,6 +433,19 @@ impl Server {
         player.send_packet(CUpdateRecipes {
             property_sets: &REGISTRY.recipe_property_sets,
             stonecutter_recipes: &REGISTRY.stonecutter_recipes,
+        });
+        player.send_packet(CRecipeBookAdd {
+            entries: REGISTRY
+                .recipe_displays
+                .entries()
+                .iter()
+                .map(|contents| RecipeBookAddEntry {
+                    contents,
+                    notification: false,
+                    highlight: false,
+                })
+                .collect(),
+            replace: true,
         });
     }
 
@@ -505,6 +522,7 @@ impl Server {
     #[must_use]
     pub fn player_sample(&self) -> Vec<(String, String)> {
         const MAX_SAMPLE: usize = 12;
+        const ANONYMOUS_SAMPLE_NAME: &str = "Anonymous Player";
 
         let players = self.get_players();
         if players.is_empty() {
@@ -522,6 +540,12 @@ impl Server {
         let mut sample: Vec<(String, String)> = players[offset..offset + sample_size]
             .iter()
             .map(|p| {
+                if !p.client_information().allows_listing {
+                    return (
+                        ANONYMOUS_SAMPLE_NAME.to_owned(),
+                        Uuid::nil().hyphenated().to_string(),
+                    );
+                }
                 (
                     p.gameprofile.name().to_owned(),
                     p.gameprofile.id().hyphenated().to_string(),

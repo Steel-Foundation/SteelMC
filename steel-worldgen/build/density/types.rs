@@ -328,8 +328,8 @@ pub struct FindTopSurface {
 /// The type of cache/marker wrapper.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MarkerType {
-    /// Interpolated (cell-based interpolation).
-    Interpolated,
+    /// Sampled on a cell grid and linearly interpolated between its corners.
+    Upscale,
     /// Cache for 2D (XZ) positions.
     FlatCache,
     /// Cache for 2D (XZ) positions.
@@ -349,9 +349,9 @@ pub struct Marker {
     pub kind: MarkerType,
     /// The wrapped density function
     pub wrapped: Arc<DensityFunction>,
-    /// Cell size for `MarkerType::Interpolated`; `0` (unused) for other kinds.
+    /// Cell size for `MarkerType::Upscale`; `0` (unused) for other kinds.
     pub cell_size_xz: i32,
-    /// Cell size for `MarkerType::Interpolated`; `0` (unused) for other kinds.
+    /// Cell size for `MarkerType::Upscale`; `0` (unused) for other kinds.
     pub cell_size_y: i32,
 }
 

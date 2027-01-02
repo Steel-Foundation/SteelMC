@@ -6,6 +6,7 @@ use text_components::TextComponent;
 
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::{
+    block_entity_type::BlockEntityTypeRef,
     blocks::{
         block_state_ext::BlockStateExt as _,
         properties::{BlockStateProperties, ChestType},
@@ -38,7 +39,7 @@ pub const CHEST_SLOTS: usize = 27;
 
 const EVENT_SET_OPEN_COUNT: i32 = 1;
 
-/// Normal chest inventory, loot, name/lock, and open-count state.
+/// Inventory, loot, name/lock, and open-count state of a normal, copper, or trapped chest half.
 pub struct ChestBlockEntity {
     storage: RandomizableContainerStorage,
     properties: ContainerProperties,
@@ -53,10 +54,30 @@ unsafe impl DowncastType for ChestBlockEntity {
 impl ChestBlockEntity {
     /// Creates one independently persisted chest half.
     #[must_use]
-    pub fn new(level: Weak<World>, pos: BlockPos, state: BlockStateId) -> Self {
+    pub fn new_chest(level: Weak<World>, pos: BlockPos, state: BlockStateId) -> Self {
+        Self::with_type(&vanilla_block_entity_types::CHEST, level, pos, state)
+    }
+
+    /// Creates a trapped chest half, whose open count also drives redstone.
+    #[must_use]
+    pub fn new_trapped(level: Weak<World>, pos: BlockPos, state: BlockStateId) -> Self {
+        Self::with_type(
+            &vanilla_block_entity_types::TRAPPED_CHEST,
+            level,
+            pos,
+            state,
+        )
+    }
+
+    fn with_type(
+        block_entity_type: BlockEntityTypeRef,
+        level: Weak<World>,
+        pos: BlockPos,
+        state: BlockStateId,
+    ) -> Self {
         Self {
             storage: RandomizableContainerStorage::new(
-                &vanilla_block_entity_types::CHEST,
+                block_entity_type,
                 CHEST_SLOTS,
                 level,
                 pos,
@@ -92,6 +113,24 @@ impl ChestBlockEntity {
         }
     }
 
+    /// Whether any non-spectator user currently has this chest open.
+    #[must_use]
+    pub fn has_entities_with_container_open(&self) -> bool {
+        self.get_level().is_some_and(|world| {
+            self.openers.has_entities_with_container_open(
+                &world,
+                self.get_block_pos(),
+                self.storage.container_ref.container_id(),
+            )
+        })
+    }
+
+    /// Number of users that currently have this chest open.
+    #[must_use]
+    pub fn open_count(&self) -> i32 {
+        self.openers.opener_count()
+    }
+
     fn schedule_recheck(&self, world: &World) {
         world.schedule_block_tick_default(
             self.get_block_pos(),
@@ -122,7 +161,15 @@ impl ChestBlockEntity {
                 &GameEventContext::new(source, None),
             );
         }
-        world.block_event(pos, state.get_block(), EVENT_SET_OPEN_COUNT, change.current);
+        let block = state.get_block();
+        world.block_event(pos, block, EVENT_SET_OPEN_COUNT, change.current);
+        if self.get_type() == &vanilla_block_entity_types::TRAPPED_CHEST
+            && change.previous != change.current
+        {
+            // The open count is the redstone signal, but it is not part of the block state.
+            world.update_neighbors_at(pos, block);
+            world.update_neighbors_at(pos.below(), block);
+        }
     }
 
     fn play_sound(&self, world: &World, state: BlockStateId, opening: bool) {

@@ -6,7 +6,9 @@ use super::{Entity, SharedEntity};
 use crate::entity::prelude::*;
 
 /// Cycle-detection stack sized for the shallow passenger chains vanilla produces.
-pub(crate) type VehicleChain = SmallVec<[i32; 8]>;
+const INLINE_VEHICLE_CHAIN_LENGTH: usize = 8;
+
+pub(crate) type VehicleChain = SmallVec<i32, INLINE_VEHICLE_CHAIN_LENGTH>;
 
 /// Snapshots vanilla old position and rotation before an entity tick.
 pub(crate) fn snapshot_old_pos_and_rot_for_tick(entity: &dyn Entity) {
@@ -20,7 +22,6 @@ pub(crate) fn snapshot_old_pos_and_rot_for_tick(entity: &dyn Entity) {
 /// passengers only recurse when the server-level entity tick list says they may tick.
 pub(crate) fn tick_vehicle_passengers_if(
     vehicle: &dyn Entity,
-    post_tick: &mut impl FnMut(&SharedEntity),
     can_tick: &mut impl FnMut(&SharedEntity) -> bool,
 ) {
     let passengers = vehicle.passengers();
@@ -32,14 +33,13 @@ pub(crate) fn tick_vehicle_passengers_if(
     visited.push(vehicle.id());
 
     for passenger in passengers {
-        tick_passenger(vehicle, &passenger, post_tick, can_tick, &mut visited);
+        tick_passenger(vehicle, &passenger, can_tick, &mut visited);
     }
 }
 
 fn tick_passenger(
     vehicle: &dyn Entity,
     entity: &SharedEntity,
-    post_tick: &mut impl FnMut(&SharedEntity),
     can_tick: &mut impl FnMut(&SharedEntity) -> bool,
     visited: &mut VehicleChain,
 ) {
@@ -64,10 +64,9 @@ fn tick_passenger(
         snapshot_old_pos_and_rot_for_tick(entity.as_ref());
         entity.advance_tick_count();
         entity.ride_tick();
-        post_tick(entity);
 
         for passenger in entity.passengers() {
-            tick_passenger(entity.as_ref(), &passenger, post_tick, can_tick, visited);
+            tick_passenger(entity.as_ref(), &passenger, can_tick, visited);
         }
     }
 

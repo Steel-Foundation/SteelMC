@@ -21,6 +21,7 @@ const BLOCK_COLLISION_EPSILON: f64 = 1.0e-7;
 const ENTITY_COLLISION_EPSILON: f64 = 1.0e-7;
 // Bound the temporary snapshot to at most one full chunk section.
 const MAX_PREFETCHED_COLLISION_BLOCKS: usize = 4096;
+const INLINE_BLOCK_COLLISION_CANDIDATES: usize = 64;
 
 /// Trait for querying collision shapes from the world.
 ///
@@ -382,7 +383,7 @@ impl<'a> WorldCollisionProvider<'a> {
     fn prefetched_block_collision_candidates(
         &self,
         bounds: BlockCollisionSearchBounds,
-    ) -> Option<SmallVec<[BlockCollisionCandidate; 64]>> {
+    ) -> Option<SmallVec<BlockCollisionCandidate, INLINE_BLOCK_COLLISION_CANDIDATES>> {
         if bounds
             .block_count()
             .is_none_or(|count| count > MAX_PREFETCHED_COLLISION_BLOCKS)
@@ -547,7 +548,7 @@ impl<'a> WorldCollisionProvider<'a> {
                     return ControlFlow::<()>::Continue(());
                 }
 
-                let distance = block_pos_center_distance_sq(block_pos, entity_position);
+                let distance = block_pos.squared_distance_center(entity_position);
                 let should_replace = distance < main_support_distance
                     || distance == main_support_distance
                         && main_support
@@ -716,13 +717,6 @@ fn closest_point_to_boxes(boxes: &[WorldAabb], preferred_center: DVec3) -> Optio
         }
     }
     closest
-}
-
-fn block_pos_center_distance_sq(pos: BlockPos, point: DVec3) -> f64 {
-    let dx = f64::from(pos.x()) + 0.5 - point.x;
-    let dy = f64::from(pos.y()) + 0.5 - point.y;
-    let dz = f64::from(pos.z()) + 0.5 - point.z;
-    dx * dx + dy * dy + dz * dz
 }
 
 const fn vanilla_block_pos_less(left: BlockPos, right: BlockPos) -> bool {
@@ -1390,8 +1384,7 @@ mod tests {
 
     #[test]
     fn supporting_block_distance_uses_block_center() {
-        let distance =
-            block_pos_center_distance_sq(BlockPos::new(1, 2, 3), DVec3::new(1.5, 1.5, 5.5));
+        let distance = BlockPos::new(1, 2, 3).squared_distance_center(DVec3::new(1.5, 1.5, 5.5));
 
         assert!((distance - 5.0).abs() < f64::EPSILON);
     }

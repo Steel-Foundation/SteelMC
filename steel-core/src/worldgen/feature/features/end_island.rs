@@ -1,3 +1,5 @@
+use steel_math::length_squared_2d;
+
 use crate::worldgen::feature::prelude::*;
 use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
@@ -14,7 +16,7 @@ impl FeatureDecorationRunner {
         while size > 0.5 {
             for x in fast_floor(f64::from(-size))..=size.ceil() as i32 {
                 for z in fast_floor(f64::from(-size))..=size.ceil() as i32 {
-                    if (x * x + z * z) as f32 <= (size + 1.0) * (size + 1.0) {
+                    if length_squared_2d(x, z) as f32 <= (size + 1.0) * (size + 1.0) {
                         let _ = region.set_block_state(
                             origin.offset(x, y, z),
                             end_stone,

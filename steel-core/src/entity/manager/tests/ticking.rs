@@ -99,15 +99,14 @@ fn tick_entities_skips_external_entities() {
             .is_ok()
     );
 
-    let dirty_chunks = manager.tick_entities(12, true);
+    manager.tick_entities(12, true);
 
-    assert!(dirty_chunks.contains(&chunk));
     assert_eq!(manager_owned.tick_count(), 1);
     assert_eq!(external.tick_count(), 0);
 }
 
 #[test]
-fn tick_entities_ticks_external_always_ticking_entities_without_dirtying_chunks() {
+fn tick_entities_ticks_external_always_ticking_entities() {
     let manager = WorldEntityManager::new();
     let entity =
         ManagerTestEntity::shared_always_ticking(1, Uuid::from_u128(1), DVec3::new(1.0, 64.0, 1.0));
@@ -119,9 +118,8 @@ fn tick_entities_ticks_external_always_ticking_entities_without_dirtying_chunks(
     assert_eq!(changes.tracking_started.len(), 1);
     assert_eq!(changes.ticking_started.len(), 1);
 
-    let dirty_chunks = manager.tick_entities(0, true);
+    manager.tick_entities(0, true);
 
-    assert!(dirty_chunks.is_empty());
     assert_eq!(entity.tick_count(), 1);
 }
 
@@ -146,7 +144,8 @@ fn chunk_unload_retention_preserves_external_always_ticking_passenger() {
             .is_ok()
     );
 
-    manager.begin_chunk_unload(chunk);
+    let _ = manager.update_chunk_visibility(chunk, EntityVisibility::Hidden);
+    let _ = manager.prepare_chunk_unload(chunk);
 
     assert!(manager.can_tick_entity_now(passenger.id()));
 }
@@ -200,10 +199,9 @@ fn tick_entities_checks_despawn_for_ticking_entities() {
             .is_ok()
     );
 
-    let dirty_chunks = manager.tick_entities(0, true);
+    manager.tick_entities(0, true);
 
     assert!(entity.is_removed());
-    assert!(dirty_chunks.contains(&non_tickable_chunk));
     assert_eq!(entity.tick_count(), 0);
 }
 
@@ -223,9 +221,8 @@ fn tick_entities_skips_despawn_for_tracked_non_ticking_entities() {
     assert_eq!(changes.tracking_started.len(), 1);
     assert!(changes.ticking_started.is_empty());
 
-    let dirty_chunks = manager.tick_entities(0, true);
+    manager.tick_entities(0, true);
 
-    assert!(dirty_chunks.is_empty());
     assert!(!entity.is_removed());
 }
 
@@ -245,15 +242,13 @@ fn tick_entities_skips_pending_world_change_entities() {
         panic!("fresh entity should accept a pending world change");
     };
 
-    let dirty_chunks = manager.tick_entities(0, true);
+    manager.tick_entities(0, true);
 
-    assert!(dirty_chunks.is_empty());
     assert_eq!(entity.tick_count(), 0);
 
     assert!(entity.finish_pending_world_change(pending_token));
-    let dirty_chunks = manager.tick_entities(1, true);
+    manager.tick_entities(1, true);
 
-    assert!(dirty_chunks.contains(&chunk));
     assert_eq!(entity.tick_count(), 1);
 }
 
@@ -283,15 +278,13 @@ fn tick_entities_skips_passengers_of_pending_world_change_vehicles_before_despaw
         panic!("fresh vehicle should accept a pending world change");
     };
 
-    let dirty_chunks = manager.tick_entities(0, true);
+    manager.tick_entities(0, true);
 
-    assert!(dirty_chunks.is_empty());
     assert!(!passenger.is_removed());
 
     assert!(vehicle.finish_pending_world_change(pending_token));
-    let dirty_chunks = manager.tick_entities(1, true);
+    manager.tick_entities(1, true);
 
-    assert!(dirty_chunks.contains(&passenger_chunk));
     assert!(passenger.is_removed());
 }
 
@@ -317,9 +310,8 @@ fn tick_entities_skips_frozen_entities_and_despawn_checks() {
             .is_ok()
     );
 
-    let dirty_chunks = manager.tick_entities(0, false);
+    manager.tick_entities(0, false);
 
-    assert!(dirty_chunks.is_empty());
     assert_eq!(ticked.tick_count(), 0);
     assert!(!despawn.is_removed());
 }
@@ -349,9 +341,8 @@ fn tick_entities_ticks_player_passenger_vehicle_while_frozen() {
             .is_ok()
     );
 
-    let dirty_chunks = manager.tick_entities(0, false);
+    manager.tick_entities(0, false);
 
-    assert!(dirty_chunks.contains(&chunk));
     assert_eq!(vehicle.tick_count(), 1);
     assert_eq!(passenger.tick_count(), 1);
 }

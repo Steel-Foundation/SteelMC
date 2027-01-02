@@ -1,4 +1,6 @@
-use std::slice;
+use std::{slice, sync::Arc};
+
+use simdnbt::owned::NbtList;
 
 use steel_registry::RegistryEntry as _;
 use steel_registry::data_components::vanilla_components::{CUSTOM_NAME, MAP_ID, REPAIR_COST};
@@ -25,25 +27,6 @@ fn test_persistent_chicken(pos: DVec3) -> PersistentEntity {
         entity_type: vanilla_entities::CHICKEN.key.clone(),
         uuid: [9; 16],
         pos: [pos.x, pos.y, pos.z],
-        motion: [0.0, 0.0, 0.0],
-        rotation: [0.0, 0.0],
-        fall_distance: 0.0,
-        remaining_fire_ticks: 0,
-        ticks_frozen: 0,
-        is_in_powder_snow: false,
-        was_in_powder_snow: false,
-        has_visual_fire: false,
-        on_ground: false,
-        no_gravity: false,
-        invulnerable: false,
-        air_supply: DEFAULT_MAX_AIR_SUPPLY,
-        portal_cooldown: 0,
-        custom_name_nbt: Vec::new(),
-        custom_name_visible: false,
-        silent: false,
-        glowing: false,
-        tags: Vec::new(),
-        custom_data_nbt: Vec::new(),
         nbt_data: Vec::new(),
         passengers: Vec::new(),
     }
@@ -78,16 +61,18 @@ fn persistent_entity_load_rejects_non_finite_rotation_like_vanilla() {
     init_globals();
 
     let mut persistent = test_persistent_chicken(DVec3::new(1.0, 2.0, 3.0));
-    persistent.rotation = [f32::NAN, 0.0];
+    let mut nbt = NbtCompound::new();
+    nbt.insert("Rotation", NbtList::Float(vec![f32::NAN, 0.0]));
+    nbt.write(&mut persistent.nbt_data);
 
     assert!(
-            ChunkStorage::persistent_to_entity_at_level(
-                &persistent,
-                ChunkPos::new(0, 0),
-                &Weak::new(),
-            )
-            .is_none()
-        );
+        ChunkStorage::persistent_to_entity_at_level(
+            &persistent,
+            ChunkPos::new(0, 0),
+            &Weak::new(),
+        )
+        .is_none()
+    );
 }
 
 #[test]
@@ -117,7 +102,7 @@ fn block_entity_stored_components_survive_chunk_save_load() {
     entity.apply_components_from_item_stack(&item);
     assert!(chunk.set_block_entity(entity));
 
-    let prepared = ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Features, &[], false)
+    let prepared = ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Features, false)
         .expect("dirty chunk should prepare for saving");
     let saved = read_borrowed_compound(&mut Cursor::new(
         &prepared.persistent.block_entities[0].nbt_data,
@@ -231,8 +216,7 @@ fn proto_block_entities_roundtrip_and_promote_to_full_chunk() {
     assert_eq!(proto.pending_block_entity_positions(), [block_pos]);
 
     let chunk = proto;
-    let Some(prepared) =
-        ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Features, &[], false)
+    let Some(prepared) = ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Features, false)
     else {
         panic!("dirty proto chunk should prepare for saving");
     };
@@ -255,8 +239,7 @@ fn proto_block_entities_roundtrip_and_promote_to_full_chunk() {
     assert!(full_ref.get_block_entities().is_empty());
     assert_eq!(full_ref.pending_block_entity_positions(), [block_pos]);
 
-    let Some(full_save) =
-        ChunkStorage::prepare_chunk_save(&loaded_proto, ChunkStatus::Full, &[], true)
+    let Some(full_save) = ChunkStorage::prepare_chunk_save(&loaded_proto, ChunkStatus::Full, true)
     else {
         panic!("forced full-chunk save should retain the pending marker");
     };
@@ -328,8 +311,7 @@ fn unsupported_persistent_entity_is_dropped_after_load_and_resave() {
 
     let pos = ChunkPos::new(0, 0);
     let proto = Chunk::new(single_empty_section(), pos, 0, 16, Weak::new());
-    let Some(mut prepared) =
-        ChunkStorage::prepare_chunk_save(&proto, ChunkStatus::Features, &[], true)
+    let Some(mut prepared) = ChunkStorage::prepare_chunk_save(&proto, ChunkStatus::Features, true)
     else {
         panic!("forced proto chunk save should prepare");
     };
@@ -345,11 +327,10 @@ fn unsupported_persistent_entity_is_dropped_after_load_and_resave() {
         16,
         Weak::new(),
     );
-    assert!(loaded.pending_entities.is_empty());
     assert!(loaded.chunk.get_entities().is_empty());
 
     let Some(resaved) =
-        ChunkStorage::prepare_chunk_save(&loaded.chunk, ChunkStatus::Features, &[], true)
+        ChunkStorage::prepare_chunk_save(&loaded.chunk, ChunkStatus::Features, true)
     else {
         panic!("forced loaded chunk save should prepare");
     };
@@ -391,8 +372,7 @@ fn unimplemented_block_entities_preserve_nbt_through_proto_save_load() {
     assert!(proto.set_block_entity(entity));
 
     let chunk = proto;
-    let Some(prepared) =
-        ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Features, &[], false)
+    let Some(prepared) = ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Features, false)
     else {
         panic!("dirty proto chunk should prepare for saving");
     };
@@ -456,36 +436,47 @@ fn proto_entities_roundtrip_and_promote_to_full_chunk() {
     proto.add_entity(crystal);
 
     let chunk = proto;
-    let Some(prepared) =
-        ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Features, &[], false)
+    let Some(prepared) = ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Features, false)
     else {
         panic!("dirty proto chunk should prepare for saving");
     };
     assert_eq!(prepared.persistent.entities.len(), 1);
-    assert!((prepared.persistent.entities[0].fall_distance - 3.75).abs() <= f64::EPSILON);
-    assert!(prepared.persistent.entities[0].no_gravity);
-    assert!(prepared.persistent.entities[0].invulnerable);
-    assert_eq!(prepared.persistent.entities[0].air_supply, 120);
-    assert_eq!(prepared.persistent.entities[0].portal_cooldown, 9);
-    assert!(prepared.persistent.entities[0].custom_name_visible);
-    assert!(prepared.persistent.entities[0].silent);
-    assert!(prepared.persistent.entities[0].glowing);
-    assert_eq!(
-        prepared.persistent.entities[0].tags,
-        vec!["steel:test".to_owned()]
+    let saved_nbt =
+        read_borrowed_compound(&mut Cursor::new(&prepared.persistent.entities[0].nbt_data))
+            .expect("saved entity NBT should parse");
+    let saved_nbt = simdnbt::borrow::NbtCompound::from(&saved_nbt);
+    assert!(
+        (saved_nbt.double("fall_distance").expect("fall_distance") - 3.75).abs() <= f64::EPSILON
     );
-    assert_ne!(prepared.persistent.entities[0].custom_name_nbt.len(), 0);
-    assert_ne!(prepared.persistent.entities[0].custom_data_nbt.len(), 0);
-    let custom_name_nbt = read_borrowed_compound(&mut Cursor::new(
-        &prepared.persistent.entities[0].custom_name_nbt,
-    ))
-    .expect("saved custom name should be valid NBT");
-    let custom_name_nbt = simdnbt::borrow::NbtCompound::from(&custom_name_nbt);
+    assert_eq!(saved_nbt.byte("NoGravity"), Some(1));
+    assert_eq!(saved_nbt.byte("Invulnerable"), Some(1));
+    assert_eq!(saved_nbt.short("Air"), Some(120));
+    assert_eq!(saved_nbt.int("PortalCooldown"), Some(9));
+    assert_eq!(saved_nbt.byte("CustomNameVisible"), Some(1));
+    assert_eq!(saved_nbt.byte("Silent"), Some(1));
+    assert_eq!(saved_nbt.byte("Glowing"), Some(1));
     assert_eq!(
-        custom_name_nbt
+        saved_nbt
+            .list("Tags")
+            .and_then(|list| list.strings())
+            .map(|strings| strings
+                .iter()
+                .map(|s| s.to_str().into_owned())
+                .collect::<Vec<_>>()),
+        Some(vec!["steel:test".to_owned()])
+    );
+    assert_eq!(
+        saved_nbt
             .string("CustomName")
             .map(|value| value.to_str().into_owned()),
         Some("End Test".to_owned())
+    );
+    assert_eq!(
+        saved_nbt
+            .compound("data")
+            .and_then(|data| data.string("marker"))
+            .map(|value| value.to_str().into_owned()),
+        Some("roundtrip".to_owned())
     );
 
     let loaded = ChunkStorage::persistent_to_chunk(
@@ -496,29 +487,26 @@ fn proto_entities_roundtrip_and_promote_to_full_chunk() {
         16,
         Weak::new(),
     );
-    assert!(loaded.pending_entities.is_empty());
     let loaded_proto = loaded.chunk;
     assert_eq!(loaded_proto.get_entities().len(), 1);
 
     let promoted = loaded_proto.promote_to_full();
-    assert_eq!(promoted.pending_entities.len(), 1);
-    assert!(promoted.pending_entities[0].is_no_gravity());
-    assert!(promoted.pending_entities[0].is_invulnerable());
-    assert_eq!(promoted.pending_entities[0].air_supply(), 120);
-    assert_eq!(promoted.pending_entities[0].portal_cooldown(), 9);
+    let pending_entities = promoted.chunk.take_pending_promotion_entities();
+    assert_eq!(pending_entities.len(), 1);
+    assert!(pending_entities[0].is_no_gravity());
+    assert!(pending_entities[0].is_invulnerable());
+    assert_eq!(pending_entities[0].air_supply(), 120);
+    assert_eq!(pending_entities[0].portal_cooldown(), 9);
     assert_eq!(
-        promoted.pending_entities[0].custom_name(),
+        pending_entities[0].custom_name(),
         Some(TextComponent::plain("End Test"))
     );
-    assert!(promoted.pending_entities[0].is_custom_name_visible());
-    assert!(promoted.pending_entities[0].is_silent());
-    assert!(promoted.pending_entities[0].has_glowing_tag());
+    assert!(pending_entities[0].is_custom_name_visible());
+    assert!(pending_entities[0].is_silent());
+    assert!(pending_entities[0].has_glowing_tag());
+    assert_eq!(pending_entities[0].tags(), vec!["steel:test".to_owned()]);
     assert_eq!(
-        promoted.pending_entities[0].tags(),
-        vec!["steel:test".to_owned()]
-    );
-    assert_eq!(
-        promoted.pending_entities[0]
+        pending_entities[0]
             .custom_data()
             .string("marker")
             .map(ToString::to_string),
@@ -527,71 +515,35 @@ fn proto_entities_roundtrip_and_promote_to_full_chunk() {
 }
 
 #[test]
-fn prepared_save_reports_handled_runtime_entity_ids() {
+fn full_chunk_save_omits_runtime_entities() {
     init_globals();
 
+    let fixture = fresh_test_world("full_chunk_omits_entities");
+    let world = &fixture.world;
     let pos = ChunkPos::new(0, 0);
-    let proto = Chunk::new(single_empty_section(), pos, 0, 16, Weak::new());
-    let chunk = proto;
+    let holder = insert_ready_full_chunk(world, pos);
     let entity: SharedEntity = EndCrystalEntity::new(
         &vanilla_entities::END_CRYSTAL,
         next_entity_id(),
-        DVec3::new(5.5, 6.0, 7.5),
-        Weak::new(),
+        DVec3::new(5.5, 64.0, 7.5),
+        Arc::downgrade(world),
     );
+    world
+        .try_add_entity(entity)
+        .expect("entity should register in world");
 
-    let Some(prepared) = ChunkStorage::prepare_chunk_save(
-        &chunk,
-        ChunkStatus::Features,
-        slice::from_ref(&entity),
-        true,
-    ) else {
-        panic!("forced runtime entity save should prepare a chunk save");
-    };
+    let chunk = holder.try_chunk(ChunkStatus::Full).expect("ready chunk");
+    let prepared = ChunkStorage::prepare_chunk_save(chunk, ChunkStatus::Full, true)
+        .expect("full chunk should prepare for saving");
 
-    assert_eq!(prepared.handled_runtime_entity_ids, vec![entity.id()]);
-    assert_eq!(prepared.persistent.entities.len(), 1);
+    assert!(
+        prepared.persistent.entities.is_empty(),
+        "Full-chunk terrain saves must not embed runtime entities"
+    );
 }
 
 #[test]
-fn full_chunk_load_defers_entities_to_world_registration() {
-    init_globals();
-
-    let pos = ChunkPos::new(0, 0);
-    let proto = Chunk::new(single_empty_section(), pos, 0, 16, Weak::new());
-    let chunk = proto;
-    let entity: SharedEntity = EndCrystalEntity::new(
-        &vanilla_entities::END_CRYSTAL,
-        next_entity_id(),
-        DVec3::new(5.5, 6.0, 7.5),
-        Weak::new(),
-    );
-
-    let Some(prepared) = ChunkStorage::prepare_chunk_save(
-        &chunk,
-        ChunkStatus::Features,
-        slice::from_ref(&entity),
-        true,
-    ) else {
-        panic!("forced runtime entity save should prepare a chunk save");
-    };
-
-    let loaded = ChunkStorage::persistent_to_chunk(
-        &prepared.persistent,
-        pos,
-        ChunkStatus::Full,
-        0,
-        16,
-        Weak::new(),
-    );
-
-    assert_eq!(loaded.status, ChunkStatus::Full);
-    assert_eq!(loaded.pending_entities.len(), 1);
-    assert_eq!(loaded.pending_entities[0].uuid(), entity.uuid());
-}
-
-#[test]
-fn placed_glow_item_frame_keeps_its_map_through_chunk_save_and_load() {
+fn placed_glow_item_frame_keeps_its_map_through_entity_persistence() {
     init_globals();
 
     let fixture = fresh_test_world("glow_frame_reload");
@@ -600,7 +552,7 @@ fn placed_glow_item_frame_keeps_its_map_through_chunk_save_and_load() {
     let direction = Direction::East;
     let attachment = support.relative(direction);
     let pos = ChunkPos::from_block_pos(attachment);
-    let holder = insert_ready_full_chunk(world, pos);
+    let _holder = insert_ready_full_chunk(world, pos);
     assert!(world.set_block(
         support,
         vanilla_blocks::STONE.default_state(),
@@ -648,20 +600,12 @@ fn placed_glow_item_frame_keeps_its_map_through_chunk_save_and_load() {
         InteractionResult::Success
     );
 
-    let chunk = holder.try_chunk(ChunkStatus::Full).expect("ready chunk");
-    let prepared = ChunkStorage::prepare_chunk_save(chunk, ChunkStatus::Full, &frames, true)
-        .expect("full chunk should prepare for saving");
-    assert_eq!(prepared.persistent.entities.len(), 1);
-    let loaded = ChunkStorage::persistent_to_chunk(
-        &prepared.persistent,
-        pos,
-        ChunkStatus::Full,
-        holder.min_y(),
-        holder.height(),
-        Weak::new(),
-    );
-    let [entity] = loaded.pending_entities.as_slice() else {
-        panic!("glow item frame should survive chunk load");
+    let persistent = ChunkStorage::entities_to_persistent(&frames);
+    assert_eq!(persistent.len(), 1);
+    let restored =
+        ChunkStorage::persistent_to_entity_tree_at_level(&persistent[0], pos, &Weak::new());
+    let [entity] = restored.as_slice() else {
+        panic!("glow item frame should survive entity persistence");
     };
     assert_eq!(entity.entity_type(), &vanilla_entities::GLOW_ITEM_FRAME);
     let loaded_frame = entity
@@ -679,8 +623,6 @@ fn runtime_entity_passengers_save_nested_and_load_flattened_for_registration() {
     init_globals();
 
     let pos = ChunkPos::new(0, 0);
-    let proto = Chunk::new(single_empty_section(), pos, 0, 16, Weak::new());
-    let chunk = proto;
     let vehicle: SharedEntity = EndCrystalEntity::new(
         &vanilla_entities::END_CRYSTAL,
         next_entity_id(),
@@ -698,40 +640,22 @@ fn runtime_entity_passengers_save_nested_and_load_flattened_for_registration() {
     let passenger_uuid = passenger.uuid();
     let entities = [Arc::clone(&vehicle), Arc::clone(&passenger)];
 
-    let Some(prepared) =
-        ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Features, &entities, true)
-    else {
-        panic!("forced runtime entity save should prepare a chunk save");
-    };
+    let persistent = ChunkStorage::entities_to_persistent(&entities);
 
-    assert_eq!(prepared.persistent.entities.len(), 1);
-    assert_eq!(
-        prepared.persistent.entities[0].uuid,
-        *vehicle_uuid.as_bytes()
-    );
-    assert_eq!(prepared.persistent.entities[0].passengers.len(), 1);
-    assert_eq!(
-        prepared.persistent.entities[0].passengers[0].uuid,
-        *passenger_uuid.as_bytes()
-    );
+    assert_eq!(persistent.len(), 1);
+    assert_eq!(persistent[0].uuid, *vehicle_uuid.as_bytes());
+    assert_eq!(persistent[0].passengers.len(), 1);
+    assert_eq!(persistent[0].passengers[0].uuid, *passenger_uuid.as_bytes());
 
-    let loaded = ChunkStorage::persistent_to_chunk(
-        &prepared.persistent,
-        pos,
-        ChunkStatus::Full,
-        0,
-        16,
-        Weak::new(),
-    );
+    let restored =
+        ChunkStorage::persistent_to_entity_tree_at_level(&persistent[0], pos, &Weak::new());
 
-    assert_eq!(loaded.status, ChunkStatus::Full);
-    assert_eq!(loaded.pending_entities.len(), 2);
-    let Some(loaded_passenger) = loaded
-        .pending_entities
+    assert_eq!(restored.len(), 2);
+    let Some(loaded_passenger) = restored
         .iter()
         .find(|entity| entity.uuid() == passenger_uuid)
     else {
-        panic!("passenger should load into pending registration list");
+        panic!("passenger should load into restored entity tree");
     };
     let Some(loaded_vehicle) = loaded_passenger.vehicle() else {
         panic!("passenger should restore its vehicle relationship");
@@ -745,8 +669,6 @@ fn runtime_entity_passengers_skip_non_serializable_entities_like_vanilla() {
     init_globals();
 
     let pos = ChunkPos::new(0, 0);
-    let proto = Chunk::new(single_empty_section(), pos, 0, 16, Weak::new());
-    let chunk = proto;
     let vehicle: SharedEntity = EndCrystalEntity::new(
         &vanilla_entities::END_CRYSTAL,
         next_entity_id(),
@@ -762,34 +684,17 @@ fn runtime_entity_passengers_skip_non_serializable_entities_like_vanilla() {
     EntityBase::restore_passenger_relationship(&vehicle, &passenger);
     let vehicle_uuid = vehicle.uuid();
 
-    let Some(prepared) = ChunkStorage::prepare_chunk_save(
-        &chunk,
-        ChunkStatus::Features,
-        slice::from_ref(&vehicle),
-        true,
-    ) else {
-        panic!("forced runtime entity save should prepare a chunk save");
-    };
+    let persistent = ChunkStorage::entities_to_persistent(slice::from_ref(&vehicle));
 
-    assert_eq!(prepared.persistent.entities.len(), 1);
-    assert_eq!(
-        prepared.persistent.entities[0].uuid,
-        *vehicle_uuid.as_bytes()
-    );
-    assert!(prepared.persistent.entities[0].passengers.is_empty());
+    assert_eq!(persistent.len(), 1);
+    assert_eq!(persistent[0].uuid, *vehicle_uuid.as_bytes());
+    assert!(persistent[0].passengers.is_empty());
 
-    let loaded = ChunkStorage::persistent_to_chunk(
-        &prepared.persistent,
-        pos,
-        ChunkStatus::Full,
-        0,
-        16,
-        Weak::new(),
-    );
+    let restored =
+        ChunkStorage::persistent_to_entity_tree_at_level(&persistent[0], pos, &Weak::new());
 
-    assert_eq!(loaded.status, ChunkStatus::Full);
-    assert_eq!(loaded.pending_entities.len(), 1);
-    assert_eq!(loaded.pending_entities[0].uuid(), vehicle_uuid);
+    assert_eq!(restored.len(), 1);
+    assert_eq!(restored[0].uuid(), vehicle_uuid);
 }
 
 #[test]

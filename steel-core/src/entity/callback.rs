@@ -4,7 +4,7 @@ use std::sync::Weak;
 
 use glam::DVec3;
 
-use steel_utils::{ChunkPos, WorldAabb};
+use steel_utils::WorldAabb;
 
 use super::EntityMoveError;
 use crate::entity::EntityCast as _;
@@ -83,35 +83,6 @@ impl EntityLevelCallback for NullEntityCallback {
     fn on_remove(&self, _reason: RemovalReason) {}
 }
 
-/// Callback for entities retained outside live world membership.
-pub struct InactiveEntityCallback {
-    entity_id: i32,
-}
-
-impl InactiveEntityCallback {
-    /// Creates an inactive callback for a retained non-live entity.
-    #[must_use]
-    pub const fn new(entity_id: i32) -> Self {
-        Self { entity_id }
-    }
-}
-
-impl EntityLevelCallback for InactiveEntityCallback {
-    fn validate_move(&self, _old_pos: DVec3, _new_pos: DVec3) -> Result<(), EntityMoveError> {
-        Err(EntityMoveError::Inactive {
-            entity_id: self.entity_id,
-        })
-    }
-
-    fn on_move_committed(&self, _old_pos: DVec3, _new_pos: DVec3) -> Result<(), EntityMoveError> {
-        Err(EntityMoveError::Inactive {
-            entity_id: self.entity_id,
-        })
-    }
-
-    fn on_remove(&self, _reason: RemovalReason) {}
-}
-
 /// Callback for players.
 ///
 /// Players are owned by `World.players`, but the world entity manager still
@@ -164,7 +135,6 @@ impl EntityLevelCallback for PlayerEntityCallback {
         if update.section_changed() {
             world.entity_tracker().on_entity_section_change(
                 self.entity_id,
-                update.old_chunk,
                 update.new_chunk,
                 |chunk| world.get_packet_tracking_players(chunk),
                 |player_id| world.players.get_by_entity_id(player_id),
@@ -176,7 +146,7 @@ impl EntityLevelCallback for PlayerEntityCallback {
                 let sent_chunks = player.chunk_sender().lock().sent_chunks_snapshot();
                 world
                     .entity_tracker()
-                    .update_player(&player, &view, |chunk| sent_chunks.contains(&chunk));
+                    .update_player_with_sent_chunks(&player, &view, &sent_chunks);
             }
         }
 
@@ -240,11 +210,6 @@ impl EntityLevelCallback for EntityChunkCallback {
                 log::warn!("Failed to commit entity move from {old_pos:?} to {new_pos:?}: {error}");
             })?;
 
-        world.mark_chunk_dirty(update.new_chunk);
-        if update.chunk_changed() {
-            world.mark_chunk_dirty(update.old_chunk);
-        }
-
         if update.section_changed() {
             if update.became_inaccessible() {
                 if let Some(entity) = world.entity_manager().get_by_id(self.entity_id) {
@@ -257,7 +222,6 @@ impl EntityLevelCallback for EntityChunkCallback {
             } else if update.new_accessible {
                 world.entity_tracker().on_entity_section_change(
                     self.entity_id,
-                    update.old_chunk,
                     update.new_chunk,
                     |chunk| world.get_packet_tracking_players(chunk),
                     |player_id| world.players.get_by_entity_id(player_id),
@@ -276,14 +240,12 @@ impl EntityLevelCallback for EntityChunkCallback {
         }
     }
 
-    fn on_remove(&self, reason: RemovalReason) {
+    fn on_remove(&self, _reason: RemovalReason) {
         let Some(world) = self.world.upgrade() else {
             return;
         };
 
-        let entity = world
-            .entity_manager()
-            .remove_live_entity(self.entity_id, reason);
+        let entity = world.entity_manager().remove_live_entity(self.entity_id);
 
         if let Some(entity) = entity {
             if let Some(living) = entity.cast::<Living<'_>>() {
@@ -291,7 +253,6 @@ impl EntityLevelCallback for EntityChunkCallback {
                 living.clear_combat_history();
             }
 
-            world.mark_chunk_dirty(ChunkPos::from_entity_pos(entity.position()));
             world.remove_entity_from_tracker(entity.as_ref());
         }
     }

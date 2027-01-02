@@ -1,5 +1,6 @@
 use std::cmp::{max, min};
 
+use steel_math::length_squared_2d;
 use steel_utils::ChunkPos;
 
 /// A view of chunks around a center chunk.
@@ -46,6 +47,13 @@ impl PlayerChunkView {
         self.center.0.y + i32::from(self.view_distance) + 1
     }
 
+    /// Returns the number of chunk positions in the bounding square of this view.
+    #[must_use]
+    pub(crate) fn bounding_box_len(&self) -> usize {
+        let side = self.max_x().abs_diff(self.min_x()) as usize + 1;
+        side * side
+    }
+
     /// Checks if the given chunk position is within the view.
     #[must_use]
     pub fn contains(&self, pos: ChunkPos) -> bool {
@@ -72,7 +80,7 @@ impl PlayerChunkView {
         let buffer_range = if include_neighbors { 2 } else { 1 };
         let delta_x = i64::from(max(0, (chunk_x - center_x).abs() - buffer_range));
         let delta_z = i64::from(max(0, (chunk_z - center_z).abs() - buffer_range));
-        let distance_squared = delta_x * delta_x + delta_z * delta_z;
+        let distance_squared = length_squared_2d(delta_x, delta_z);
         let radius_squared = i64::from(view_distance) * i64::from(view_distance);
         distance_squared < radius_squared
     }

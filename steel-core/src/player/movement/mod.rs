@@ -101,6 +101,7 @@ struct PlayerFloatingValidation {
     may_fly: bool,
     has_levitation: bool,
     is_fall_flying: bool,
+    is_auto_spin_attack: bool,
 }
 
 impl PlayerFloatingValidation {
@@ -112,6 +113,7 @@ impl PlayerFloatingValidation {
             && !self.may_fly
             && !self.has_levitation
             && !self.is_fall_flying
+            && !self.is_auto_spin_attack
     }
 }
 
@@ -328,10 +330,7 @@ impl Player {
         let (first_good, last_good) = self.movement.lock().good_positions();
 
         if is_sleeping {
-            let dx = target_pos.x - first_good.x;
-            let dy = target_pos.y - first_good.y;
-            let dz = target_pos.z - first_good.z;
-            let moved_dist_sq = dx * dx + dy * dy + dz * dz;
+            let moved_dist_sq = target_pos.distance_squared(first_good);
 
             if moved_dist_sq > 1.0 {
                 if let Err(error) = self.teleport(start_pos, target_yaw, target_pitch) {
@@ -345,10 +344,7 @@ impl Player {
             return;
         }
 
-        let dx = target_pos.x - first_good.x;
-        let dy = target_pos.y - first_good.y;
-        let dz = target_pos.z - first_good.z;
-        let moved_dist_sq = dx * dx + dy * dy + dz * dz;
+        let moved_dist_sq = target_pos.distance_squared(first_good);
 
         if tick_runs_normally {
             let mut delta_packets = {
@@ -440,7 +436,7 @@ impl Player {
                 );
             }
             self.refresh_supporting_block_for_fall_damage(DVec3::ZERO, is_on_ground);
-            Arc::clone(self).do_check_fall_damage(DVec3::ZERO, is_on_ground, &world);
+            self.check_client_controlled_fall_damage(DVec3::ZERO, is_on_ground, &world);
             self.remove_latest_movement_recording();
             return;
         }
@@ -450,7 +446,7 @@ impl Player {
         let floating_check = Some((player_stands_on_something, move_delta.y));
 
         let client_delta = target_pos - start_pos;
-        match Arc::clone(self).apply_accepted_client_movement(
+        let outcome = Arc::clone(self).apply_accepted_client_movement(
             &world,
             AcceptedClientMovement {
                 position: Some(target_pos),
@@ -460,7 +456,8 @@ impl Player {
                 movement: client_delta,
                 reset_fall_distance: moved_upwards,
             },
-        ) {
+        );
+        match outcome {
             Ok(AcceptedClientMovementOutcome::Applied) => {}
             Ok(AcceptedClientMovementOutcome::Handled) => return,
             Err(error) => {
@@ -483,13 +480,19 @@ impl Player {
         world.chunk_map.update_player_status(self);
 
         if let Some((player_stands_on_something, y_dist)) = floating_check {
-            self.record_client_floating(
-                &world,
+            let validation = PlayerFloatingValidation {
                 y_dist,
                 player_stands_on_something,
                 is_spectator,
+                server_allows_flight: self.config.allow_flight,
+                may_fly: self.abilities.lock().may_fly,
+                has_levitation: self
+                    .living()
+                    .has_mob_effect(vanilla_mob_effects::LEVITATION),
                 is_fall_flying,
-            );
+                is_auto_spin_attack: self.living().is_auto_spin_attack(),
+            };
+            self.record_client_floating(&world, validation);
         }
         self.movement
             .lock()
@@ -707,29 +710,9 @@ impl Player {
             .set_last_known_client_movement(client_delta);
     }
 
-    fn record_client_floating(
-        &self,
-        world: &World,
-        y_dist: f64,
-        player_stands_on_something: bool,
-        is_spectator: bool,
-        is_fall_flying: bool,
-    ) {
-        // TODO: Add auto-spin exemption when riptide/spin attack state exists.
-        let can_violate_floating = PlayerFloatingValidation {
-            y_dist,
-            player_stands_on_something,
-            is_spectator,
-            server_allows_flight: self.config.allow_flight,
-            may_fly: self.abilities.lock().may_fly,
-            has_levitation: self
-                .living()
-                .has_mob_effect(vanilla_mob_effects::LEVITATION),
-            is_fall_flying,
-        }
-        .can_violate();
-
-        let client_is_floating = can_violate_floating && Self::no_blocks_around_entity(world, self);
+    fn record_client_floating(&self, world: &World, validation: PlayerFloatingValidation) {
+        let client_is_floating =
+            validation.can_violate() && Self::no_blocks_around_entity(world, self);
         self.movement
             .lock()
             .record_client_floating(client_is_floating);
@@ -1239,7 +1222,7 @@ mod tests {
     }
 
     #[test]
-    fn floating_validation_exempts_levitation_like_vanilla() {
+    fn floating_validation_exempts_vanilla_exceptions() {
         let validation = PlayerFloatingValidation {
             y_dist: 0.0,
             player_stands_on_something: false,
@@ -1248,6 +1231,7 @@ mod tests {
             may_fly: false,
             has_levitation: false,
             is_fall_flying: false,
+            is_auto_spin_attack: false,
         };
 
         assert!(validation.can_violate());
@@ -1261,6 +1245,20 @@ mod tests {
         assert!(
             !PlayerFloatingValidation {
                 has_levitation: true,
+                ..validation
+            }
+            .can_violate()
+        );
+        assert!(
+            !PlayerFloatingValidation {
+                is_fall_flying: true,
+                ..validation
+            }
+            .can_violate()
+        );
+        assert!(
+            !PlayerFloatingValidation {
+                is_auto_spin_attack: true,
                 ..validation
             }
             .can_violate()

@@ -138,11 +138,11 @@ fn dimension_transition_persistence_keeps_non_chunk_serializable_entities() {
         [12.25_f64, 64.0, -8.75].map(f64::to_bits),
     );
     assert_eq!(
-        persistent.rotation.map(f32::to_bits),
+        persistent.rotation().map(f32::to_bits),
         [45.0_f32, -10.0].map(f32::to_bits),
     );
     assert_eq!(
-        persistent.motion.map(f64::to_bits),
+        persistent.motion().map(f64::to_bits),
         [0.1_f64, 0.2, 0.3].map(f64::to_bits),
     );
 }

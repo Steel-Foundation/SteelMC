@@ -2,20 +2,28 @@ use std::{io::Cursor, sync::Arc};
 
 use glam::DVec3;
 use simdnbt::{borrow::read_compound, owned::NbtCompound};
+use smallvec::SmallVec;
+use text_components::{Modifier, TextComponent, resolving::NoResolutor};
 
 use steel_registry::{
-    data_components::vanilla_components::MAP_ID, init_vanilla_registry, item_stack::ItemStack,
-    vanilla_blocks, vanilla_damage_types, vanilla_dimension_types::THE_NETHER, vanilla_entities,
-    vanilla_items,
+    data_components::vanilla_components::{CUSTOM_NAME, ITEM_NAME, MAP_DECORATIONS, MAP_ID},
+    init_vanilla_registry,
+    item_stack::ItemStack,
+    vanilla_blocks, vanilla_damage_types,
+    vanilla_dimension_types::THE_NETHER,
+    vanilla_entities, vanilla_items, vanilla_map_decoration_types,
 };
 use steel_utils::{
     BlockPos, ChunkPos, Direction,
     types::{InteractionHand, UpdateFlags},
 };
 
-use super::MapItemSavedData;
+use super::{ExplorationSearch, MapItemSavedData, exploration::Exploration};
 use crate::{
-    behavior::{ITEM_BEHAVIORS, InteractionResult, UseItemContext, init_behaviors, items::MapItem},
+    behavior::{
+        ITEM_BEHAVIORS, InteractionResult, InventoryTickContext, UseItemContext, init_behaviors,
+        items::MapItem,
+    },
     bootstrap::init_globals,
     chunk::{chunk_request::ChunkTicketKind, status::ChunkStatus},
     entity::{
@@ -343,4 +351,417 @@ fn exploration_saved_data_keeps_the_original_item_type_and_count() {
     assert!(stack.is(&vanilla_items::DIAMOND));
     assert_eq!(stack.count(), 3);
     assert!(MapItem::get_saved_data(&fixture.world, &stack).is_some());
+}
+
+#[test]
+fn carried_exploration_map_stays_blank_until_its_search_ends() {
+    let (fixture, player) = map_item_fixture("exploration_map_carrying");
+    let world = &fixture.world;
+    assert!(world.players.insert(Arc::clone(&player)));
+    let mut data = MapItemSavedData::create_fresh(8.0, 8.0, 0, true, true, world.key.clone());
+    data.exploration = Some(Exploration::searching(ExplorationSearch {
+        destinations: SmallVec::default(),
+        origin: POS,
+        radius: 0,
+        skip_known_structures: false,
+        decoration: &vanilla_map_decoration_types::RED_X,
+    }));
+
+    let id = world.add_map_data(data);
+    let data = world.get_map_data(id).expect("map data");
+    let mut stack = ItemStack::new(&vanilla_items::BURIED_TREASURE_MAP);
+    let original_name = TextComponent::const_plain("Expedition chart").bold(true);
+    stack.set(CUSTOM_NAME, original_name.clone());
+    stack.set(MAP_ID, id);
+    player
+        .inventory
+        .lock()
+        .set_item_in_hand(InteractionHand::MainHand, stack);
+    let carried = || {
+        InventoryTickContext::tick_player_inventory(world, &player);
+        let inventory = player.inventory.lock();
+        let stack = inventory.get_item_in_hand(InteractionHand::MainHand);
+        stack.copy_with_count(stack.count())
+    };
+
+    let pending = carried();
+    assert_eq!(
+        pending.custom_or_component_name().to_plain(&NoResolutor),
+        "Expedition chart (Generating…)"
+    );
+    assert_eq!(carried(), pending);
+    assert!(
+        pending
+            .get(MAP_DECORATIONS)
+            .is_none_or(|decorations| decorations.decorations().get("+").is_none())
+    );
+    assert!(data.lock().decorations.is_empty());
+
+    data.lock().exploration = Some(Exploration::Found {
+        target: POS,
+        decoration: &vanilla_map_decoration_types::RED_X,
+    });
+    let decorations = carried();
+    assert_eq!(decorations.get(CUSTOM_NAME), Some(&original_name));
+    let decorations = decorations.get(MAP_DECORATIONS).expect("target marker");
+    assert!(decorations.decorations().get("+").is_some());
+    let markers = data
+        .lock()
+        .decorations
+        .iter()
+        .map(|(key, _)| key.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(markers, [player.gameprofile.name(), "+"]);
+
+    data.lock().exploration = Some(Exploration::NotFound);
+    assert!(carried().is_empty());
+}
+
+#[test]
+fn open_menu_refreshes_completed_exploration_maps() {
+    use std::slice;
+
+    use crate::{
+        block_entity::entities::CHEST_SLOTS,
+        inventory::{lock::ContainerLockGuard, menu::kinds::block_chest},
+    };
+
+    let (fixture, player) = map_item_fixture("exploration_map_chest_refresh");
+    let world = &fixture.world;
+    insert_ready_full_chunk(world, ChunkPos::from_block_pos(POS));
+    assert!(world.set_block(
+        POS,
+        vanilla_blocks::CHEST.default_state(),
+        UpdateFlags::UPDATE_NONE
+    ));
+    let chest_entity = world.get_block_entity(POS).expect("chest block entity");
+    let chest_ref = chest_entity.container_ref().expect("chest container");
+
+    let mut data = MapItemSavedData::create_fresh(8.0, 8.0, 1, true, true, world.key.clone());
+    data.exploration = Some(Exploration::searching(ExplorationSearch {
+        destinations: SmallVec::default(),
+        origin: POS,
+        radius: 0,
+        skip_known_structures: false,
+        decoration: &vanilla_map_decoration_types::RED_X,
+    }));
+
+    let id = world.add_map_data(data);
+    let data = world.get_map_data(id).expect("map data");
+    let mut stack = ItemStack::new(&vanilla_items::BURIED_TREASURE_MAP);
+    let original_name = stack.get(ITEM_NAME).cloned();
+    stack.set(MAP_ID, id);
+    let chest_slot = |slot| {
+        let guard = ContainerLockGuard::lock_all(slice::from_ref(&chest_ref)).expect("chest lock");
+        guard
+            .get(chest_ref.container_id())
+            .expect("chest")
+            .get_item(slot)
+            .clone()
+    };
+    {
+        let mut guard =
+            ContainerLockGuard::lock_all(slice::from_ref(&chest_ref)).expect("chest lock");
+        guard
+            .get_mut(chest_ref.container_id())
+            .expect("chest")
+            .set_item(0, stack.clone());
+    }
+
+    let mut menu = block_chest(
+        Arc::clone(&player.inventory),
+        1,
+        SmallVec::from([Arc::clone(&chest_entity)]),
+        SmallVec::from([chest_ref.clone()]),
+        CHEST_SLOTS,
+    );
+    *menu.behavior_mut().carried_mut() = stack;
+
+    // Both visible copies get the generating name while the map is blank.
+    menu.on_open(&player);
+    menu.on_tick(&player);
+    let item = chest_slot(0);
+    assert!(item.is(&vanilla_items::BURIED_TREASURE_MAP));
+    assert_ne!(item.get(ITEM_NAME), original_name.as_ref());
+    assert_eq!(
+        menu.behavior().carried().get(ITEM_NAME),
+        item.get(ITEM_NAME)
+    );
+    assert!(
+        item.get(MAP_DECORATIONS)
+            .is_none_or(|decorations| decorations.decorations().is_empty())
+    );
+
+    // Completing the search updates both the open chest slot and the cursor item on tick.
+    data.lock().exploration = Some(Exploration::Found {
+        target: POS,
+        decoration: &vanilla_map_decoration_types::RED_X,
+    });
+    menu.on_tick(&player);
+    assert_eq!(chest_slot(0).get(ITEM_NAME), original_name.as_ref());
+    assert_eq!(
+        menu.behavior().carried().get(ITEM_NAME),
+        original_name.as_ref()
+    );
+    assert!(
+        chest_slot(0)
+            .get(MAP_DECORATIONS)
+            .is_some_and(|decorations| decorations.decorations().contains_key("+"))
+    );
+    assert!(
+        menu.behavior()
+            .carried()
+            .get(MAP_DECORATIONS)
+            .is_some_and(|decorations| decorations.decorations().contains_key("+"))
+    );
+
+    data.lock().exploration = Some(Exploration::NotFound);
+    menu.on_open(&player);
+    assert!(chest_slot(0).is_empty());
+    assert!(menu.behavior().carried().is_empty());
+}
+
+#[test]
+fn failed_search_notifies_the_viewer_and_clears_its_origin_chest_slot() {
+    use std::{mem, slice, sync::Weak};
+
+    use steel_registry::packets::play::C_SET_ACTION_BAR_TEXT;
+    use steel_utils::{codec::VarInt, locks::SyncMutex, serial::ReadFrom};
+
+    use crate::{
+        block_entity::entities::CHEST_SLOTS,
+        inventory::{lock::ContainerLockGuard, menu::kinds::block_chest},
+        player::PlayerConnection,
+        server::jobs::ServerJobQueue,
+        test_support::TestConnection,
+    };
+
+    init_vanilla_registry();
+    init_behaviors();
+    let fixture = fresh_test_world("exploration_map_origin_refresh");
+    let world = &fixture.world;
+    let packets = Arc::new(SyncMutex::new(Vec::new()));
+    let connection = TestConnection::recording(Arc::clone(&packets));
+    let player = TestPlayerBuilder::new(Arc::clone(world), "Cartographer", 1)
+        .connection(Arc::new(PlayerConnection::Other(Box::new(connection))))
+        .build();
+    insert_ready_full_chunk(world, ChunkPos::from_block_pos(POS));
+    assert!(world.set_block(
+        POS,
+        vanilla_blocks::CHEST.default_state(),
+        UpdateFlags::UPDATE_NONE
+    ));
+    let chest_entity = world.get_block_entity(POS).expect("chest block entity");
+    let chest_ref = chest_entity.container_ref().expect("chest container");
+    let jobs = Arc::new(ServerJobQueue::new());
+    *world.maps.read().jobs.write() = Arc::downgrade(&jobs);
+
+    let mut data = MapItemSavedData::create_fresh(8.0, 8.0, 1, true, true, world.key.clone());
+    data.exploration = Some(Exploration::searching(ExplorationSearch {
+        destinations: SmallVec::default(),
+        origin: POS,
+        radius: 0,
+        skip_known_structures: false,
+        decoration: &vanilla_map_decoration_types::RED_X,
+    }));
+
+    let id = world.add_map_data(data);
+    let data = world.get_map_data(id).expect("origin map data");
+    let mut stack = ItemStack::new(&vanilla_items::BURIED_TREASURE_MAP);
+    stack.set(MAP_ID, id);
+    {
+        let mut guard =
+            ContainerLockGuard::lock_all(slice::from_ref(&chest_ref)).expect("chest lock");
+        guard
+            .get_mut(chest_ref.container_id())
+            .expect("chest")
+            .set_item(0, stack);
+    }
+
+    let mut menu = block_chest(
+        Arc::clone(&player.inventory),
+        1,
+        SmallVec::from([Arc::clone(&chest_entity)]),
+        SmallVec::from([chest_ref.clone()]),
+        CHEST_SLOTS,
+    );
+    let packet_ids = || {
+        mem::take(&mut *packets.lock())
+            .into_iter()
+            .map(|packet| {
+                let mut reader = Cursor::new(packet.encoded_data.as_slice());
+                VarInt::read(&mut reader).expect("packet length");
+                VarInt::read(&mut reader).expect("packet ID").0
+            })
+            .collect::<Vec<_>>()
+    };
+    menu.on_open(&player);
+    menu.on_tick(&player);
+    assert!(packet_ids().is_empty());
+
+    MapItemSavedData::resume_exploration(&data, world);
+    jobs.tick(Weak::new(), 0, false);
+    assert!(jobs.is_empty());
+    assert_eq!(packet_ids(), [C_SET_ACTION_BAR_TEXT]);
+    let guard = ContainerLockGuard::lock_all(slice::from_ref(&chest_ref)).expect("chest lock");
+    let item = guard
+        .get(chest_ref.container_id())
+        .expect("chest")
+        .get_item(0);
+    assert!(item.is_empty());
+    drop(guard);
+
+    menu.on_tick(&player);
+    assert!(packet_ids().is_empty());
+}
+
+#[test]
+fn failed_search_retries_without_blocking_shutdown() {
+    use std::{env::temp_dir, fs, sync::Weak, thread, time::Duration};
+
+    use crate::{
+        chunk_saver::RegionPos, server::jobs::ServerJobQueue, test_support::fresh_disk_test_world,
+    };
+
+    const MAX_TICKS: u64 = 5_000;
+
+    init_globals();
+    let path = temp_dir().join(format!("steel-map-retry-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&path).expect("region directory");
+    let region = path.join(RegionPos::new(0, 0).filename());
+    fs::write(&region, []).expect("truncated region");
+    let world = fresh_disk_test_world("map_search_retry", path.to_string_lossy().into_owned());
+    let jobs = Arc::new(ServerJobQueue::new());
+    *world.maps.read().jobs.write() = Arc::downgrade(&jobs);
+
+    let mut data = MapItemSavedData::create_fresh(8.0, 8.0, 1, true, true, world.key.clone());
+    data.exploration = Some(Exploration::searching(ExplorationSearch {
+        destinations: SmallVec::default(),
+        origin: POS,
+        radius: 0,
+        skip_known_structures: true,
+        decoration: &vanilla_map_decoration_types::RED_X,
+    }));
+
+    let id = world.add_map_data(data);
+    let data = world.get_map_data(id).expect("map data");
+    let tick_until = |done: &dyn Fn() -> bool| {
+        (0..MAX_TICKS).any(|tick| {
+            world.chunk_map.advance_scheduling();
+            jobs.tick(Weak::new(), tick, false);
+            if done() {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(1));
+            false
+        })
+    };
+
+    MapItemSavedData::resume_exploration(&data, &world);
+    let search_failed = tick_until(&|| !jobs.has_required_shutdown_work());
+    let retry_is_queued = !jobs.is_empty();
+    let still_searching = matches!(data.lock().exploration, Some(Exploration::Searching(..)));
+
+    fs::remove_file(&region).expect("repair region");
+    let completed = tick_until(&|| matches!(data.lock().exploration, Some(Exploration::NotFound)));
+
+    jobs.cancel_all();
+    world.chunk_map.stop_generation_scheduler();
+    world.chunk_map.task_tracker.close();
+    world
+        .chunk_map
+        .chunk_runtime
+        .block_on(world.chunk_map.task_tracker.wait());
+    fs::remove_dir_all(path).expect("region directory should be removable");
+    assert!(search_failed, "the truncated region must fail the search");
+    assert!(retry_is_queued && still_searching);
+    assert!(completed, "the retry must finish the search");
+}
+
+#[test]
+fn discarding_a_failed_framed_map_unpowers_its_comparator() {
+    use steel_registry::blocks::{
+        block_state_ext::BlockStateExt, properties::BlockStateProperties,
+    };
+
+    use crate::test_support::tick_test_world;
+
+    let (fixture, _) = map_item_fixture("framed_not_found_comparator");
+    let world = &fixture.world;
+    insert_ready_full_chunk(world, ChunkPos::from_block_pos(POS));
+
+    let support_pos = POS.relative(Direction::West);
+    let comparator_pos = support_pos.relative(Direction::West);
+    assert!(world.set_block(
+        support_pos,
+        vanilla_blocks::STONE.default_state(),
+        UpdateFlags::UPDATE_NONE
+    ));
+    assert!(world.set_block(
+        comparator_pos.below(),
+        vanilla_blocks::STONE.default_state(),
+        UpdateFlags::UPDATE_NONE
+    ));
+    let comparator_state = vanilla_blocks::COMPARATOR
+        .default_state()
+        .set_value(&BlockStateProperties::HORIZONTAL_FACING, Direction::East);
+    assert!(world.set_block(comparator_pos, comparator_state, UpdateFlags::UPDATE_NONE));
+
+    let frame = ItemFrameEntity::new_attached(
+        &vanilla_entities::ITEM_FRAME,
+        31,
+        POS,
+        Direction::East,
+        Arc::downgrade(world),
+    );
+    world
+        .try_add_entity(Arc::<ItemFrameEntity>::clone(&frame))
+        .expect("frame");
+
+    let mut data = MapItemSavedData::create_fresh(8.0, 8.0, 1, true, true, world.key.clone());
+    data.exploration = Some(Exploration::Found {
+        target: POS,
+        decoration: &vanilla_map_decoration_types::RED_X,
+    });
+    let id = world.add_map_data(data);
+    let data = world.get_map_data(id).expect("map data");
+    let mut stack = ItemStack::new(&vanilla_items::BURIED_TREASURE_MAP);
+    stack.set(MAP_ID, id);
+    frame.set_item(stack);
+
+    for tick in 1..=4 {
+        tick_test_world(world, tick, true);
+    }
+    assert!(
+        world
+            .get_block_state(comparator_pos)
+            .get_value(&BlockStateProperties::POWERED)
+    );
+
+    // Decoration-only updates keep the frame occupied without scheduling a comparator update.
+    MapItemSavedData::synchronize_frame(frame.as_ref());
+    assert!(
+        frame
+            .item()
+            .get(MAP_DECORATIONS)
+            .is_some_and(|decorations| decorations.decorations().contains_key("+"))
+    );
+    assert!(!world.has_scheduled_block_tick(comparator_pos, &vanilla_blocks::COMPARATOR));
+
+    assert_ne!(frame.bounding_box(), frame.pop_box());
+    data.lock().exploration = Some(Exploration::NotFound);
+    MapItemSavedData::synchronize_frame(frame.as_ref());
+    assert!(frame.item().is_empty());
+    assert_eq!(frame.bounding_box(), frame.pop_box());
+    assert_eq!(frame.analog_output(), 0);
+    assert!(world.has_scheduled_block_tick(comparator_pos, &vanilla_blocks::COMPARATOR));
+
+    for tick in 5..=8 {
+        tick_test_world(world, tick, true);
+    }
+    assert!(
+        !world
+            .get_block_state(comparator_pos)
+            .get_value(&BlockStateProperties::POWERED)
+    );
 }

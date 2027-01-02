@@ -1,7 +1,9 @@
 //! This module contains the `JavaConnection` struct, which is used to represent a connection to a Java client.
 use std::io::Cursor;
+use std::iter::from_fn;
 use std::net::IpAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use text_components::TextComponent;
@@ -10,7 +12,7 @@ use text_components::custom::CustomData;
 use text_components::resolving::TextResolutor;
 use tokio::io::{AsyncRead, AsyncWrite, BufReader, BufWriter};
 use tokio::select;
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, error::TryRecvError};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
@@ -27,9 +29,9 @@ use steel_protocol::packets::game::{
     SChatCommand, SChatCommandSigned, SChatSessionUpdate, SChunkBatchReceived, SClientCommand,
     SClientTickEnd, SCommandSuggestion, SContainerButtonClick, SContainerClick, SContainerClose,
     SContainerSlotStateChanged, SInteract, SMovePlayer, SMovePlayerPos, SMovePlayerPosRot,
-    SMovePlayerRot, SMovePlayerStatusOnly, SMoveVehicle, SPickItemFromBlock, SPlayerAbilities,
-    SPlayerAction, SPlayerCommand, SPlayerInput, SPlayerLoad, SPunch, SRenameItem,
-    SSeenAdvancement, SSetBeacon, SSetCarriedItem, SSetCreativeModeSlot, SSignUpdate,
+    SMovePlayerRot, SMovePlayerStatusOnly, SMoveVehicle, SPickItemFromBlock, SPickItemFromEntity,
+    SPlayerAbilities, SPlayerAction, SPlayerCommand, SPlayerInput, SPlayerLoad, SPunch,
+    SRenameItem, SSeenAdvancement, SSetBeacon, SSetCarriedItem, SSetCreativeModeSlot, SSignUpdate,
     SSpectatorAction, SUseItem, SUseItemOn,
 };
 use steel_protocol::utils::{ConnectionProtocol, PacketError, RawPacket};
@@ -39,7 +41,10 @@ use steel_utils::text::DisplayResolutor;
 use steel_utils::translations;
 
 use crate::command::handle_client_request;
-use crate::player::connection::NetworkConnection;
+use crate::player::connection::{
+    NetworkConnection, OUTBOUND_BATCH_SIZE, OUTBOUND_WRITE_TIMEOUT, WriteTimeout,
+    write_outbound_batch,
+};
 use crate::player::{Player, PlayerSession};
 use crate::server::Server;
 
@@ -51,16 +56,94 @@ pub type JavaTransportWrite = Box<dyn AsyncWrite + Send + Unpin>;
 pub type JavaNetworkReader = TCPNetworkDecoder<BufReader<JavaTransportRead>>;
 /// Shared Java socket writer.
 pub type JavaNetworkWriter =
-    Arc<AsyncMutex<Option<TCPNetworkEncoder<BufWriter<JavaTransportWrite>>>>>;
+    Arc<AsyncMutex<Option<TCPNetworkEncoder<BufWriter<WriteTimeout<JavaTransportWrite>>>>>>;
+
+/// Play queue budget per connection, excluding the batch being written.
+const MAX_OUTBOUND_QUEUED_BYTES: usize = 64 * 1024 * 1024;
 
 const DISCONNECT_FLUSH_TIMEOUT: Duration = Duration::from_secs(1);
 
-/// Outbound packet queue message for Java connections.
-pub enum OutboundPacket {
+/// Payload of an outbound queue message for Java connections.
+pub(crate) enum OutboundPacketKind {
     /// Normal packet write that may be interrupted by connection shutdown.
     Packet(EncodedPacket),
+    /// An atomic bundle: delimiters and sub-packets written consecutively, without
+    /// interleaving other messages.
+    Bundle(Vec<EncodedPacket>),
     /// Final disconnect packet that is flushed on a bounded best-effort basis.
-    Disconnect(EncodedPacket),
+    Disconnect {
+        packet: EncodedPacket,
+        source: DisconnectSource,
+    },
+}
+
+pub(crate) enum DisconnectSource {
+    Requested,
+    OutboundBudget,
+}
+
+/// Outbound packet queue message for Java connections.
+pub struct OutboundPacket {
+    pub(crate) kind: OutboundPacketKind,
+    tracked_bytes: usize,
+}
+
+impl OutboundPacket {
+    /// Creates an untracked single-packet message (e.g. for pre-play phases).
+    #[must_use]
+    pub const fn packet(packet: EncodedPacket) -> Self {
+        Self {
+            kind: OutboundPacketKind::Packet(packet),
+            tracked_bytes: 0,
+        }
+    }
+
+    #[must_use]
+    pub(crate) const fn bundle(bundle: Vec<EncodedPacket>) -> Self {
+        Self {
+            kind: OutboundPacketKind::Bundle(bundle),
+            tracked_bytes: 0,
+        }
+    }
+
+    #[must_use]
+    pub(crate) const fn disconnect(packet: EncodedPacket, source: DisconnectSource) -> Self {
+        Self {
+            kind: OutboundPacketKind::Disconnect { packet, source },
+            tracked_bytes: 0,
+        }
+    }
+
+    /// Returns whether this message is a disconnect packet.
+    #[must_use]
+    pub const fn is_disconnect(&self) -> bool {
+        matches!(self.kind, OutboundPacketKind::Disconnect { .. })
+    }
+
+    /// Consumes the message and returns the encoded disconnect packet if it is one.
+    #[must_use]
+    pub fn into_disconnect(self) -> Option<EncodedPacket> {
+        match self.kind {
+            OutboundPacketKind::Disconnect { packet, .. } => Some(packet),
+            OutboundPacketKind::Packet(_) | OutboundPacketKind::Bundle(_) => None,
+        }
+    }
+
+    fn encoded_bytes(&self) -> usize {
+        match &self.kind {
+            OutboundPacketKind::Packet(packet) => packet.encoded_data.len(),
+            OutboundPacketKind::Bundle(bundle) => {
+                bundle.iter().map(|packet| packet.encoded_data.len()).sum()
+            }
+
+            // The final disconnect must fit even when the queue is full.
+            OutboundPacketKind::Disconnect { .. } => 0,
+        }
+    }
+
+    const fn tracked_bytes(&self) -> usize {
+        self.tracked_bytes
+    }
 }
 
 /// A decoded play packet whose handler runs in the server's inter-tick packet phase.
@@ -113,6 +196,7 @@ enum ScheduledPlayPacketKind {
     Punch(SPunch),
     PlayerAction(SPlayerAction),
     PickItemFromBlock(SPickItemFromBlock),
+    PickItemFromEntity(SPickItemFromEntity),
     SignUpdate(SSignUpdate),
     SpectatorAction(SSpectatorAction),
     ClientCommand(SClientCommand),
@@ -177,7 +261,6 @@ impl ScheduledPlayPacket {
             | ScheduledPlayPacketKind::SetCreativeModeSlot(_)
             | ScheduledPlayPacketKind::PlayerInput(_)
             | ScheduledPlayPacketKind::PlayerAbilities(_)
-            | ScheduledPlayPacketKind::SetCarriedItem(_)
             | ScheduledPlayPacketKind::Punch(_)
             | ScheduledPlayPacketKind::PickItemFromBlock(_)
             | ScheduledPlayPacketKind::ClientCommand(_) => ScheduledPacketExecution::PlayerLocal,
@@ -193,14 +276,14 @@ impl ScheduledPlayPacket {
                 | PlayerCommandAction::OpenVehicleInventory => ScheduledPacketExecution::Exclusive,
             },
             ScheduledPlayPacketKind::PlayerAction(packet) => match packet.action {
-                PlayerAction::AbortDestroyBlock | PlayerAction::SwapItemWithOffhand => {
-                    ScheduledPacketExecution::PlayerLocal
-                }
+                PlayerAction::AbortDestroyBlock => ScheduledPacketExecution::PlayerLocal,
                 PlayerAction::StartDestroyBlock
                 | PlayerAction::ChangeDestroyDirection
                 | PlayerAction::StopDestroyBlock
                 | PlayerAction::DropAllItems
-                | PlayerAction::DropItem => ScheduledPacketExecution::Serialized,
+                | PlayerAction::DropItem
+                | PlayerAction::CancelUseItem
+                | PlayerAction::SwapItemWithOffhand => ScheduledPacketExecution::Serialized,
                 // Active-use release may invoke item behavior and mutate inventory, while stab
                 // spans independently locked targets; neither can overlap player-local work.
                 PlayerAction::ReleaseUseItem | PlayerAction::Stab => {
@@ -216,9 +299,11 @@ impl ScheduledPlayPacket {
             | ScheduledPlayPacketKind::MoveVehicle(_)
             | ScheduledPlayPacketKind::ContainerClick(_)
             | ScheduledPlayPacketKind::ContainerClose(_)
+            | ScheduledPlayPacketKind::SetCarriedItem(_)
             | ScheduledPlayPacketKind::RenameItem(_)
             | ScheduledPlayPacketKind::UseItemOn(_)
             | ScheduledPlayPacketKind::UseItem(_)
+            | ScheduledPlayPacketKind::PickItemFromEntity(_)
             | ScheduledPlayPacketKind::SignUpdate(_)
             | ScheduledPlayPacketKind::SpectatorAction(_)
             | ScheduledPlayPacketKind::ChangeGameMode(_)
@@ -250,6 +335,10 @@ impl ScheduledPlayPacket {
         )
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "single match dispatch over all implemented play packets keeps protocol routing auditable"
+    )]
     pub(crate) fn handle(self, player: Arc<Player>, server: &Arc<Server>) {
         if !player.has_joined_world() && !self.can_process_before_join() {
             return;
@@ -334,6 +423,9 @@ impl ScheduledPlayPacket {
             ScheduledPlayPacketKind::PickItemFromBlock(packet) => {
                 player.handle_pick_item_from_block(packet);
             }
+            ScheduledPlayPacketKind::PickItemFromEntity(packet) => {
+                player.handle_pick_item_from_entity(packet);
+            }
             ScheduledPlayPacketKind::SignUpdate(packet) => player.handle_sign_update(packet),
             ScheduledPlayPacketKind::SpectatorAction(packet) => {
                 player.handle_spectator_action(packet);
@@ -406,6 +498,7 @@ pub struct JavaConnection {
     compression: Option<CompressionInfo>,
     network_writer: JavaNetworkWriter,
     id: u64,
+    outbound_queued_bytes: AtomicUsize,
     remote_address: IpAddr,
 
     session: Arc<PlayerSession>,
@@ -414,6 +507,16 @@ pub struct JavaConnection {
 }
 
 impl JavaConnection {
+    /// builds the shared packet writer used from handshake through play
+    #[must_use]
+    pub fn new_network_writer(transport: JavaTransportWrite) -> JavaNetworkWriter {
+        let transport = WriteTimeout::new(transport, OUTBOUND_WRITE_TIMEOUT);
+
+        Arc::new(AsyncMutex::new(Some(TCPNetworkEncoder::new(
+            BufWriter::new(transport),
+        ))))
+    }
+
     /// Creates a new `JavaConnection`.
     pub const fn new(
         outgoing_packets: UnboundedSender<OutboundPacket>,
@@ -430,6 +533,7 @@ impl JavaConnection {
             compression,
             network_writer,
             id,
+            outbound_queued_bytes: AtomicUsize::new(0),
             session,
             remote_address,
             keep_alive_tracker: SyncMutex::new(KeepAliveTracker {
@@ -439,14 +543,6 @@ impl JavaConnection {
             }),
             latency: SyncMutex::new(0),
         }
-    }
-
-    async fn write_packet_now(&self, packet: &EncodedPacket) -> Result<(), PacketError> {
-        let mut network_writer = self.network_writer.lock().await;
-        let Some(network_writer) = network_writer.as_mut() else {
-            return Err(PacketError::ConnectionClosed);
-        };
-        network_writer.write_packet(packet).await
     }
 
     async fn finish_disconnect(&self, disconnect_packet: Option<EncodedPacket>) {
@@ -551,7 +647,10 @@ impl JavaConnection {
 
     /// Disconnects the client.
     pub fn disconnect(&self, reason: impl Into<TextComponent>) {
-        let reason = reason.into();
+        self.disconnect_with_source(reason.into(), DisconnectSource::Requested);
+    }
+
+    fn disconnect_with_source(&self, reason: TextComponent, source: DisconnectSource) {
         if !self.closed() {
             tracing::info!(
                 player = %self.log_name(),
@@ -576,7 +675,7 @@ impl JavaConnection {
         };
         if self
             .outgoing_packets
-            .send(OutboundPacket::Disconnect(packet))
+            .send(OutboundPacket::disconnect(packet, source))
             .is_err()
         {
             self.close();
@@ -585,35 +684,63 @@ impl JavaConnection {
         self.close();
     }
 
-    /// Sends a packet to the client.
-    ///
-    /// # Panics
-    /// - If the packet fails to be encoded.
-    /// - If the packet fails to be sent through the channel.
-    pub fn send_packet<P: ClientPacket>(&self, packet: P) {
-        let packet = EncodedPacket::from_bare(packet, self.compression, ConnectionProtocol::Play)
-            .expect("Failed to encode packet");
+    fn queue_outbound(&self, mut outbound: OutboundPacket) {
+        if self.closed() {
+            return;
+        }
+
+        let bytes = outbound.encoded_bytes();
         if self
-            .outgoing_packets
-            .send(OutboundPacket::Packet(packet))
+            .outbound_queued_bytes
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |queued| {
+                queued
+                    .checked_add(bytes)
+                    .filter(|&total| total <= MAX_OUTBOUND_QUEUED_BYTES)
+            })
             .is_err()
         {
+            log::warn!(
+                "Disconnecting client {} exceeding outbound buffer limit",
+                self.id
+            );
+
+            self.disconnect_with_source(
+                translations::DISCONNECT_TIMEOUT.msg().into(),
+                DisconnectSource::OutboundBudget,
+            );
+
+            return;
+        }
+
+        outbound.tracked_bytes = bytes;
+        if self.outgoing_packets.send(outbound).is_err() {
+            self.outbound_queued_bytes
+                .fetch_sub(bytes, Ordering::Relaxed);
             self.close();
         }
     }
 
-    /// Sends an encoded packet to the client.
+    fn release_dequeued_bytes(&self, batch: &[OutboundPacket]) {
+        let dequeued: usize = batch.iter().map(OutboundPacket::tracked_bytes).sum();
+        if dequeued > 0 {
+            self.outbound_queued_bytes
+                .fetch_sub(dequeued, Ordering::Relaxed);
+        }
+    }
+
+    /// Sends a packet to the client.
     ///
     /// # Panics
-    /// - If the packet fails to be sent through the channel.
+    /// - If the packet fails to be encoded.
+    pub fn send_packet<P: ClientPacket>(&self, packet: P) {
+        let packet = EncodedPacket::from_bare(packet, self.compression, ConnectionProtocol::Play)
+            .expect("Failed to encode packet");
+        self.send_encoded_packet(packet);
+    }
+
+    /// Sends an encoded packet to the client.
     pub fn send_encoded_packet(&self, packet: EncodedPacket) {
-        if self
-            .outgoing_packets
-            .send(OutboundPacket::Packet(packet))
-            .is_err()
-        {
-            self.close();
-        }
+        self.queue_outbound(OutboundPacket::packet(packet));
     }
 
     /// Closes the connection.
@@ -832,6 +959,11 @@ impl JavaConnection {
             play::S_PICK_ITEM_FROM_BLOCK => scheduled(ScheduledPlayPacketKind::PickItemFromBlock(
                 SPickItemFromBlock::read_packet(data)?,
             )),
+            play::S_PICK_ITEM_FROM_ENTITY => {
+                scheduled(ScheduledPlayPacketKind::PickItemFromEntity(
+                    SPickItemFromEntity::read_packet(data)?,
+                ))
+            }
             play::S_SIGN_UPDATE => scheduled(ScheduledPlayPacketKind::SignUpdate(
                 SSignUpdate::read_packet(data)?,
             )),
@@ -911,46 +1043,39 @@ impl JavaConnection {
     }
 
     /// Sends packets to the client.
-    ///
     pub async fn sender(&self, mut sender_recv: UnboundedReceiver<OutboundPacket>) {
+        let mut batch = Vec::with_capacity(OUTBOUND_BATCH_SIZE);
         let disconnect_packet = loop {
             select! {
                 biased;
                 () = self.wait_for_close() => {
-                    break Self::take_queued_disconnect(&mut sender_recv);
+                    break Self::take_queued_disconnect(&mut batch, &mut sender_recv);
                 }
-                outbound = sender_recv.recv() => {
-                    if let Some(outbound) = outbound {
-                        let (packet, close_after_write) = match outbound {
-                            OutboundPacket::Packet(packet) => (packet, false),
-                            OutboundPacket::Disconnect(packet) => (packet, true),
-                        };
-
-                        if close_after_write {
-                            self.close();
-                            break Some(packet);
-                        }
-
-                        let write_result = self.write_packet_now(&packet);
-                        select! {
-                            biased;
-                            () = self.wait_for_close() => {
-                                break Self::take_queued_disconnect(&mut sender_recv);
-                            },
-                            result = write_result => {
-                                if let Err(err) = result {
-                                    log::warn!("Failed to send packet to client {}: {err}", self.id);
-                                    self.close();
-                                    break None;
-                                }
-                            }
-                        }
-                    } else {
-                        //log::warn!(
-                        //    "Internal packet_sender_recv channel closed for client {}",
-                        //    self.id
-                        //);
+                received = sender_recv.recv_many(&mut batch, OUTBOUND_BATCH_SIZE) => {
+                    if received == 0 {
+                        // The channel closed without a disconnect; drop the connection.
                         self.close();
+                        continue;
+                    }
+
+                    self.release_dequeued_bytes(&batch);
+
+                    if batch.iter().any(OutboundPacket::is_disconnect) {
+                        self.close();
+                        break Self::take_queued_disconnect(&mut batch, &mut sender_recv);
+                    }
+                    let result = select! {
+                        biased;
+                        () = self.wait_for_close() => {
+                            break Self::take_queued_disconnect(&mut batch, &mut sender_recv);
+                        }
+                        result = write_outbound_batch(&self.network_writer, &mut batch) => result,
+                    };
+
+                    if let Err(err) = result {
+                        log::warn!("Failed to send packet to client {}: {err}", self.id);
+                        self.close();
+
                         break None;
                     }
                 }
@@ -961,17 +1086,26 @@ impl JavaConnection {
     }
 
     fn take_queued_disconnect(
+        batch: &mut Vec<OutboundPacket>,
         sender_recv: &mut UnboundedReceiver<OutboundPacket>,
     ) -> Option<EncodedPacket> {
-        let mut disconnect_packet = None;
-        loop {
-            match sender_recv.try_recv() {
-                Ok(OutboundPacket::Packet(_)) => {}
-                Ok(OutboundPacket::Disconnect(packet)) => disconnect_packet = Some(packet),
-                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+        // The queue budget is no longer used after shutdown.
+        let mut requested_disconnect = None;
+        let mut budget_disconnect = None;
+
+        let queued = from_fn(|| sender_recv.try_recv().ok());
+        for outbound in batch.drain(..).chain(queued) {
+            let OutboundPacketKind::Disconnect { packet, source } = outbound.kind else {
+                continue;
+            };
+
+            match source {
+                DisconnectSource::Requested => requested_disconnect = Some(packet),
+                DisconnectSource::OutboundBudget => budget_disconnect = Some(packet),
             }
         }
-        disconnect_packet
+
+        requested_disconnect.or(budget_disconnect)
     }
 }
 
@@ -999,11 +1133,17 @@ impl NetworkConnection for JavaConnection {
     }
 
     fn send_encoded_bundle(&self, packets: Vec<EncodedPacket>) {
-        self.send_packet(CBundleDelimiter);
-        for packet in packets {
-            self.send_encoded_packet(packet);
-        }
-        self.send_packet(CBundleDelimiter);
+        let mut bundle = Vec::with_capacity(packets.len() + 2);
+        bundle.push(
+            EncodedPacket::from_bare(CBundleDelimiter, self.compression, ConnectionProtocol::Play)
+                .expect("Failed to encode bundle delimiter"),
+        );
+        bundle.extend(packets);
+        bundle.push(
+            EncodedPacket::from_bare(CBundleDelimiter, self.compression, ConnectionProtocol::Play)
+                .expect("Failed to encode bundle delimiter"),
+        );
+        self.queue_outbound(OutboundPacket::bundle(bundle));
     }
 
     fn disconnect_with_reason(&self, reason: TextComponent) {
@@ -1034,8 +1174,10 @@ impl NetworkConnection for JavaConnection {
 mod tests {
     use std::array;
     use std::net::Ipv4Addr;
+    use std::task::Poll;
 
     use rustc_hash::FxHashMap;
+    use tokio::sync::mpsc::unbounded_channel;
     use tokio::{
         io::{AsyncReadExt as _, duplex},
         sync::mpsc,
@@ -1054,6 +1196,11 @@ mod tests {
     use crate::entity::prelude::*;
     use crate::player::ClientInformation;
     use crate::test_support::{TestPlayerBuilder, fresh_test_world};
+
+    fn test_session() -> Arc<PlayerSession> {
+        steel_registry::init_vanilla_registry();
+        Arc::new(PlayerSession::new(10, 10, ClientInformation::default()))
+    }
 
     fn decode(packet: RawPacket) -> DecodedPlayPacket {
         let Ok(decoded) = JavaConnection::decode_play_packet(packet) else {
@@ -1109,6 +1256,205 @@ mod tests {
 
         assert!(player.finish_domain_switch(token));
         assert!(player.finish_pending_world_change(token));
+    }
+
+    #[test]
+    fn send_encoded_bundle_sends_one_atomic_bundle_message() {
+        let (sender, mut receiver) = unbounded_channel();
+        let network_writer: JavaNetworkWriter = Arc::new(AsyncMutex::new(None));
+        let connection = JavaConnection::new(
+            sender,
+            CancellationToken::new(),
+            None,
+            network_writer,
+            7,
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            test_session(),
+        );
+
+        let delimiter = || {
+            EncodedPacket::from_bare(CBundleDelimiter, None, ConnectionProtocol::Play)
+                .expect("bundle delimiter should encode")
+        };
+        let keep_alive =
+            EncodedPacket::from_bare(CKeepAlive::new(42), None, ConnectionProtocol::Play)
+                .expect("keep alive should encode");
+        let keep_alive_bytes = Arc::clone(&keep_alive.encoded_data);
+
+        connection.send_encoded_bundle(vec![keep_alive]);
+        let Ok(OutboundPacket {
+            kind: OutboundPacketKind::Bundle(bundle),
+            ..
+        }) = receiver.try_recv()
+        else {
+            panic!("bundle must arrive as a single atomic channel message");
+        };
+        assert!(
+            receiver.try_recv().is_err(),
+            "bundle must not be split into multiple channel messages"
+        );
+
+        assert_eq!(bundle.len(), 3);
+        assert_eq!(bundle[0].encoded_data, delimiter().encoded_data);
+        assert_eq!(bundle[1].encoded_data, keep_alive_bytes);
+        assert_eq!(bundle[2].encoded_data, delimiter().encoded_data);
+    }
+
+    #[test]
+    fn outbound_budget_overflow_kicks_the_client() {
+        let (sender, mut receiver) = unbounded_channel();
+        let network_writer: JavaNetworkWriter = Arc::new(AsyncMutex::new(None));
+        let connection = JavaConnection::new(
+            sender,
+            CancellationToken::new(),
+            None,
+            network_writer,
+            8,
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            test_session(),
+        );
+
+        let packet = EncodedPacket::from_bare(CKeepAlive::new(1), None, ConnectionProtocol::Play)
+            .expect("keep alive should encode");
+        connection.outbound_queued_bytes.store(
+            MAX_OUTBOUND_QUEUED_BYTES - packet.encoded_data.len(),
+            Ordering::Relaxed,
+        );
+        connection.send_encoded_packet(packet);
+        assert!(!connection.closed());
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(OutboundPacket {
+                kind: OutboundPacketKind::Packet(_),
+                ..
+            })
+        ));
+
+        connection.send_packet(CKeepAlive::new(2));
+        assert!(connection.closed());
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(OutboundPacket {
+                kind: OutboundPacketKind::Disconnect {
+                    source: DisconnectSource::OutboundBudget,
+                    ..
+                },
+                ..
+            })
+        ));
+        connection.send_packet(CKeepAlive::new(3));
+        assert!(receiver.try_recv().is_err());
+        assert_eq!(
+            connection.outbound_queued_bytes.load(Ordering::Relaxed),
+            MAX_OUTBOUND_QUEUED_BYTES
+        );
+    }
+
+    #[test]
+    fn dequeue_releases_only_tracked_bytes() {
+        let (sender, mut receiver) = unbounded_channel();
+        let network_writer: JavaNetworkWriter = Arc::new(AsyncMutex::new(None));
+        let connection = JavaConnection::new(
+            sender,
+            CancellationToken::new(),
+            None,
+            network_writer,
+            9,
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            test_session(),
+        );
+
+        connection.send_encoded_packet(
+            EncodedPacket::from_bare(CKeepAlive::new(1), None, ConnectionProtocol::Play)
+                .expect("keep alive should encode"),
+        );
+        connection.send_encoded_bundle(vec![
+            EncodedPacket::from_bare(CKeepAlive::new(2), None, ConnectionProtocol::Play)
+                .expect("keep alive should encode"),
+        ]);
+        connection.disconnect(translations::DISCONNECT_TIMEOUT.msg());
+
+        let mut batch = Vec::new();
+        while let Ok(outbound) = receiver.try_recv() {
+            batch.push(outbound);
+        }
+        let [
+            OutboundPacket {
+                kind: OutboundPacketKind::Packet(packet),
+                ..
+            },
+            OutboundPacket {
+                kind: OutboundPacketKind::Bundle(bundle),
+                ..
+            },
+            OutboundPacket {
+                kind:
+                    OutboundPacketKind::Disconnect {
+                        source: DisconnectSource::Requested,
+                        ..
+                    },
+                ..
+            },
+        ] = batch.as_slice()
+        else {
+            panic!("expected a packet, a bundle and a disconnect");
+        };
+        let bundle_bytes: usize = bundle.iter().map(|packet| packet.encoded_data.len()).sum();
+        assert_eq!(
+            connection.outbound_queued_bytes.load(Ordering::Relaxed),
+            packet.encoded_data.len() + bundle_bytes
+        );
+        connection.release_dequeued_bytes(&batch);
+
+        assert_eq!(
+            connection.outbound_queued_bytes.load(Ordering::Relaxed),
+            0,
+            "dequeue must release exactly the tracked bytes"
+        );
+    }
+
+    #[test]
+    fn untracked_pre_play_packets_do_not_underflow_budget() {
+        let (sender, mut receiver) = unbounded_channel();
+        let network_writer: JavaNetworkWriter = Arc::new(AsyncMutex::new(None));
+        let pre_play_packet =
+            EncodedPacket::from_bare(CKeepAlive::new(1), None, ConnectionProtocol::Play)
+                .expect("keep alive should encode");
+        sender
+            .send(OutboundPacket::packet(pre_play_packet))
+            .expect("pre-play packet should enqueue");
+
+        let connection = JavaConnection::new(
+            sender,
+            CancellationToken::new(),
+            None,
+            network_writer,
+            10,
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            test_session(),
+        );
+
+        let batch = vec![receiver.try_recv().expect("pre-play packet should arrive")];
+        connection.release_dequeued_bytes(&batch);
+        assert_eq!(connection.outbound_queued_bytes.load(Ordering::Relaxed), 0);
+
+        let first_play_packet =
+            EncodedPacket::from_bare(CKeepAlive::new(2), None, ConnectionProtocol::Play)
+                .expect("keep alive should encode");
+        let expected_bytes = first_play_packet.encoded_data.len();
+        connection.send_encoded_packet(first_play_packet);
+        assert!(!connection.closed());
+        assert_eq!(
+            connection.outbound_queued_bytes.load(Ordering::Relaxed),
+            expected_bytes
+        );
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(OutboundPacket {
+                kind: OutboundPacketKind::Packet(_),
+                ..
+            })
+        ));
     }
 
     #[test]
@@ -1277,7 +1623,11 @@ mod tests {
         );
         assert_eq!(
             action(PlayerAction::SwapItemWithOffhand),
-            ScheduledPacketExecution::PlayerLocal
+            ScheduledPacketExecution::Serialized
+        );
+        assert_eq!(
+            action(PlayerAction::CancelUseItem),
+            ScheduledPacketExecution::Serialized
         );
         assert_eq!(
             action(PlayerAction::StartDestroyBlock),
@@ -1423,6 +1773,25 @@ mod tests {
     }
 
     #[test]
+    fn pick_item_from_entity_decodes_varint_and_data_flag_in_world_order() {
+        let decoded = decode(RawPacket::new(
+            play::S_PICK_ITEM_FROM_ENTITY,
+            vec![0xac, 0x02, 1],
+        ));
+        let DecodedPlayPacket::Scheduled(packet) = decoded else {
+            panic!("entity picks must be scheduled");
+        };
+        assert_eq!(packet.execution(), ScheduledPacketExecution::Serialized);
+        assert!(matches!(
+            packet.0,
+            ScheduledPlayPacketKind::PickItemFromEntity(SPickItemFromEntity {
+                entity_id: 300,
+                include_data: true,
+            })
+        ));
+    }
+
+    #[test]
     fn keep_alive_remains_on_the_immediate_connection_path() {
         let decoded = decode(RawPacket::new(
             play::S_KEEP_ALIVE,
@@ -1455,10 +1824,7 @@ mod tests {
     #[tokio::test]
     async fn sender_writes_packets_through_a_boxed_transport() {
         let (server_end, mut client_end) = duplex(1024);
-        let transport: JavaTransportWrite = Box::new(server_end);
-        let network_writer: JavaNetworkWriter = Arc::new(AsyncMutex::new(Some(
-            TCPNetworkEncoder::new(BufWriter::new(transport)),
-        )));
+        let network_writer = JavaConnection::new_network_writer(Box::new(server_end));
         let (outgoing_packets, outgoing_receiver) = mpsc::unbounded_channel();
         let cancel_token = CancellationToken::new();
         let connection = Arc::new(JavaConnection::new(
@@ -1468,7 +1834,7 @@ mod tests {
             network_writer,
             1,
             IpAddr::V4(Ipv4Addr::LOCALHOST),
-            Arc::new(PlayerSession::new(10, 10, ClientInformation::default())),
+            test_session(),
         ));
         let sender = task::spawn({
             let connection = Arc::clone(&connection);
@@ -1493,5 +1859,42 @@ mod tests {
         let Ok(()) = sender.await else {
             panic!("sender task should finish after cancellation");
         };
+    }
+
+    #[tokio::test]
+    async fn closing_cancels_a_blocked_batch_and_discards_the_encoder() {
+        let (server_end, mut client_end) = duplex(1);
+        let network_writer = JavaConnection::new_network_writer(Box::new(server_end));
+        let (outgoing_packets, outgoing_receiver) = mpsc::unbounded_channel();
+        let connection = JavaConnection::new(
+            outgoing_packets,
+            CancellationToken::new(),
+            None,
+            Arc::clone(&network_writer),
+            1,
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            test_session(),
+        );
+        let Ok(packet) =
+            EncodedPacket::from_bare(CKeepAlive { id: 7 }, None, ConnectionProtocol::Play)
+        else {
+            panic!("keep alive should encode");
+        };
+        connection.send_encoded(packet);
+
+        let sender = connection.sender(outgoing_receiver);
+        tokio::pin!(sender);
+        assert!(futures::poll!(&mut sender).is_pending());
+        let mut first_byte = [0];
+        let start_of_packet = client_end.read_exact(&mut first_byte);
+        tokio::pin!(start_of_packet);
+        assert!(matches!(
+            futures::poll!(&mut start_of_packet),
+            Poll::Ready(Ok(1))
+        ));
+
+        connection.close();
+        assert!(futures::poll!(&mut sender).is_ready());
+        assert!(network_writer.lock().await.is_none());
     }
 }

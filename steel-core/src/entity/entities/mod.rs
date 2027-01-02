@@ -14,8 +14,8 @@ pub use objects::explosives::{EndCrystalEntity, PrimedTntEntity};
 pub use objects::items::{ExperienceOrbEntity, FallingBlockEntity, ItemEntity};
 pub use objects::projectiles::{
     ArrowEntity, EnderPearlEntity, EyeOfEnderEntity, FireworkRocketEntity, FishingHookEntity,
-    LingeringPotionEntity, SmallFireballEntity, SnowballEntity, SpectralArrowEntity,
-    SplashPotionEntity, ThrownEggEntity, WindChargeEntity,
+    IceBallEntity, LingeringPotionEntity, SmallFireballEntity, SnowballEntity, SpectralArrowEntity,
+    SplashPotionEntity, ThrownEggEntity, ThrownTridentEntity, WindChargeEntity,
 };
 pub use objects::technical::{
     Alignment, BillboardConstraints, BlockDisplayEntity, Brightness, Display, InteractionEntity,

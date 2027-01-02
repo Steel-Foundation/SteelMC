@@ -53,6 +53,8 @@ fn canonical_writer_preserves_wrapper_shaped_compound_values() {
 fn canonical_writer_uses_java_floating_point_decimals() {
     for (tag, expected) in [
         (NbtTag::Float(f32::from_bits(1)), "1.4E-45f"),
+        (NbtTag::Float(f32::from_bits(5)), "7.0E-45f"),
+        (NbtTag::Float(f32::from_bits(0x0f80_0000)), "1.2621775E-29f"),
         (NbtTag::Float(f32::MIN_POSITIVE), "1.1754944E-38f"),
         (NbtTag::Float(9_999_999.0), "9999999.0f"),
         (NbtTag::Float(10_000_000.0), "1.0E7f"),
@@ -168,6 +170,14 @@ fn parses_floating_point_literals() {
     assert_eq!(compound.double("double"), Some(2.5));
     assert_eq!(compound.double("exponent"), Some(100.0));
     assert_eq!(compound.double("underscored"), Some(12.5));
+}
+
+#[test]
+fn float_tags_round_at_the_declared_precision_and_normalize_zero() {
+    let compound = compound_tag("{float:8.0000004768371583f,zero_f:-0.0f,zero_d:-0.0d}");
+    assert_eq!(compound.float("float"), Some(8.000_001));
+    assert_eq!(compound.float("zero_f").map(f32::to_bits), Some(0));
+    assert_eq!(compound.double("zero_d").map(f64::to_bits), Some(0));
 }
 
 #[test]

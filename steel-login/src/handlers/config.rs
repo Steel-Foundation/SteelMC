@@ -104,6 +104,15 @@ impl JavaTcpClient {
         };
         // Admission can reject the join; the client already expects Play disconnect packets.
         self.protocol.store(ConnectionProtocol::Play);
+        // A ban can be issued while the client is still configuring.
+        let access_control = &self.server.access_control;
+        if let Err(denial) = access_control
+            .check_player(&gameprofile.id())
+            .and_then(|()| access_control.check_ip(&self.address().ip()))
+        {
+            self.kick(*denial).await;
+            return ConnectionAction::none();
+        }
         let Some(reservation) = self.server.try_reserve_player_join(gameprofile.id()) else {
             self.kick(TextComponent::translated(
                 translations::MULTIPLAYER_DISCONNECT_DUPLICATE_LOGIN.msg(),
