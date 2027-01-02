@@ -935,9 +935,14 @@ impl JavaConnection {
                         continue;
                     }
 
-                    let has_disconnect = batch
+                    if batch
                         .iter()
-                        .any(|outbound| matches!(outbound, OutboundPacket::Disconnect(_)));
+                        .any(|outbound| matches!(outbound, OutboundPacket::Disconnect(_)))
+                    {
+                        self.close();
+                        break Self::take_queued_disconnect(&mut batch, &mut sender_recv);
+                    }
+
                     let result = select! {
                         biased;
                         () = self.wait_for_close() => {
@@ -945,25 +950,12 @@ impl JavaConnection {
                         }
                         result = write_outbound_batch(&self.network_writer, &mut batch) => result,
                     };
-                    match result {
-                        Ok(close_after_write) => {
-                            if close_after_write {
-                                self.close();
-                                break Self::take_queued_disconnect(&mut batch, &mut sender_recv);
-                            }
-                        }
-                        Err(err) => {
-                            if has_disconnect {
-                                log::warn!(
-                                    "Failed to send disconnect packet to client {}: {err}",
-                                    self.id
-                                );
-                            } else {
-                                log::warn!("Failed to send packet to client {}: {err}", self.id);
-                            }
-                            self.close();
-                            break None;
-                        }
+
+                    if let Err(err) = result {
+                        log::warn!("Failed to send packet to client {}: {err}", self.id);
+                        self.close();
+
+                        break None;
                     }
                 }
             }
