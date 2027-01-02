@@ -60,6 +60,12 @@ impl Xoroshiro {
         Self::new(lo, hi)
     }
 
+    /// Creates a generator seeded from runtime entropy.
+    #[must_use]
+    pub fn from_entropy() -> Self {
+        Self::from_seed_unmixed(rand::random())
+    }
+
     const fn new(lo: u64, hi: u64) -> Self {
         let (lo, hi) = if (lo | hi) == 0 {
             (GOLDEN_RATIO_64, SILVER_RATIO_64)
