@@ -2,7 +2,49 @@
 
 use serde_json::{Value, json};
 
-use super::nbt::test_literal as nbt;
+// Keep the decimal literals intact for the build-time NBT decoder.
+pub(super) const CUSTOM_DATA_TABLE: &str = r#"
+{
+  "pools": [
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:stone",
+          "modifier": [
+            {
+              "type": "minecraft:set_custom_data",
+              "tag": "{nested:{kept:1b,replaced:0b},array:[L;1L,2L]}"
+            },
+            {
+              "type": "minecraft:sequence",
+              "functions": [
+                {
+                  "type": "minecraft:set_custom_data",
+                  "tag": {
+                    "nested": {"replaced": 300},
+                    "integers": [1, 40000],
+                    "wide": 9007199254740993.0,
+                    "scaled_min": -92233720368547758080e-1,
+                    "overflow": 9223372036854775808,
+                    "fraction": 1.00000000000000000001,
+                    "double": 0.1,
+                    "underflow": -1e-400,
+                    "empty": [],
+                    "compound_list": [{"": 1}],
+                    "boolean": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+"#;
 
 #[expect(
     clippy::too_many_lines,
@@ -13,44 +55,45 @@ pub(super) fn inputs() -> impl IntoIterator<Item = (&'static str, Value)> {
         (
             "ENTITY_RESOLVED_TEXT",
             json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:stone","modifier":[
-                {"type":"minecraft:set_name","entity":"this","name":nbt(r#"[
+                {"type":"minecraft:set_name","entity":"this","name":[
                     {"selector":"@s[distance=..1]"}," / ",{"score":{"name":"*","objective":"loot_points"}}
-                ]"#)},
-                {"type":"minecraft:set_lore","entity":"this","mode":"append","lore":nbt(r#"[
+                ]},
+                {"type":"minecraft:set_lore","entity":"this","mode":"append","lore":[
                     {"nbt":"data.label","entity":"@s","plain":true},
                     {"nbt":"token","storage":"steel:test_loot_text","plain":true},
                     {"nbt":"id","block":"~ ~ ~","plain":true},
                     {"selector":"@e[type=minecraft:chicken]"}
-                ]"#)}
+                ]}
             ]}]}]}),
         ),
         (
             "LOOT_TEXT_RESOLUTION_ERROR",
             json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:stone","modifier":
-                {"type":"minecraft:set_name","entity":"this","name":nbt(r#"{
+                {"type":"minecraft:set_name","entity":"this","name":{
                     "score":{"name":"@e[type=minecraft:chicken]","objective":"loot_points"}
-                }"#)}
+                }}
             }]}]}),
         ),
         (
             "GENERAL_COMPONENT_PATCH",
             json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond_sword","modifier":
-                {"type":"minecraft:set_components","components":nbt(r#"{
+                {"type":"minecraft:set_components","components":{
                     "minecraft:repair_cost":5,
                     "minecraft:unbreakable":{},
                     "!minecraft:damage":{},
                     "minecraft:custom_data":{"counter":70000}
-                }"#)}
+                }}
             }]}]}),
         ),
         (
             "TEXT_COMPONENT_MODIFIERS",
             json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:written_book","modifier":[
-                {"type":"minecraft:set_name","name":nbt(r#"[{"text":"Guide","color":"gold"},{"keybind":"key.jump"}]"#)},
-                {"type":"minecraft:set_lore","mode":"append","lore":nbt(r#"[{"text":"Lore","bold":true,"hover_event":{"action":"show_text","value":{"text":"Details"}}}]"#)},
-                {"type":"minecraft:set_written_book_pages","mode":"append","pages":nbt(r#"[
-                    {"raw":{"translate":"filled_map.map","italic":true},"filtered":[{"text":"Filtered"},{"keybind":"key.sneak"}]}
-                ]"#)}
+                {"type":"minecraft:set_name","name":[{"text":"Guide","color":"gold"},{"keybind":"key.jump"}]},
+                {"type":"minecraft:set_lore","mode":"append","lore":[{"text":"Lore","bold":true,"hover_event":{"action":"show_text","value":{"text":"Details"}}}]},
+                {"type":"minecraft:set_written_book_pages","mode":"append","pages":[
+                    {"raw":{"translate":"filled_map.map","italic":true},"filtered":[{"text":"Filtered"},{"keybind":"key.sneak"}]},
+                    {"raw":"Unfiltered","filtered":null}
+                ]}
             ]}]}]}),
         ),
         (
@@ -124,7 +167,7 @@ pub(super) fn inputs() -> impl IntoIterator<Item = (&'static str, Value)> {
         (
             "COPY_ENTITY_CUSTOM_DATA",
             json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:stone","modifier":[
-                {"type":"minecraft:set_custom_data","tag":nbt("{kept:1b,replaced:0b,appended:[0],merged:{preserved:1b},array:[I;1,2],wrong_type:1b}")},
+                {"type":"minecraft:set_custom_data","tag":"{kept:1b,replaced:0b,appended:[0],merged:{preserved:1b},array:[I;1,2],wrong_type:1b}"},
                 {"type":"minecraft:copy_custom_data","source":"this","ops":[
                     {"source":"data.values[]","target":"replaced","op":"replace"},
                     {"source":"data.values[]","target":"appended","op":"append"},

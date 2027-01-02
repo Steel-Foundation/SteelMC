@@ -147,7 +147,7 @@ fn nested_container_modifiers_preserve_maps_without_an_origin() {
 
 #[test]
 fn set_custom_data_merges_nested_compounds_and_preserves_exact_number_types() {
-    use simdnbt::owned::{NbtList, NbtTag};
+    use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
 
     use steel_registry::data_components::vanilla_components::CUSTOM_DATA;
     use steel_utils::nbt::nbt_list_values;
@@ -168,12 +168,20 @@ fn set_custom_data_merges_nested_compounds_and_preserves_exact_number_types() {
     assert_eq!(nested.short("replaced"), Some(300));
     assert_eq!(tag.long_array("array"), Some([1, 2].as_slice()));
     assert_eq!(tag.long("wide"), Some(9_007_199_254_740_993));
+    assert_eq!(tag.long("scaled_min"), Some(i64::MIN));
+    assert_eq!(tag.float("overflow"), Some(-(i64::MIN as f32)));
     assert_eq!(tag.float("fraction"), Some(1.0));
+    assert_eq!(tag.double("double"), Some(0.1));
+    assert_eq!(tag.float("underflow").map(f32::to_bits), Some(0));
     assert_eq!(tag.byte("boolean"), Some(1));
     assert_eq!(tag.list("empty"), Some(&NbtList::Empty));
     assert_eq!(
         nbt_list_values(tag.list("integers").expect("heterogeneous list")),
         [NbtTag::Byte(1), NbtTag::Int(40_000)]
+    );
+    assert_eq!(
+        nbt_list_values(tag.list("compound_list").expect("compound list")),
+        [NbtTag::Compound(NbtCompound::from([("", NbtTag::Byte(1))]))]
     );
 }
 
@@ -339,7 +347,9 @@ fn text_modifiers_compile_styles_interactions_and_filtered_pages() {
         matches!(&lore.interactions.hover, Some(HoverEvent::ShowText { value }) if value.to_string() == "Details")
     );
     let contents = book.get(WRITTEN_BOOK_CONTENT).expect("book contents");
-    let page = &contents.pages()[0];
+    let [page, unfiltered] = contents.pages() else {
+        panic!("expected two written pages");
+    };
     assert!(
         matches!(&page.raw().content, Content::Translate(message) if message.key == "filled_map.map")
     );
@@ -347,6 +357,8 @@ fn text_modifiers_compile_styles_interactions_and_filtered_pages() {
     assert!(
         matches!(&page.filtered().expect("filtered page").children[0].content, Content::Keybind { keybind } if keybind == "key.sneak")
     );
+    assert_eq!(unfiltered.raw().to_string(), "Unfiltered");
+    assert!(unfiltered.filtered().is_none());
 }
 
 #[test]

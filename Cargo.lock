@@ -3010,7 +3010,6 @@ dependencies = [
  "glam",
  "glob",
  "heck",
- "hex",
  "jiff",
  "log",
  "md5",

@@ -73,10 +73,6 @@ impl Compiler {
     }
 
     fn read_input<T: DeserializeOwned>(path: &Path) -> T {
-        if let Some(source) = nbt::extracted_source(path) {
-            return serde_json::from_str(source)
-                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-        }
         let source = fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         serde_json::from_str(&source).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
     }

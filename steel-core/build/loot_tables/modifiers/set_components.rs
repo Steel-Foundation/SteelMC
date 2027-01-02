@@ -9,6 +9,7 @@ use steel_registry::data_components::DataComponentPatch;
 use crate::loot_tables::{
     Compiler, TokenStream,
     model::{CompileModifier, Condition, Holder},
+    nbt::read_literal,
     quote,
 };
 
@@ -21,7 +22,9 @@ pub struct SetComponents {
 }
 
 fn component_patch<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
-    let bytes = Vec::<u8>::deserialize(deserializer)?;
+    let tag = read_literal(deserializer)?;
+    let mut bytes = Vec::new();
+    tag.write(&mut bytes);
     let value = read_tag(&mut Cursor::new(bytes.as_slice())).map_err(D::Error::custom)?;
     steel_registry::init_vanilla_registry();
     DataComponentPatch::from_nbt_tag(value.as_tag())

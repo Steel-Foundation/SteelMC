@@ -1,13 +1,14 @@
 use serde::{Deserialize, Deserializer, de::Error as _};
+use serde_json::value::RawValue;
 use simdnbt::owned::NbtCompound;
 
-use steel_utils::nbt::parse_nbt_path;
+use steel_utils::nbt::{parse_nbt_path, parse_snbt_compound};
 
 use super::ContextSource;
 use crate::loot_tables::{
     Compiler, TokenStream, identifier,
     model::{CompileModifier, Condition, Holder},
-    nbt::{compile_compound, read_literal},
+    nbt::{compile_compound, json_to_nbt},
     quote,
 };
 
@@ -30,7 +31,13 @@ impl CompileModifier for SetCustomData {
 }
 
 fn custom_data<'de, D: Deserializer<'de>>(deserializer: D) -> Result<NbtCompound, D::Error> {
-    read_literal(deserializer)?
+    let value = <&RawValue>::deserialize(deserializer)?;
+    if value.get().starts_with('"') {
+        let snbt: String = serde_json::from_str(value.get()).map_err(D::Error::custom)?;
+        return parse_snbt_compound(&snbt).map_err(D::Error::custom);
+    }
+    json_to_nbt(value)
+        .map_err(D::Error::custom)?
         .into_compound()
         .ok_or_else(|| D::Error::custom("expected an NBT compound"))
 }

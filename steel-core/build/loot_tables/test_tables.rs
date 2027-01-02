@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use super::{Compiler, TokenStream, identifier, nbt::test_literal as nbt, quote};
+use super::{Compiler, TokenStream, identifier, quote};
 
 #[expect(
     clippy::too_many_lines,
@@ -90,7 +90,7 @@ fn inputs() -> impl IntoIterator<Item = (&'static str, serde_json::Value)> {
         ),
         (
             "TRIM_COMPONENT",
-            json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:iron_chestplate","modifier":{"type":"minecraft:set_components","components":nbt(r#"{"minecraft:trim":{"material":"minecraft:copper","pattern":"minecraft:bolt"}}"#)}}]}]}),
+            json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:iron_chestplate","modifier":{"type":"minecraft:set_components","components":{"minecraft:trim":{"material":"minecraft:copper","pattern":"minecraft:bolt"}}}}]}]}),
         ),
         (
             "DAMAGE",
@@ -132,10 +132,10 @@ fn inputs() -> impl IntoIterator<Item = (&'static str, serde_json::Value)> {
             "LIST_COMPONENT_MODIFIERS",
             json!({"pools":[
                 {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:book","modifier":[
-                    {"type":"minecraft:set_lore","lore":nbt(r#"["initial","middle","last"]"#),"mode":"replace_all"},
-                    {"type":"minecraft:set_lore","lore":nbt(r#"["new"]"#),"mode":"replace_section","offset":1,"size":1},
-                    {"type":"minecraft:set_lore","lore":nbt(r#"["ignored"]"#),"mode":"insert","offset":9},
-                    {"type":"minecraft:set_lore","lore":nbt(r#"["appended"]"#),"mode":"append"}
+                    {"type":"minecraft:set_lore","lore":["initial","middle","last"],"mode":"replace_all"},
+                    {"type":"minecraft:set_lore","lore":["new"],"mode":"replace_section","offset":1,"size":1},
+                    {"type":"minecraft:set_lore","lore":["ignored"],"mode":"insert","offset":9},
+                    {"type":"minecraft:set_lore","lore":["appended"],"mode":"append"}
                 ]}]},
                 {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:writable_book","modifier":[
                     {"type":"minecraft:set_writable_book_pages","pages":[{"raw":"raw","filtered":"filtered"}],"mode":"replace_all"},
@@ -143,7 +143,7 @@ fn inputs() -> impl IntoIterator<Item = (&'static str, serde_json::Value)> {
                 ]}]},
                 {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:written_book","modifier":[
                     {"type":"minecraft:set_book_cover","title":"Loot","author":"Steel","generation":1},
-                    {"type":"minecraft:set_written_book_pages","pages":nbt(r#"["first"]"#),"mode":"append"}
+                    {"type":"minecraft:set_written_book_pages","pages":["first"],"mode":"append"}
                 ]}]},
                 {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:firework_star","modifier":[
                     {"type":"minecraft:set_firework_explosion","shape":"star","colors":[0xff_00_00]},
@@ -177,7 +177,7 @@ fn inputs() -> impl IntoIterator<Item = (&'static str, serde_json::Value)> {
         (
             "ENTITY_NAME_AND_HEAD",
             json!({"pools":[
-                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:stone","modifier":[{"type":"minecraft:set_name","name":nbt(r#""old""#)},{"type":"minecraft:copy_name","source":"this"}]}]},
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:stone","modifier":[{"type":"minecraft:set_name","name":"old"},{"type":"minecraft:copy_name","source":"this"}]}]},
                 {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:player_head","modifier":{"type":"minecraft:fill_player_head","entity":"this"}}]},
                 {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:stone","modifier":{"type":"minecraft:fill_player_head","entity":"this"}}]},
                 {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:stone","modifier":{"type":"minecraft:copy_name","source":"block_entity"}}]}
@@ -238,7 +238,7 @@ pub(super) fn build() -> TokenStream {
         .map(|(name, table)| (name, table.to_string()))
         .chain([(
             "SET_JSON_CUSTOM_DATA",
-            super::nbt::custom_data_test_table().to_owned(),
+            super::modifier_test_tables::CUSTOM_DATA_TABLE.to_owned(),
         )])
     {
         let table = serde_json::from_str(&table).unwrap_or_else(|e| panic!("Fixture {name}: {e}"));

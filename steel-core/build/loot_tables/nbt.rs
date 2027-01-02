@@ -1,85 +1,128 @@
-use std::{collections::BTreeMap, fs, io::Cursor, path::Path, sync::LazyLock};
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Deserializer, de::Error as _};
 use serde_json::value::RawValue;
-use sha2::{Digest, Sha256};
-use simdnbt::owned::{NbtCompound, NbtTag, read_tag};
-
-use steel_utils::nbt::{nbt_list_values, parse_snbt};
+use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
 
 use super::{TokenStream, quote};
-use crate::DATAPACK_ROOT;
-
-const REGENERATION_INSTRUCTIONS: &str =
-    "Regenerate steel-core/build_assets/loot_nbt.json with SteelExtractor's extractLootNbt task.";
-
-#[derive(Deserialize)]
-struct ExtractedLootNbt {
-    minecraft_version: String,
-    files: BTreeMap<String, ExtractedLootFile>,
-    custom_data_test_table: Box<RawValue>,
-}
-
-#[derive(Deserialize)]
-struct ExtractedLootFile {
-    source_sha256: String,
-    value: Box<RawValue>,
-}
-
-static EXTRACTED: LazyLock<ExtractedLootNbt> = LazyLock::new(|| {
-    let source = include_str!("../../build_assets/loot_nbt.json");
-    let extracted: ExtractedLootNbt = serde_json::from_str(source).unwrap_or_else(|error| {
-        panic!("Invalid extracted loot NBT: {error}. {REGENERATION_INSTRUCTIONS}")
-    });
-    let target_version = env!("CARGO_PKG_VERSION")
-        .split_once("+mc")
-        .map(|(_, version)| version);
-    assert_eq!(
-        Some(extracted.minecraft_version.as_str()),
-        target_version,
-        "{REGENERATION_INSTRUCTIONS}",
-    );
-    extracted
-});
-
-pub(super) fn extracted_source(path: &Path) -> Option<&'static str> {
-    let relative_path = path.strip_prefix(DATAPACK_ROOT).ok()?;
-    let key = relative_path.to_string_lossy().replace('\\', "/");
-    let extracted = EXTRACTED.files.get(&key)?;
-    let source = fs::read(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-    let source_sha256 = hex::encode(Sha256::digest(source));
-    assert_eq!(
-        source_sha256, extracted.source_sha256,
-        "Loot NBT source changed for {key}. {REGENERATION_INSTRUCTIONS}"
-    );
-    Some(extracted.value.get())
-}
-
-pub(super) fn custom_data_test_table() -> &'static str {
-    EXTRACTED.custom_data_test_table.get()
-}
 
 pub(super) fn read_literal<'de, D: Deserializer<'de>>(deserializer: D) -> Result<NbtTag, D::Error> {
-    let bytes = Vec::<u8>::deserialize(deserializer)?;
-    read_tag(&mut Cursor::new(bytes.as_slice()))
-        .map_err(|error| D::Error::custom(simdnbt::Error::from(error)))
+    let value = <&RawValue>::deserialize(deserializer)?;
+    json_to_nbt(value).map_err(D::Error::custom)
 }
 
 pub(super) fn read_list<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Vec<NbtTag>, D::Error> {
-    let NbtTag::List(list) = read_literal(deserializer)? else {
-        return Err(D::Error::custom("expected an NBT list"));
-    };
-    Ok(nbt_list_values(&list))
+    Vec::<&RawValue>::deserialize(deserializer)?
+        .into_iter()
+        .map(|value| json_to_nbt(value).map_err(D::Error::custom))
+        .collect()
 }
 
-/// Serializes an explicitly typed test fixture in the extractor's input format.
-pub(super) fn test_literal(snbt: &str) -> Vec<u8> {
-    let tag = parse_snbt(snbt).unwrap_or_else(|error| panic!("Invalid SNBT loot fixture: {error}"));
-    let mut bytes = Vec::new();
-    tag.write(&mut bytes);
-    bytes
+pub(super) fn json_to_nbt(value: &RawValue) -> serde_json::Result<NbtTag> {
+    let json = value.get();
+    match json.as_bytes().first() {
+        Some(b'{') => {
+            let fields: BTreeMap<String, &RawValue> = serde_json::from_str(json)?;
+            let mut compound = NbtCompound::new();
+            for (key, value) in fields {
+                compound.insert(key, json_to_nbt(value)?);
+            }
+            Ok(NbtTag::Compound(compound))
+        }
+        Some(b'[') => {
+            let elements: Vec<&RawValue> = serde_json::from_str(json)?;
+            let tags = elements
+                .into_iter()
+                .map(json_to_nbt)
+                .collect::<Result<Vec<_>, _>>()?;
+            let list = if tags.is_empty() {
+                NbtList::Empty
+            } else if tags.iter().all(|tag| matches!(tag, NbtTag::Compound(_))) {
+                // Vanilla also wraps singleton empty-key compounds in homogeneous lists.
+                NbtList::Compound(tags.into_iter().map(NbtCompound::from).collect())
+            } else {
+                NbtList::from(tags)
+            };
+            Ok(NbtTag::List(list))
+        }
+        Some(b'"') => {
+            serde_json::from_str::<String>(json).map(|value| NbtTag::String(value.into()))
+        }
+        Some(b't') => Ok(NbtTag::Byte(1)),
+        Some(b'f') => Ok(NbtTag::Byte(0)),
+        Some(b'n') => Err(serde_json::Error::custom(
+            "JSON null cannot be represented as an NBT value",
+        )),
+        _ => json_number_to_nbt(json),
+    }
+}
+
+#[expect(
+    clippy::float_cmp,
+    reason = "JsonOps uses a float only when it represents the double exactly"
+)]
+fn json_number_to_nbt(number: &str) -> serde_json::Result<NbtTag> {
+    let (mantissa, exponent) = match number.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => (
+            mantissa,
+            exponent.parse::<i32>().map_err(serde_json::Error::custom)?,
+        ),
+        None => (number, 0),
+    };
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let scale = i32::try_from(fraction.len())
+        .ok()
+        .and_then(|length| length.checked_sub(exponent))
+        .ok_or_else(|| serde_json::Error::custom("JSON decimal scale is out of range"))?;
+
+    // JsonOps tries BigDecimal.longValueExact() before rounding the value to a double.
+    if let Some(integer) = exact_long(whole, fraction, scale) {
+        return Ok(if let Ok(value) = i8::try_from(integer) {
+            NbtTag::Byte(value)
+        } else if let Ok(value) = i16::try_from(integer) {
+            NbtTag::Short(value)
+        } else if let Ok(value) = i32::try_from(integer) {
+            NbtTag::Int(value)
+        } else {
+            NbtTag::Long(integer)
+        });
+    }
+
+    let double = number.parse::<f64>().map_err(serde_json::Error::custom)?;
+    let float = double as f32;
+    Ok(if double == 0.0 {
+        // FloatTag.valueOf canonicalizes either signed zero to the zero tag.
+        NbtTag::Float(0.0)
+    } else if f64::from(float) == double {
+        NbtTag::Float(float)
+    } else {
+        NbtTag::Double(double)
+    })
+}
+
+fn exact_long(whole: &str, fraction: &str, scale: i32) -> Option<i64> {
+    const MAX_LONG_DIGITS: usize = 19;
+
+    let (sign, whole) = whole
+        .strip_prefix('-')
+        .map_or(("", whole), |unsigned| ("-", unsigned));
+    let digits = [whole, fraction].concat();
+    let digits = digits.trim_start_matches('0');
+    if digits.is_empty() {
+        return Some(0);
+    }
+
+    let width = usize::try_from(i64::try_from(digits.len()).ok()? - i64::from(scale)).ok()?;
+    if !(1..=MAX_LONG_DIGITS).contains(&width) {
+        return None;
+    }
+    let (integral, fractional) = digits.split_at(width.min(digits.len()));
+    if fractional.bytes().any(|digit| digit != b'0') {
+        return None;
+    }
+    format!("{sign}{integral:0<width$}").parse().ok()
 }
 
 pub(super) fn compile_compound(tag: &NbtCompound) -> TokenStream {

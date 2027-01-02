@@ -1,11 +1,11 @@
 use serde::{Deserialize, Deserializer, de::Error as _};
-use simdnbt::owned::NbtTag;
+use serde_json::value::RawValue;
 
 use super::{list_operation::ListOperation, set_name::Name};
 use crate::loot_tables::{
     Compiler, TokenStream,
     model::{CompileModifier, Condition, Holder},
-    nbt::read_list,
+    nbt::json_to_nbt,
     quote,
 };
 
@@ -100,24 +100,30 @@ pub struct SetWrittenBookPages {
 fn written_pages<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Vec<Filtered<Name>>, D::Error> {
-    read_list(deserializer)?
+    #[derive(Deserialize)]
+    struct FullPage<'a> {
+        #[serde(borrow)]
+        raw: &'a RawValue,
+        #[serde(borrow)]
+        filtered: Option<&'a RawValue>,
+    }
+
+    let parse_page = |page| {
+        let tag = json_to_nbt(page).map_err(D::Error::custom)?;
+        Name::from_page(tag).map_err(D::Error::custom)
+    };
+    Vec::<&RawValue>::deserialize(deserializer)?
         .into_iter()
-        .map(|mut tag| {
-            if let NbtTag::Compound(compound) = &mut tag
-                && let Some(raw) = compound.remove("raw")
+        .map(|page| {
+            if page.get().starts_with('{')
+                && let Ok(FullPage { raw, filtered }) = serde_json::from_str(page.get())
             {
                 return Ok(Filtered::Full {
-                    raw: Name::from_page(raw).map_err(D::Error::custom)?,
-                    filtered: compound
-                        .remove("filtered")
-                        .map(Name::from_page)
-                        .transpose()
-                        .map_err(D::Error::custom)?,
+                    raw: parse_page(raw)?,
+                    filtered: filtered.map(parse_page).transpose()?,
                 });
             }
-            Name::from_page(tag)
-                .map(Filtered::Plain)
-                .map_err(D::Error::custom)
+            parse_page(page).map(Filtered::Plain)
         })
         .collect()
 }

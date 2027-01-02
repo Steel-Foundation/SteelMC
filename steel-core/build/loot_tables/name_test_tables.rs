@@ -3,7 +3,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::{Compiler, nbt::test_literal as nbt};
+use super::Compiler;
 use crate::DATAPACK_ROOT;
 
 pub(super) fn inputs() -> impl IntoIterator<Item = (&'static str, Value)> {
@@ -54,15 +54,15 @@ pub(super) fn inputs() -> impl IntoIterator<Item = (&'static str, Value)> {
         (
             "SET_NAME_TARGETS",
             table(json!([
-                {"type":"minecraft:set_name","name":nbt(r#""before""#)},
-                {"type":"minecraft:set_name","target":"item_name","name":nbt(r#"{
+                {"type":"minecraft:set_name","name":"before"},
+                {"type":"minecraft:set_name","target":"item_name","name":{
                     "translate":"filled_map.bamboo_camp_map","fallback":"Camp %s",
                     "with":[{"text":"argument","extra":[{"translate":"filled_map.map"}]}],
                     "extra":[{"text":"suffix"}]
-                }"#)},
-                {"type":"minecraft:set_name","name":nbt(r#"{"text":"after"}"#)},
+                }},
+                {"type":"minecraft:set_name","name":{"text":"after"}},
                 {"type":"minecraft:set_name"},
-                {"type":"minecraft:set_name","name":nbt(r#""hidden""#),"condition":{"type":"minecraft:random_chance","chance":0.0}}
+                {"type":"minecraft:set_name","name":"hidden","condition":{"type":"minecraft:random_chance","chance":0.0}}
             ])),
         ),
         (
