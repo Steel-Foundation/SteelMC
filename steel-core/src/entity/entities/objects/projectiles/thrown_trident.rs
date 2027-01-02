@@ -289,6 +289,7 @@ impl EntityTable for ThrownTridentEntity {
 }
 
 impl ProjectileTable for ThrownTridentEntity {
+    // TODO: support channeling on entity and lightning rod hits once required enchantment conditions, entity summoning and blockhit effects are impl
     const PROJECTILE: ProjectileProps<Self> = ProjectileProps {
         on_hit_entity: Self::on_hit_entity,
         ..arrow::projectile_props()
