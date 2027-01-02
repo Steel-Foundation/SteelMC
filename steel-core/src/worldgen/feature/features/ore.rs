@@ -1,15 +1,20 @@
 use std::f32::consts::PI;
+use std::ops::RangeInclusive;
 use std::time::Instant;
 
+use glam::DVec3;
 use smallvec::SmallVec;
 
-use steel_math::{length_squared, round_f32, trig};
+use steel_math::{round_f32, trig};
 use steel_utils::PackedSectionBlockPos;
 use steel_worldgen::state_resolver::WorldgenStateResolver;
 
 use crate::worldgen::feature::instrumentation::OreFeatureProfile;
 use crate::worldgen::feature::prelude::*;
 use crate::worldgen::feature::runner::FeatureDecorationRunner;
+
+/// Footprint of the largest vein that keeps its columns on the stack.
+const INLINE_ORE_COLUMNS: usize = 16 * 16;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_ore_feature(
@@ -38,26 +43,23 @@ impl FeatureDecorationRunner {
         let y_start = origin.y() - 2 - max_radius;
         let z_start = origin.z() - spread_xz_ceil - max_radius;
         let size_xz = 2 * (spread_xz_ceil + max_radius);
-        let size_y = 2 * (2 + max_radius);
 
         if !region.any_height_at_least(
             HeightmapType::OceanFloorWg,
             (x_start, z_start),
-            (x_start + size_xz, z_start + size_xz),
+            (x_start + size_xz - 1, z_start + size_xz - 1),
             y_start,
         ) {
             return false;
         }
 
         Self::do_place_ore(
-            region, registry, random, config, x0, x1, z0, z1, y0, y1, x_start, y_start, z_start,
-            size_xz, size_y,
+            region, registry, random, config, x0, x1, z0, z1, y0, y1, x_start, z_start, size_xz,
         )
     }
 
     #[expect(
         clippy::too_many_arguments,
-        clippy::too_many_lines,
         reason = "mirrors vanilla ore vein placement inputs"
     )]
     pub(in crate::worldgen::feature) fn do_place_ore(
@@ -72,10 +74,8 @@ impl FeatureDecorationRunner {
         y0: f64,
         y1: f64,
         x_start: i32,
-        y_start: i32,
         z_start: i32,
         size_xz: i32,
-        size_y: i32,
     ) -> bool {
         let Ok(size) = usize::try_from(config.size) else {
             return false;
@@ -95,41 +95,21 @@ impl FeatureDecorationRunner {
             ];
         }
 
-        for i1 in 0..size.saturating_sub(1) {
-            if vein_nodes[i1][3] <= 0.0 {
-                continue;
-            }
+        let step_length = DVec3::new(x1 - x0, y1 - y0, z1 - z0).length() / f64::from(config.size);
+        Self::remove_enclosed_vein_nodes(&mut vein_nodes, step_length);
 
-            for i2 in i1 + 1..size {
-                if vein_nodes[i2][3] <= 0.0 {
-                    continue;
-                }
-
-                let dx = vein_nodes[i1][0] - vein_nodes[i2][0];
-                let dy = vein_nodes[i1][1] - vein_nodes[i2][1];
-                let dz = vein_nodes[i1][2] - vein_nodes[i2][2];
-                let dr = vein_nodes[i1][3] - vein_nodes[i2][3];
-                if dr * dr > length_squared(dx, dy, dz) {
-                    if dr > 0.0 {
-                        vein_nodes[i2][3] = -1.0;
-                    } else {
-                        vein_nodes[i1][3] = -1.0;
-                    }
-                }
-            }
-        }
-
-        let Some(search_volume) = OreSearchVolume::new(size_xz, size_y) else {
-            return false;
-        };
+        let columns = OreColumns::from_vein_nodes(
+            &vein_nodes,
+            (x_start, z_start),
+            size_xz,
+            region.min_y()..=region.max_y_exclusive() - 1,
+        );
         let profile = OreFeatureProfile::new(config.size);
         let mut placed = 0_u64;
-        let mut tested = OreTestedPositions::with_capacity(search_volume.tested_position_count);
         let targets = ResolvedOreTargets::from_config(registry, config);
         let batch_no_air_exposure = config.discard_chance_on_air_exposure <= 0.0;
         let mut pending_no_air_sections = SmallVec::<[PendingOreSection; 8]>::new();
         let min_y = region.min_y();
-        let height = region.height();
 
         {
             let mut sections = region.bulk_section_access_for_ore(profile.stats());
@@ -142,15 +122,9 @@ impl FeatureDecorationRunner {
                     random,
                     config,
                     &targets,
-                    search_volume,
-                    vein_nodes,
-                    x_start,
-                    y_start,
-                    z_start,
+                    &columns,
                     min_y,
-                    height,
                     batch_no_air_exposure,
-                    &mut tested,
                     &mut pending_no_air_sections,
                 )
             } else {
@@ -160,15 +134,9 @@ impl FeatureDecorationRunner {
                     random,
                     config,
                     &targets,
-                    search_volume,
-                    vein_nodes,
-                    x_start,
-                    y_start,
-                    z_start,
+                    &columns,
                     min_y,
-                    height,
                     batch_no_air_exposure,
-                    &mut tested,
                     &mut pending_no_air_sections,
                 )
             };
@@ -215,120 +183,88 @@ impl FeatureDecorationRunner {
         random: &mut WorldgenRandom,
         config: &OreConfiguration,
         targets: &ResolvedOreTargets,
-        search_volume: OreSearchVolume,
-        vein_nodes: SmallVec<[[f64; 4]; 32]>,
-        x_start: i32,
-        y_start: i32,
-        z_start: i32,
+        columns: &OreColumns,
         min_y: i32,
-        height: i32,
         batch_no_air_exposure: bool,
-        tested: &mut OreTestedPositions,
         pending_no_air_sections: &mut SmallVec<[PendingOreSection; 8]>,
     ) -> u64 {
         let mut placed = 0_u64;
-        let mut y_distances_squared = SmallVec::<[f64; 16]>::new();
-        let mut z_distances_squared = SmallVec::<[f64; 16]>::new();
-
-        for node in vein_nodes {
-            let radius = node[3];
-            if radius < 0.0 {
+        for column in columns.iter() {
+            let OreColumn { x, z, y_range } = column;
+            if batch_no_air_exposure {
+                for y in y_range {
+                    if PROFILE {
+                        sections.record_ore_candidate_position();
+                    }
+                    let section_key = PendingOreSectionKey::from_in_height_coords(min_y, x, y, z);
+                    let Some(pos) = PackedSectionBlockPos::from_local_xyz(
+                        (x & 15) as u8,
+                        (y & 15) as u8,
+                        (z & 15) as u8,
+                    ) else {
+                        panic!("masked ore section-local position escaped section");
+                    };
+                    push_pending_ore_position(pending_no_air_sections, section_key, pos);
+                }
                 continue;
             }
 
-            let x_min = fast_floor(node[0] - radius).max(x_start);
-            let z_min = fast_floor(node[2] - radius).max(z_start);
-            let x_max = fast_floor(node[0] + radius).max(x_min);
-            let z_max = fast_floor(node[2] + radius).max(z_min);
-            let raw_y_min = fast_floor(node[1] - radius).max(y_start);
-            let raw_y_max = fast_floor(node[1] + radius).max(raw_y_min);
-            let y_min = raw_y_min.max(min_y);
-            let y_max = raw_y_max.min(min_y + height - 1);
-            if y_min > y_max {
-                continue;
-            }
-
-            // Each axis distance is independent of the other coordinates.
-            // Keep the division and the X/Y/Z addition order for boundary points.
-            y_distances_squared.clear();
-            y_distances_squared.extend((y_min..=y_max).map(|y| {
-                let distance = (f64::from(y) + 0.5 - node[1]) / radius;
-                distance * distance
-            }));
-            z_distances_squared.clear();
-            z_distances_squared.extend((z_min..=z_max).map(|z| {
-                let distance = (f64::from(z) + 0.5 - node[2]) / radius;
-                distance * distance
-            }));
-
-            for x in x_min..=x_max {
-                let x_offset = i64::from(x) - i64::from(x_start);
-                let x_distance = (f64::from(x) + 0.5 - node[0]) / radius;
-                let x_distance_squared = x_distance * x_distance;
-                if x_distance_squared >= 1.0 {
+            for y in y_range {
+                if PROFILE {
+                    sections.record_ore_candidate_position();
+                }
+                let pos = BlockPos::new(x, y, z);
+                if !sections.can_write_to_pos(pos) {
                     continue;
                 }
-
-                for (y, &y_distance_squared) in (y_min..=y_max).zip(&y_distances_squared) {
-                    let y_offset = i64::from(y) - i64::from(y_start);
-                    let x_y_distance_squared = x_distance_squared + y_distance_squared;
-                    if x_y_distance_squared >= 1.0 {
-                        continue;
-                    }
-
-                    for (z, &z_distance_squared) in (z_min..=z_max).zip(&z_distances_squared) {
-                        if x_y_distance_squared + z_distance_squared >= 1.0 {
-                            continue;
-                        }
-
-                        let z_offset = i64::from(z) - i64::from(z_start);
-                        if PROFILE {
-                            sections.record_ore_candidate_position();
-                        }
-                        let Some(tested_index) =
-                            search_volume.index_from_offsets(x_offset, y_offset, z_offset)
-                        else {
-                            continue;
-                        };
-                        if tested.insert(tested_index) {
-                            if PROFILE {
-                                sections.record_ore_unique_position();
-                            }
-                            if batch_no_air_exposure {
-                                let section_key =
-                                    PendingOreSectionKey::from_in_height_coords(min_y, x, y, z);
-                                let Some(pos) = PackedSectionBlockPos::from_local_xyz(
-                                    (x & 15) as u8,
-                                    (y & 15) as u8,
-                                    (z & 15) as u8,
-                                ) else {
-                                    panic!("masked ore section-local position escaped section");
-                                };
-                                push_pending_ore_position(
-                                    pending_no_air_sections,
-                                    section_key,
-                                    pos,
-                                );
-                            } else {
-                                let pos = BlockPos::new(x, y, z);
-                                if sections.can_write_to_pos(pos) {
-                                    if PROFILE {
-                                        sections.record_ore_write_allowed_position();
-                                    }
-                                    if Self::try_place_ore_block_in_bulk(
-                                        sections, registry, random, config, targets, pos,
-                                    ) {
-                                        placed += 1;
-                                    }
-                                }
-                            }
-                        }
-                    }
+                if PROFILE {
+                    sections.record_ore_write_allowed_position();
+                }
+                if Self::try_place_ore_block_in_bulk(
+                    sections, registry, random, config, targets, pos,
+                ) {
+                    placed += 1;
                 }
             }
         }
 
         placed
+    }
+
+    /// Disables vein nodes that lie inside a neighboring node by making their radius negative.
+    ///
+    /// Nodes are evenly spaced along the vein, `step_length` apart.
+    fn remove_enclosed_vein_nodes(vein_nodes: &mut [[f64; 4]], step_length: f64) {
+        let max_radius = vein_nodes
+            .iter()
+            .fold(0.0_f64, |max_radius, node| max_radius.max(node[3]));
+
+        for i in 0..vein_nodes.len() {
+            let radius = vein_nodes[i][3];
+            if radius <= 0.0 {
+                continue;
+            }
+
+            for j in i + 1..vein_nodes.len() {
+                let other_radius = vein_nodes[j][3];
+                if other_radius <= 0.0 {
+                    continue;
+                }
+
+                let distance = (j - i) as f64 * step_length;
+                let radius_difference = radius - other_radius;
+                if radius_difference * radius_difference > distance * distance {
+                    if radius_difference <= 0.0 {
+                        vein_nodes[i][3] = -1.0;
+                        break;
+                    }
+                    vein_nodes[j][3] = -1.0;
+                }
+                if distance > max_radius {
+                    break;
+                }
+            }
+        }
     }
 
     pub(in crate::worldgen::feature) fn place_scattered_ore_feature(
@@ -377,14 +313,12 @@ impl FeatureDecorationRunner {
     ) -> bool {
         let block_state = region.block_state(pos);
         let block_id = ResolvedOreTargets::block_id_for_state(registry, block_state);
-        for target in targets.iter() {
-            if Self::can_place_resolved_ore(region, registry, random, config, target, pos, block_id)
-            {
-                return region.set_block_state(pos, target.state, UpdateFlags::UPDATE_CLIENTS);
-            }
-        }
-
-        false
+        let Some(target) = targets.first_match(block_id, pos.y()) else {
+            return false;
+        };
+        let can_place = Self::should_skip_air_check(random, config.discard_chance_on_air_exposure)
+            || !Self::is_adjacent_to_air(region, registry, pos);
+        can_place && region.set_block_state(pos, target.state, UpdateFlags::UPDATE_CLIENTS)
     }
 
     fn try_place_ore_block_in_bulk(
@@ -403,55 +337,12 @@ impl FeatureDecorationRunner {
 
         let block_state = sections.ore_target_block_state(pos);
         let block_id = ResolvedOreTargets::block_id_for_state(registry, block_state);
-        for target in targets.iter() {
-            if Self::can_place_resolved_ore_in_bulk(
-                sections, registry, random, config, target, pos, block_id,
-            ) {
-                return sections.set_block_state(pos, target.state);
-            }
-        }
-
-        false
-    }
-
-    fn can_place_resolved_ore(
-        region: &WorldGenRegion<'_>,
-        registry: &Registry,
-        random: &mut WorldgenRandom,
-        config: &OreConfiguration,
-        target: &ResolvedOreTarget,
-        pos: BlockPos,
-        block_id: usize,
-    ) -> bool {
-        if !target.matches(block_id, pos.y()) {
+        let Some(target) = targets.first_match(block_id, pos.y()) else {
             return false;
-        }
-
-        if Self::should_skip_air_check(random, config.discard_chance_on_air_exposure) {
-            return true;
-        }
-
-        !Self::is_adjacent_to_air(region, registry, pos)
-    }
-
-    fn can_place_resolved_ore_in_bulk(
-        sections: &mut WorldGenBulkSectionAccess<'_, '_, '_>,
-        registry: &Registry,
-        random: &mut WorldgenRandom,
-        config: &OreConfiguration,
-        target: &ResolvedOreTarget,
-        pos: BlockPos,
-        block_id: usize,
-    ) -> bool {
-        if !target.matches(block_id, pos.y()) {
-            return false;
-        }
-
-        if Self::should_skip_air_check(random, config.discard_chance_on_air_exposure) {
-            return true;
-        }
-
-        !Self::is_adjacent_to_air_in_bulk(sections, registry, pos)
+        };
+        let can_place = Self::should_skip_air_check(random, config.discard_chance_on_air_exposure)
+            || !Self::is_adjacent_to_air_in_bulk(sections, registry, pos);
+        can_place && sections.set_block_state(pos, target.state)
     }
 
     pub(in crate::worldgen::feature) fn should_skip_air_check(
@@ -500,8 +391,19 @@ impl FeatureDecorationRunner {
     }
 }
 
-struct OreTestedPositions {
-    words: SmallVec<[u64; 16]>,
+/// The Y range that an ore vein covers in each block column of its square footprint.
+struct OreColumns {
+    min_x: i32,
+    min_z: i32,
+    width: usize,
+    /// Indexed by X, then Z.
+    y_ranges: SmallVec<[Option<(i32, i32)>; INLINE_ORE_COLUMNS]>,
+}
+
+struct OreColumn {
+    x: i32,
+    z: i32,
+    y_range: RangeInclusive<i32>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -535,39 +437,89 @@ enum ResolvedOreRuleTest {
     AnyOf(Vec<ResolvedOreRuleTest>),
 }
 
-#[derive(Clone, Copy)]
-struct OreSearchVolume {
-    size_xz: i64,
-    size_xz_y: i64,
-    tested_position_count: usize,
-}
+impl OreColumns {
+    /// Collects the columns whose block centers lie inside a vein node.
+    fn from_vein_nodes(
+        vein_nodes: &[[f64; 4]],
+        (min_x, min_z): (i32, i32),
+        width: i32,
+        allowed_y: RangeInclusive<i32>,
+    ) -> Self {
+        let max_x = min_x + width - 1;
+        let max_z = min_z + width - 1;
+        let width = width as usize;
+        let mut columns = Self {
+            min_x,
+            min_z,
+            width,
+            y_ranges: smallvec::smallvec![None; width * width],
+        };
 
-impl OreSearchVolume {
-    fn new(size_xz: i32, size_y: i32) -> Option<Self> {
-        let size_xz = i64::from(size_xz);
-        let size_y = i64::from(size_y);
-        if size_xz <= 0 || size_y <= 0 {
-            return None;
+        for &[center_x, center_y, center_z, radius] in vein_nodes {
+            if radius < 0.0 {
+                continue;
+            }
+            let node_min_x = fast_floor(center_x - radius).max(min_x);
+            let node_min_z = fast_floor(center_z - radius).max(min_z);
+            let node_max_x = fast_floor(center_x + radius).clamp(node_min_x, max_x);
+            let node_max_z = fast_floor(center_z + radius).clamp(node_min_z, max_z);
+
+            for x in node_min_x..=node_max_x {
+                let dx = f64::from(x) + 0.5 - center_x;
+                let remaining_after_x = radius * radius - dx * dx;
+                if remaining_after_x <= 0.0 {
+                    continue;
+                }
+
+                for z in node_min_z..=node_max_z {
+                    let dz = f64::from(z) + 0.5 - center_z;
+                    let remaining = remaining_after_x - dz * dz;
+                    if remaining <= 0.0 {
+                        continue;
+                    }
+
+                    let half_span = remaining.sqrt();
+                    let low = fast_floor(center_y - 0.5 - half_span) + 1;
+                    let high = (center_y - 0.5 + half_span).ceil() as i32 - 1;
+                    columns.include(
+                        x,
+                        z,
+                        low.max(*allowed_y.start()),
+                        high.min(*allowed_y.end()),
+                    );
+                }
+            }
         }
 
-        let size_xz_y = size_xz.checked_mul(size_y)?;
-        let tested_position_count = usize::try_from(size_xz_y.checked_mul(size_xz)?).ok()?;
-        Some(Self {
-            size_xz,
-            size_xz_y,
-            tested_position_count,
-        })
+        columns
     }
 
-    #[inline]
-    fn index_from_offsets(self, x_offset: i64, y_offset: i64, z_offset: i64) -> Option<usize> {
-        if x_offset < 0 || y_offset < 0 || z_offset < 0 {
-            return None;
+    /// Extends a column to cover the given Y range and everything between it and the blocks
+    /// already covered.
+    fn include(&mut self, x: i32, z: i32, low: i32, high: i32) {
+        if low > high {
+            return;
         }
+        let index = (x - self.min_x) as usize * self.width + (z - self.min_z) as usize;
+        let y_range = &mut self.y_ranges[index];
+        *y_range = Some(y_range.map_or((low, high), |(min_y, max_y)| {
+            (min_y.min(low), max_y.max(high))
+        }));
+    }
 
-        // Matches vanilla OreFeature's BitSet index layout.
-        let index = x_offset + y_offset * self.size_xz + z_offset * self.size_xz_y;
-        usize::try_from(index).ok()
+    /// Returns the covered columns ordered by X, then Z.
+    fn iter(&self) -> impl Iterator<Item = OreColumn> {
+        self.y_ranges
+            .iter()
+            .enumerate()
+            .filter_map(|(index, y_range)| {
+                let (min_y, max_y) = (*y_range)?;
+                Some(OreColumn {
+                    x: self.min_x + (index / self.width) as i32,
+                    z: self.min_z + (index % self.width) as i32,
+                    y_range: min_y..=max_y,
+                })
+            })
     }
 }
 
@@ -628,8 +580,10 @@ impl ResolvedOreTargets {
         }
     }
 
-    fn iter(&self) -> impl Iterator<Item = &ResolvedOreTarget> {
-        self.targets.iter()
+    fn first_match(&self, block_id: usize, y: i32) -> Option<&ResolvedOreTarget> {
+        self.targets
+            .iter()
+            .find(|target| target.matches(block_id, y))
     }
 
     fn matching_replacement(
@@ -639,9 +593,7 @@ impl ResolvedOreTargets {
         y: i32,
     ) -> Option<BlockStateId> {
         let block_id = Self::block_id_for_state(registry, state);
-        self.targets
-            .iter()
-            .find_map(|target| target.matches(block_id, y).then_some(target.state))
+        self.first_match(block_id, y).map(|target| target.state)
     }
 
     fn block_id_for_state(registry: &Registry, state: BlockStateId) -> usize {
@@ -709,62 +661,28 @@ fn push_pending_ore_position(
     });
 }
 
-impl OreTestedPositions {
-    fn with_capacity(bit_count: usize) -> Self {
-        Self {
-            words: smallvec::smallvec![0; bit_count.div_ceil(u64::BITS as usize)],
-        }
-    }
-
-    fn insert(&mut self, index: usize) -> bool {
-        let word_index = index / u64::BITS as usize;
-        if word_index >= self.words.len() {
-            self.words.resize(word_index + 1, 0);
-        }
-
-        let mask = 1_u64 << (index % u64::BITS as usize);
-        let word = &mut self.words[word_index];
-        if *word & mask != 0 {
-            return false;
-        }
-
-        *word |= mask;
-        true
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{OreSearchVolume, OreTestedPositions};
+    use super::OreColumns;
 
     #[test]
-    fn ore_tested_position_index_matches_vanilla_layout() {
-        let volume = OreSearchVolume::new(4, 6);
-        assert_eq!(
-            volume.and_then(|volume| volume.index_from_offsets(2, 3, 1)),
-            Some(38)
-        );
-    }
+    fn ore_columns_fill_the_gap_between_overlapping_nodes() {
+        let nodes = [[2.5, 0.5, 2.5, 1.1], [2.5, 6.5, 2.5, 1.1]];
 
-    #[test]
-    fn ore_tested_position_index_keeps_vanilla_inclusive_edge_layout() {
-        let volume = OreSearchVolume::new(4, 6);
-        assert_eq!(
-            volume.and_then(|volume| volume.index_from_offsets(4, 0, 0)),
-            Some(4)
-        );
-        assert_eq!(
-            volume.and_then(|volume| volume.index_from_offsets(0, 1, 0)),
-            Some(4)
-        );
-    }
+        let columns = OreColumns::from_vein_nodes(&nodes, (0, 0), 5, 0..=6)
+            .iter()
+            .map(|column| (column.x, column.z, column.y_range))
+            .collect::<Vec<_>>();
 
-    #[test]
-    fn ore_tested_positions_deduplicate_and_grow() {
-        let mut tested = OreTestedPositions::with_capacity(1);
-        assert!(tested.insert(0));
-        assert!(!tested.insert(0));
-        assert!(tested.insert(130));
-        assert!(!tested.insert(130));
+        assert_eq!(
+            columns,
+            [
+                (1, 2, 0..=6),
+                (2, 1, 0..=6),
+                (2, 2, 0..=6),
+                (2, 3, 0..=6),
+                (3, 2, 0..=6),
+            ]
+        );
     }
 }

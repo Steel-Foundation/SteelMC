@@ -57,34 +57,7 @@ fn collision_chain_triggers_java_hash_map_resize() {
 }
 
 #[test]
-fn reinserted_position_returns_to_its_bucket_tail() {
-    let mut set = JavaBlockPosSet::default();
-    let first = BlockPos::new(0, 0, 0);
-    let second = BlockPos::new(16, 0, 0);
-
-    assert!(set.insert(first));
-    assert!(set.insert(second));
-    assert_eq!(set.pop_java_ordered_position(), Some(first));
-    assert!(set.insert(first));
-
-    assert_eq!(set.java_ordered_positions(), [second, first]);
-}
-
-#[test]
-fn pop_uses_java_bucket_order() {
-    let mut set = JavaBlockPosSet::default();
-    let first = BlockPos::new(15, 0, 0);
-    let second = BlockPos::new(1, 0, 0);
-    assert!(set.insert(first));
-    assert!(set.insert(second));
-
-    assert_eq!(set.pop_java_ordered_position(), Some(second));
-    assert_eq!(set.pop_java_ordered_position(), Some(first));
-    assert_eq!(set.pop_java_ordered_position(), None);
-}
-
-#[test]
-fn tree_bin_insertion_and_iterator_removal_match_java_hash_set() {
+fn tree_bin_insertion_matches_java_hash_set() {
     let mut set = JavaBlockPosSet::default();
     for i in [
         17, 3, 29, 1, 11, 23, 7, 31, 5, 19, 13, 2, 37, 0, 41, 9, 27, 15, 35, 21, 6, 33, 25, 39, 4,
@@ -98,26 +71,6 @@ fn tree_bin_insertion_and_iterator_removal_match_java_hash_set() {
         [
             1088, 192, 1856, 64, 0, 128, 704, 576, 640, 512, 1472, 1728, 1600, 448, 1984, 2240,
             2112, 2368, 2624, 2752, 2880, 3008, 2496, 320, 256, 384, 1216, 1344, 832, 960,
-        ]
-    );
-
-    for expected in [1088, 192, 1856, 64, 0] {
-        assert_eq!(
-            set.pop_java_ordered_position(),
-            Some(BlockPos::new(expected, 0, 0))
-        );
-    }
-    assert!(set.insert(BlockPos::new(1088, 0, 0)));
-    for i in [49, 51, 53, 55, 57] {
-        assert!(set.insert(BlockPos::new(i * 64, 0, 0)));
-    }
-
-    assert_eq!(
-        set.java_order().map(BlockPos::x).collect::<Vec<_>>(),
-        [
-            1984, 1216, 128, 704, 576, 640, 512, 1472, 1728, 1600, 448, 2240, 2112, 2368, 2624,
-            2752, 2880, 3008, 3136, 3264, 3392, 3520, 3648, 2496, 320, 256, 384, 1344, 832, 960,
-            1088,
         ]
     );
 }

@@ -410,7 +410,7 @@ impl TranspileContext {
             }
             DensityFunction::BlendDensity(bd) => self.gen_expr(&bd.input, input, is_flat),
             DensityFunction::Marker(m) => {
-                if self.interpolated_param_mode && m.kind == MarkerType::Interpolated {
+                if self.interpolated_param_mode && m.kind == MarkerType::Upscale {
                     let idx = Literal::usize_unsuffixed(
                         self.interpolated_param_channels[self.interpolated_param_counter],
                     );

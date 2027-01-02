@@ -2,7 +2,7 @@ use steel_registry::{
     REGISTRY, RegistryExt, TaggedRegistryExt, biome::BiomeRef, equipment::EquipmentSlot,
     item_stack::ItemStack,
 };
-use steel_utils::{BlockPos, ChunkPos, Identifier};
+use steel_utils::{BlockPos, BlockStateId, ChunkPos, Identifier};
 
 use super::{DamageSourceInfo, EntityRef};
 use crate::entity::EntityCast;
@@ -14,6 +14,13 @@ pub(super) fn location_biome(world: &World, pos: BlockPos) -> Option<BiomeRef> {
         return None;
     }
     world.biome_at(pos)
+}
+
+pub(super) fn location_block_state(world: &World, pos: BlockPos) -> Option<BlockStateId> {
+    if !world.is_in_valid_bounds(pos) || !world.chunk_map.has_chunk(ChunkPos::from_block_pos(pos)) {
+        return None;
+    }
+    Some(world.get_block_state(pos))
 }
 
 pub(super) fn damage_has_tag(source: DamageSourceInfo<'_>, tag: &Identifier) -> bool {

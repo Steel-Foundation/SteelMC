@@ -16,7 +16,7 @@ use crate::entity::prelude::*;
 use crate::entity::projectile::{self, ProjectileTable, hurting, wind_charge};
 use crate::entity::{
     AbstractWindCharge, EntityBase, EntityProps, EntityReference, EntityTable,
-    HurtingProjectileBase, ProjectileBase, ProjectileDeflection, ProjectileProps,
+    HurtingProjectileBase, ProjectileBase, ProjectileDeflection, ProjectileProps, RemovalReason,
 };
 use crate::world::{ExplosionInteraction, ExplosionOptions, SimpleExplosionDamageCalculator};
 
@@ -69,7 +69,7 @@ impl FromEntityBase for WindChargeEntity {
 
 impl WindChargeEntity {
     fn entity_tick(&self) {
-        wind_charge::tick(self);
+        hurting::tick(self);
         let mut ticks = self.no_deflect_ticks.lock();
         if *ticks > 0 {
             *ticks -= 1;
@@ -117,6 +117,11 @@ impl hurting::HurtingProjectile for WindChargeEntity {
     const SHOULD_BURN: bool = false;
     const INERTIA: f32 = INERTIA;
     const LIQUID_INERTIA: f32 = INERTIA;
+
+    fn kill_from_height(&self) {
+        self.explode(self.position());
+        self.set_removed(RemovalReason::Discarded);
+    }
 }
 
 impl AbstractWindCharge for WindChargeEntity {
@@ -129,13 +134,16 @@ impl AbstractWindCharge for WindChargeEntity {
         options.source = self.shared();
         options.damage_calculator = Some(&EXPLOSION_DAMAGE_CALCULATOR);
         options.immutable_block_calculator = Some(&EXPLOSION_DAMAGE_CALCULATOR);
-        options.small_explosion_particle =
-            ParticleData::simple(&vanilla_particle_types::GUST_EMITTER_SMALL);
-        options.large_explosion_particle =
-            ParticleData::simple(&vanilla_particle_types::GUST_EMITTER_LARGE);
+        options.small_explosion_particle = Some(ParticleData::simple(
+            &vanilla_particle_types::GUST_EMITTER_SMALL,
+        ));
+        options.large_explosion_particle = Some(ParticleData::simple(
+            &vanilla_particle_types::GUST_EMITTER_LARGE,
+        ));
         options.block_particles = ExplosionParticlePalette::empty();
-        options.explosion_sound =
-            SoundEventHolder::registry(&sound_events::ENTITY_WIND_CHARGE_WIND_BURST);
+        options.explosion_sound = Some(SoundEventHolder::registry(
+            &sound_events::ENTITY_WIND_CHARGE_WIND_BURST,
+        ));
         world.explode(options);
     }
 }
@@ -148,6 +156,7 @@ mod tests {
 
     use steel_registry::blocks::block_state_ext::BlockStateExt as _;
     use steel_registry::blocks::properties::{BlockStateProperties, BoolProperty};
+    use steel_registry::vanilla_game_rules::MOB_GRIEFING;
     use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_entities};
     use steel_utils::types::UpdateFlags;
     use steel_utils::{BlockPos, ChunkPos};
@@ -289,7 +298,7 @@ mod tests {
     }
 
     #[test]
-    fn non_player_owner_restricts_block_breaking_to_can_break_predicate() {
+    fn non_player_owner_breaks_blocks_only_with_mob_griefing() {
         init_vanilla_registry();
 
         let fixture = fresh_test_world("wind_charge_adventure_break");
@@ -318,7 +327,9 @@ mod tests {
             .try_add_entity(Arc::clone(&pig))
             .expect("pig should attach to the loaded chunk");
         charge.projectile().set_owner(Some(&pig));
+        assert!(charge.projectile().may_break(world, pos));
 
+        assert!(world.set_game_rule(&MOB_GRIEFING, false));
         assert!(!charge.projectile().may_break(world, pos));
     }
 

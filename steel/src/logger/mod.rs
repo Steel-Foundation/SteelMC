@@ -186,6 +186,12 @@ impl CommandLogger {
             return (lvl, data);
         }
 
+        // The input line is gone once the logger stops, so don't draw it again
+        if self.cancel_token.is_cancelled() {
+            let _ = input.out.flush();
+            return (lvl, data);
+        }
+
         input.completion.consume_reserved_rows(consumed_rows);
 
         let pos = input.out.pos;

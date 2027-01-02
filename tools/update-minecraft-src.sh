@@ -3,22 +3,25 @@
 # Regenerates minecraft-src/ with GitCraft, decompiling the Minecraft version
 # targeted by the "+mc" suffix in Cargo.toml.
 #
-# By default only the targeted version is decompiled. Pass --min-version to also
-# include every stable version from that one up to the target, e.g. to diff
-# vanilla changes across an update.
+# By default only Java sources for the targeted version are decompiled. Pass
+# --min-version to also include every stable version from that one up to the
+# target (e.g. to diff vanilla changes across an update), and --with-assets to
+# also include assets, datapack data, and datagen reports.
 #
-# Usage: tools/update-minecraft-src.sh [--min-version <version>]
+# Usage: tools/update-minecraft-src.sh [--min-version <version>] [--with-assets]
 set -euo pipefail
 
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 usage() {
-    echo "Usage: $0 [--min-version <version>]" >&2
+    echo "Usage: $0 [--min-version <version>] [--with-assets]" >&2
     echo "  --min-version <version>  Oldest version to decompile (default: the Cargo.toml target)" >&2
+    echo "  --with-assets            Also include assets, datapack data, and datagen reports" >&2
 }
 
 max_version="$(target_minecraft_version)"
 min_version="$max_version"
+with_assets=false
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -29,6 +32,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --min-version=*)
             min_version="${1#*=}"
+            shift
+            ;;
+        --with-assets)
+            with_assets=true
             shift
             ;;
         -h|--help)
@@ -81,6 +88,13 @@ GITCRAFT_ARGS=(
     "--max-version=$max_version"
     "--refresh-min-version=$min_version"
 )
+if [[ "$with_assets" == false ]]; then
+    GITCRAFT_ARGS+=(
+        "--no-assets"
+        "--no-datapack"
+        "--no-datagen-report"
+    )
+fi
 ./gradlew run --args="${GITCRAFT_ARGS[*]}"
 
 echo "Done! minecraft-src has been updated to Minecraft $max_version."

@@ -9,7 +9,7 @@ use super::*;
 use crate::config::{DomainConfig, StorageSelection, WorldEntryConfig};
 use crate::level_data::LevelData;
 use crate::server::world_tick_workers::WorldTickWorkers;
-use crate::test_support::{TestEntity, test_domain};
+use crate::test_support::{TestEntity, save_and_close_world, test_domain};
 use crate::world::tick_scheduler::TickPriority;
 
 #[test]
@@ -223,7 +223,7 @@ fn game_time_startup_and_chunk_reload_use_the_configured_primary() {
                 config
             };
             let start = async || {
-                Server::new(
+                Server::new_with_access_control(
                     Arc::clone(runtime),
                     CancellationToken::new(),
                     config(),
@@ -232,6 +232,8 @@ fn game_time_startup_and_chunk_reload_use_the_configured_primary() {
                         PermissionGroupsConfig::default(),
                         PermissionCollectionsConfig::default(),
                     ),
+                    AccessControl::in_dir(root.join("config")),
+                    "test",
                 )
                 .await
                 .expect("startup")
@@ -253,9 +255,8 @@ fn game_time_startup_and_chunk_reload_use_the_configured_primary() {
                 server.worlds.advance_domain_game_times();
             }
             stop_game_time_test_worlds(&server).await;
-            let mut saved_chunks = 0;
             for world in server.worlds.values() {
-                world.cleanup(&mut saved_chunks).await;
+                save_and_close_world(world).await;
             }
             server.cancel_token.cancel();
             drop(server);
@@ -357,7 +358,7 @@ fn next_simulation_gate(server: &Server) -> bool {
 
 async fn stop_game_time_test_worlds(server: &Server) {
     for world in server.worlds.values() {
-        world.chunk_map.stop_generation_refill_loop();
+        world.chunk_map.stop_generation_scheduler();
         world.chunk_map.task_tracker.close();
         world.chunk_map.task_tracker.wait().await;
     }
@@ -419,7 +420,7 @@ fn game_time_rejects_ephemeral_primary_before_touching_derived_save() {
             let mut config = RuntimeConfig::clone(&test_runtime_config());
             config.services_server = Some(UNROUTABLE_SERVICES.to_owned());
             let cancel = CancellationToken::new();
-            let result = Server::new(
+            let result = Server::new_with_access_control(
                 Arc::clone(runtime),
                 cancel.clone(),
                 config,
@@ -428,6 +429,8 @@ fn game_time_rejects_ephemeral_primary_before_touching_derived_save() {
                     PermissionGroupsConfig::default(),
                     PermissionCollectionsConfig::default(),
                 ),
+                AccessControl::in_dir(root.join("config")),
+                "test",
             )
             .await;
             cancel.cancel();

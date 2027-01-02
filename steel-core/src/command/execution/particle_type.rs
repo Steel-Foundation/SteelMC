@@ -1,5 +1,4 @@
 use simdnbt::owned::NbtCompound;
-use text_components::TextComponent;
 
 use steel_registry::particle_type::ParticleData;
 use steel_registry::{REGISTRY, RegistryExt as _};
@@ -32,24 +31,12 @@ fn parse_particle_inner(reader: &mut StringReader<'_>) -> Result<ParticleData, C
     };
 
     let nbt = if reader.peek() == Some('{') {
-        parse_compound_tag(reader)
-            .map_err(|error| invalid_particle_options(reader, error.message_component()))?
+        parse_compound_tag(reader)?
     } else {
         NbtCompound::new()
     };
 
-    particle_type
-        .parse_nbt(&nbt)
-        .map_err(|error| invalid_particle_options(reader, error))
-}
-
-fn invalid_particle_options(
-    reader: &StringReader<'_>,
-    reason: impl Into<TextComponent>,
-) -> CommandSyntaxError {
-    reader.error(CommandSyntaxErrorKind::Dynamic(Box::new(
-        PARTICLE_INVALID_OPTIONS
-            .message([reason.into()])
-            .component(),
-    )))
+    particle_type.parse_nbt(&nbt).map_err(|reason| {
+        CommandSyntaxError::dynamic(PARTICLE_INVALID_OPTIONS.message([reason]).component())
+    })
 }

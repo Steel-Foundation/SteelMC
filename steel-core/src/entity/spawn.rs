@@ -538,6 +538,7 @@ mod tests {
     use steel_utils::types::Difficulty;
 
     use super::{AgeableMobGroupData, apply_item_stack_components};
+    use crate::bootstrap::init_globals;
     use crate::entity::ageable::BABY_START_AGE;
     use crate::entity::entities::{ChickenEntity, CowEntity, SheepEntity};
     use crate::entity::prelude::*;
@@ -711,7 +712,7 @@ mod tests {
 
     #[test]
     fn item_entity_data_overrides_living_state_and_keeps_the_rest() {
-        init_vanilla_registry();
+        init_globals();
 
         let chicken = ChickenEntity::new(&vanilla_entities::CHICKEN, 1, DVec3::ZERO, Weak::new());
         let entity: SharedEntity = Arc::<ChickenEntity>::clone(&chicken);

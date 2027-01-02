@@ -2,7 +2,10 @@
 //!
 //! Opens a 27-slot container menu when right-clicked.
 
-use std::sync::{Arc, Weak};
+use std::{
+    slice,
+    sync::{Arc, Weak},
+};
 
 use smallvec::smallvec;
 
@@ -99,27 +102,32 @@ impl BlockBehavior for BarrelBlock {
         };
 
         let inventory = Arc::clone(&player.inventory);
-        player.open_loot_container_menu(vec![Arc::clone(&block_entity)], move |player| {
-            if !block_entity
-                .downcast_ref::<BarrelBlockEntity>()
-                .is_some_and(|barrel| barrel.can_open(player))
-            {
-                return;
-            }
-            player.open_menu(title, move |context| {
-                block_chest(
-                    inventory,
-                    context.container_id,
-                    smallvec![block_entity],
-                    smallvec![container_ref],
-                    BARREL_SLOTS,
-                )
-            });
+        if !player.unpack_container_loot(slice::from_ref(&block_entity)) {
+            return InteractionResult::Success;
+        }
+        player.open_menu(title, move |context| {
+            block_chest(
+                inventory,
+                context.container_id,
+                smallvec![block_entity],
+                smallvec![container_ref],
+                BARREL_SLOTS,
+            )
         });
 
         // TODO: Anger nearby piglins (PiglinAi.angerNearbyPiglins)
 
         InteractionResult::Success
+    }
+
+    fn affect_neighbors_after_removal(
+        &self,
+        state: BlockStateId,
+        world: &Arc<World>,
+        pos: BlockPos,
+        _moved_by_piston: bool,
+    ) {
+        world.update_neighbor_for_output_signal(pos, state.get_block());
     }
 
     fn new_block_entity(
