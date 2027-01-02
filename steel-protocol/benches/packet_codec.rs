@@ -51,7 +51,7 @@ fn bench_stream_encryptor_write_all(c: &mut Criterion) {
 /// concurrent reader task drains the socket so writes never block.
 fn bench_tcp_socket_write_pattern(c: &mut Criterion) {
     let mut group = c.benchmark_group("tcp_socket_write_pattern");
-    let key = [0x42u8; 16];
+    let shared_secret = [0x42u8; 16];
     let rt = Builder::new_current_thread()
         .enable_all()
         .build()
@@ -78,7 +78,7 @@ fn bench_tcp_socket_write_pattern(c: &mut Criterion) {
                 }
             });
             let mut writer = TCPNetworkEncoder::new(BufWriter::new(client));
-            writer.set_encryption(&key, &key);
+            writer.set_encryption(&shared_secret, &shared_secret);
             writer
         })));
 

@@ -137,6 +137,11 @@ every line they submit. Fully autonomous pull requests are not accepted.
 For an easy entry into SteelMC as a new contributor, you can check out issues with the tag `good first issue`, or our [tracker](https://steelmc.dev/tracker/) of unimplemented content,
 which is always a good first start.
 
+> [!IMPORTANT]
+> Pull requests are reviewed by an AI bot, [Greptile](https://www.greptile.com/), as soon as they are opened.
+> This does not replace human review: every pull request is still reviewed by two humans.
+> If you would rather not have an AI review, tick **Skip Greptile review** in the pull request template before opening yours.
+
 ## Community
 
 The [SteelMC Discord](https://steelmc.dev/discord) is where we discuss designs,

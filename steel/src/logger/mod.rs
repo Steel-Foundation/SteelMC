@@ -5,11 +5,11 @@ use std::{
     time::{self, Instant},
 };
 
-use chrono::Utc;
 use crossterm::{
     style::{Color::DarkGrey, ResetColor, SetForegroundColor},
     terminal::{self, Clear, ClearType, disable_raw_mode},
 };
+use jiff::Timestamp;
 use tokio::{sync::mpsc, task, time::timeout};
 use tokio_util::sync::CancellationToken;
 use tracing::Subscriber;
@@ -230,10 +230,7 @@ impl CommandLogger {
 
     fn format_time(&self) -> String {
         match self.log_config.as_ref().map(|l| &l.time) {
-            Some(LogTimeFormat::Date) => {
-                let time: chrono::DateTime<Utc> = time::SystemTime::now().into();
-                format!("{} ", time.format("%T:%3f"))
-            }
+            Some(LogTimeFormat::Date) => Timestamp::now().strftime("%T:%3f ").to_string(),
             Some(LogTimeFormat::Uptime) => {
                 let elapsed = self.start_time.elapsed();
                 format!("{:>6.2}s ", elapsed.as_secs_f64())

@@ -421,8 +421,6 @@ fn carried_exploration_map_stays_blank_until_its_search_ends() {
 fn open_menu_refreshes_completed_exploration_maps() {
     use std::slice;
 
-    use smallvec::smallvec;
-
     use crate::{
         block_entity::entities::CHEST_SLOTS,
         inventory::{lock::ContainerLockGuard, menu::kinds::block_chest},
@@ -473,8 +471,8 @@ fn open_menu_refreshes_completed_exploration_maps() {
     let mut menu = block_chest(
         Arc::clone(&player.inventory),
         1,
-        smallvec![Arc::clone(&chest_entity)],
-        smallvec![chest_ref.clone()],
+        SmallVec::from([Arc::clone(&chest_entity)]),
+        SmallVec::from([chest_ref.clone()]),
         CHEST_SLOTS,
     );
     *menu.behavior_mut().carried_mut() = stack;
@@ -526,8 +524,6 @@ fn open_menu_refreshes_completed_exploration_maps() {
 #[test]
 fn failed_search_notifies_the_viewer_and_clears_its_origin_chest_slot() {
     use std::{mem, slice, sync::Weak};
-
-    use smallvec::smallvec;
 
     use steel_registry::packets::play::C_SET_ACTION_BAR_TEXT;
     use steel_utils::{codec::VarInt, locks::SyncMutex, serial::ReadFrom};
@@ -585,8 +581,8 @@ fn failed_search_notifies_the_viewer_and_clears_its_origin_chest_slot() {
     let mut menu = block_chest(
         Arc::clone(&player.inventory),
         1,
-        smallvec![Arc::clone(&chest_entity)],
-        smallvec![chest_ref.clone()],
+        SmallVec::from([Arc::clone(&chest_entity)]),
+        SmallVec::from([chest_ref.clone()]),
         CHEST_SLOTS,
     );
     let packet_ids = || {

@@ -760,8 +760,7 @@ impl<'a> WorldGenRegion<'a> {
         (max_x, max_z): (i32, i32),
         min_height: i32,
     ) -> bool {
-        let mut probed: SmallVec<[ProbedHeightChunk; INLINE_PROBED_HEIGHT_CHUNKS]> =
-            SmallVec::new();
+        let mut probed: SmallVec<ProbedHeightChunk, INLINE_PROBED_HEIGHT_CHUNKS> = SmallVec::new();
 
         for x in min_x..=max_x {
             for z in min_z..=max_z {

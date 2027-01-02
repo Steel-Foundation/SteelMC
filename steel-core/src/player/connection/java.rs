@@ -40,7 +40,10 @@ use steel_utils::text::DisplayResolutor;
 use steel_utils::translations;
 
 use crate::command::handle_client_request;
-use crate::player::connection::{NetworkConnection, OUTBOUND_BATCH_SIZE, write_outbound_batch};
+use crate::player::connection::{
+    NetworkConnection, OUTBOUND_BATCH_SIZE, OUTBOUND_WRITE_TIMEOUT, WriteTimeout,
+    write_outbound_batch,
+};
 use crate::player::{Player, PlayerSession};
 use crate::server::Server;
 
@@ -52,7 +55,7 @@ pub type JavaTransportWrite = Box<dyn AsyncWrite + Send + Unpin>;
 pub type JavaNetworkReader = TCPNetworkDecoder<BufReader<JavaTransportRead>>;
 /// Shared Java socket writer.
 pub type JavaNetworkWriter =
-    Arc<AsyncMutex<Option<TCPNetworkEncoder<BufWriter<JavaTransportWrite>>>>>;
+    Arc<AsyncMutex<Option<TCPNetworkEncoder<BufWriter<WriteTimeout<JavaTransportWrite>>>>>>;
 
 /// Play queue budget per connection, excluding the batch being written.
 const MAX_OUTBOUND_QUEUED_BYTES: usize = 64 * 1024 * 1024;
@@ -494,6 +497,16 @@ pub struct JavaConnection {
 }
 
 impl JavaConnection {
+    /// builds the shared packet writer used from handshake through play
+    #[must_use]
+    pub fn new_network_writer(transport: JavaTransportWrite) -> JavaNetworkWriter {
+        let transport = WriteTimeout::new(transport, OUTBOUND_WRITE_TIMEOUT);
+
+        Arc::new(AsyncMutex::new(Some(TCPNetworkEncoder::new(
+            BufWriter::new(transport),
+        ))))
+    }
+
     /// Creates a new `JavaConnection`.
     pub const fn new(
         outgoing_packets: UnboundedSender<OutboundPacket>,
@@ -1029,7 +1042,10 @@ impl JavaConnection {
 
                     self.release_dequeued_bytes(&batch);
 
-                    let has_disconnect = batch.iter().any(OutboundPacket::is_disconnect);
+                    if batch.iter().any(OutboundPacket::is_disconnect) {
+                        self.close();
+                        break Self::take_queued_disconnect(&mut batch, &mut sender_recv);
+                    }
                     let result = select! {
                         biased;
                         () = self.wait_for_close() => {
@@ -1037,25 +1053,12 @@ impl JavaConnection {
                         }
                         result = write_outbound_batch(&self.network_writer, &mut batch) => result,
                     };
-                    match result {
-                        Ok(close_after_write) => {
-                            if close_after_write {
-                                self.close();
-                                break Self::take_queued_disconnect(&mut batch, &mut sender_recv);
-                            }
-                        }
-                        Err(err) => {
-                            if has_disconnect {
-                                log::warn!(
-                                    "Failed to send disconnect packet to client {}: {err}",
-                                    self.id
-                                );
-                            } else {
-                                log::warn!("Failed to send packet to client {}: {err}", self.id);
-                            }
-                            self.close();
-                            break None;
-                        }
+
+                    if let Err(err) = result {
+                        log::warn!("Failed to send packet to client {}: {err}", self.id);
+                        self.close();
+
+                        break None;
                     }
                 }
             }
@@ -1792,10 +1795,7 @@ mod tests {
     #[tokio::test]
     async fn sender_writes_packets_through_a_boxed_transport() {
         let (server_end, mut client_end) = duplex(1024);
-        let transport: JavaTransportWrite = Box::new(server_end);
-        let network_writer: JavaNetworkWriter = Arc::new(AsyncMutex::new(Some(
-            TCPNetworkEncoder::new(BufWriter::new(transport)),
-        )));
+        let network_writer = JavaConnection::new_network_writer(Box::new(server_end));
         let (outgoing_packets, outgoing_receiver) = mpsc::unbounded_channel();
         let cancel_token = CancellationToken::new();
         let connection = Arc::new(JavaConnection::new(
@@ -1835,10 +1835,7 @@ mod tests {
     #[tokio::test]
     async fn closing_cancels_a_blocked_batch_and_discards_the_encoder() {
         let (server_end, mut client_end) = duplex(1);
-        let transport: JavaTransportWrite = Box::new(server_end);
-        let network_writer: JavaNetworkWriter = Arc::new(AsyncMutex::new(Some(
-            TCPNetworkEncoder::new(BufWriter::new(transport)),
-        )));
+        let network_writer = JavaConnection::new_network_writer(Box::new(server_end));
         let (outgoing_packets, outgoing_receiver) = mpsc::unbounded_channel();
         let connection = JavaConnection::new(
             outgoing_packets,
