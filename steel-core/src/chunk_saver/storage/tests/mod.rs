@@ -13,7 +13,6 @@ use steel_worldgen::structure::StructureReferenceSet;
 
 use super::*;
 use crate::bootstrap::init_globals;
-use crate::entity::DEFAULT_MAX_AIR_SUPPLY;
 use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
 
 fn test_structure_piece() -> StructurePiece {

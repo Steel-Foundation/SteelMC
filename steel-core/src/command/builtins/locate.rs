@@ -10,14 +10,14 @@ use text_components::{
 };
 use tokio::{sync::oneshot, task::JoinHandle};
 
-use steel_registry::poi::PoiTypeRef;
+use steel_registry::{REGISTRY, poi::PoiTypeRef};
 use steel_utils::{BlockPos, Identifier, translations};
 
 use crate::command::{
     brigadier::{CommandNodeBuilder, CommandSyntaxError},
     execution::{
         BiomeOrTag, CommandResultSuspension, CommandResultSuspensionPoll, CommandSource, PoiOrTag,
-        SteelArgumentType, SteelCommandContext, SteelCommandRuntime, StructureOrTagKey, argument,
+        SteelArgumentType, SteelCommandContext, SteelCommandRuntime, StructureOrTag, argument,
         literal,
     },
     registration::CommandRegistration,
@@ -31,7 +31,7 @@ use crate::{
     world::World,
     worldgen::{
         generator::ChunkGenerator,
-        structure::{StructureLocateCandidate, StructureLocatePlan, squared_distance},
+        structure::{StructureLocateCandidate, StructureLocatePlan},
     },
 };
 
@@ -49,7 +49,7 @@ fn command() -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> {
     literal("locate")
         .then(
             literal("structure").then(
-                argument("structure", SteelArgumentType::structure_or_tag_key())
+                argument("structure", SteelArgumentType::structure_or_tag())
                     .executes_suspended(start_structure_search),
             ),
         )
@@ -77,14 +77,14 @@ fn locate_biome(context: &SteelCommandContext<CommandSource>) -> Result<i32, Com
             MAX_BIOME_SEARCH_RADIUS,
             BIOME_SAMPLE_RESOLUTION_HORIZONTAL,
             BIOME_SAMPLE_RESOLUTION_VERTICAL,
-            &|biome| query.matches(biome),
+            &|biome| query.matches(&REGISTRY.biomes, biome),
         );
     let Some((pos, biome)) = nearest else {
         return Err(biome_not_found(query));
     };
 
     let distance = distance_3d(origin, pos);
-    let found_name = query.found_name(biome);
+    let found_name = query.found_name(&biome.key);
     context.source().send_success(
         &locate_success_component(
             &translations::COMMANDS_LOCATE_BIOME_SUCCESS,
@@ -117,7 +117,7 @@ fn start_poi_search(
     let task = tokio::spawn(async move {
         let result = task_world
             .find_closest_poi(
-                |poi_type| task_query.matches(poi_type),
+                |poi_type| task_query.matches(&REGISTRY.poi_types, poi_type),
                 origin,
                 POI_SEARCH_RADIUS,
                 OccupationStatus::Any,
@@ -175,7 +175,7 @@ impl CommandResultSuspension for LocatePoiSearch {
         };
 
         let distance = horizontal_distance(self.origin, pos);
-        let found_name = self.query.found_name(poi_type);
+        let found_name = self.query.found_name(&poi_type.key);
         self.source.send_success(
             &locate_success_component(
                 &translations::COMMANDS_LOCATE_POI_SUCCESS,
@@ -204,14 +204,8 @@ impl CommandResultSuspension for LocatePoiSearch {
 fn start_structure_search(
     context: &SteelCommandContext<CommandSource>,
 ) -> Result<LocateStructureSearch, CommandSyntaxError> {
-    let query = context.structure_or_tag_key("structure")?;
-    let Some(structures) = query.resolve() else {
-        return Err(invalid_structure(query));
-    };
-    if structures.is_empty() {
-        return Err(structure_not_found(query));
-    }
-
+    let query = context.structure_or_tag("structure")?;
+    let structures = query.resolve(&REGISTRY.structures);
     let world = context.source().world();
     let Some(structure_generator) = world
         .chunk_map
@@ -263,7 +257,7 @@ struct LocatedStructure {
 struct LocateStructureSearch {
     source: CommandSource,
     world: Arc<World>,
-    query: StructureOrTagKey,
+    query: StructureOrTag,
     plan: StructureLocatePlan,
     origin: BlockPos,
     phase: LocatePhase,
@@ -380,7 +374,7 @@ impl LocateStructureSearch {
                 .map(|found_structure| LocatedStructure {
                     candidate,
                     found_structure,
-                    distance_sqr: squared_distance(candidate.locate_pos, self.origin),
+                    distance_sqr: candidate.locate_pos.squared_distance(self.origin),
                 })
         })
     }
@@ -409,7 +403,7 @@ impl LocateStructureSearch {
             let located = LocatedStructure {
                 candidate: *candidate,
                 found_structure,
-                distance_sqr: squared_distance(candidate.locate_pos, self.origin),
+                distance_sqr: candidate.locate_pos.squared_distance(self.origin),
             };
             if best
                 .as_ref()
@@ -489,15 +483,7 @@ enum PendingRequest {
     Cancelled,
 }
 
-fn invalid_structure(query: &StructureOrTagKey) -> CommandSyntaxError {
-    CommandSyntaxError::dynamic(
-        translations::COMMANDS_LOCATE_STRUCTURE_INVALID
-            .message([TextComponent::from(query.as_printable())])
-            .component(),
-    )
-}
-
-fn structure_not_found(query: &StructureOrTagKey) -> CommandSyntaxError {
+fn structure_not_found(query: &StructureOrTag) -> CommandSyntaxError {
     CommandSyntaxError::dynamic(
         translations::COMMANDS_LOCATE_STRUCTURE_NOT_FOUND
             .message([TextComponent::from(query.as_printable())])
@@ -529,10 +515,7 @@ fn horizontal_distance(a: BlockPos, b: BlockPos) -> i32 {
 }
 
 fn distance_3d(a: BlockPos, b: BlockPos) -> i32 {
-    let dx = f64::from(b.0.x) - f64::from(a.0.x);
-    let dy = f64::from(b.0.y) - f64::from(a.0.y);
-    let dz = f64::from(b.0.z) - f64::from(a.0.z);
-    let squared = dx * dx + dy * dy + dz * dz;
+    let squared = a.squared_distance(b);
     // Vanilla narrows the squared distance to f32 before the square root.
     (f64::from(squared as f32).sqrt() as f32).floor() as i32
 }
@@ -625,7 +608,7 @@ mod tests {
             dispatcher
                 .node(structure_target)
                 .and_then(|node| node.argument_type()),
-            Some(&SteelArgumentType::structure_or_tag_key())
+            Some(&SteelArgumentType::structure_or_tag())
         );
         assert_eq!(
             dispatcher

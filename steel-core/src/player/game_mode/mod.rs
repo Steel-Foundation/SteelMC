@@ -12,8 +12,8 @@ use text_components::translation::TranslatedMessage;
 use steel_math::wrap_degrees;
 use steel_protocol::packets::game::{
     CBlockChangedAck, CBlockUpdate, CChangeDifficulty, CGameEvent, COpenSignEditor,
-    CPlayerInfoUpdate, CSetCamera, CSetEntityMotion, CSetHeldSlot, GameEventType, PlayerAction,
-    SAttack, SInteract, SPickItemFromBlock, SPlayerAction, SSignUpdate, SSpectatorAction, SUseItem,
+    CPlayerInfoUpdate, CSetCamera, CSetEntityMotion, GameEventType, PlayerAction, SAttack,
+    SInteract, SPickItemFromBlock, SPlayerAction, SSignUpdate, SSpectatorAction, SUseItem,
     SUseItemOn,
 };
 use steel_registry::blocks::block_state_ext::BlockStateExt;
@@ -45,7 +45,6 @@ use crate::entity::{Entity, SharedEntity};
 use crate::physics::collision::{CollisionWorld, WorldCollisionProvider};
 use crate::physics::shapes;
 use crate::player::Player;
-use crate::player::player_inventory::PlayerInventory;
 use crate::world::{ClipBlockShape, ClipFluid, World};
 
 pub(crate) mod adventure_mode;
@@ -54,6 +53,7 @@ mod block_interaction;
 mod entity_interaction;
 mod item_interaction;
 mod kinetic_attack;
+mod pick_item;
 mod player_methods;
 mod raycast;
 mod swing;

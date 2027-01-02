@@ -18,7 +18,7 @@ use text_components::{
     TextComponent, content::Resolvable, custom::CustomData, resolving::TextResolutor,
 };
 use tokio::{
-    io::{BufReader, BufWriter},
+    io::BufReader,
     net::TcpStream,
     select,
     sync::{
@@ -34,19 +34,23 @@ use uuid::Uuid;
 use steel_core::player::{
     ClientInformation, PlayerConnection,
     connection::{
-        JavaNetworkReader, JavaNetworkWriter, JavaTransportRead, JavaTransportWrite, OutboundPacket,
+        JavaConnection, JavaNetworkReader, JavaNetworkWriter, JavaTransportRead,
+        JavaTransportWrite, OUTBOUND_BATCH_SIZE, OutboundPacket, write_outbound_batch,
     },
 };
 use steel_core::{config::ProxyConfig, server::Server};
+use steel_crypto::session::StreamKey;
 use steel_protocol::{
     packet_reader::TCPNetworkDecoder,
-    packet_traits::{ClientPacket, CompressionInfo, EncodedPacket, ServerPacket},
-    packet_writer::TCPNetworkEncoder,
+    packet_traits::{
+        ClientPacket, CompressionInfo, EncodedPacket, ServerPacket, ensure_fully_read,
+    },
     packets::{
         common::{CDisconnect, SClientInformation, SCustomPayload, SPingRequest},
-        config::SSelectKnownPacks,
+        config::{SFinishConfiguration, SSelectKnownPacks},
         handshake::{ClientIntent, MAX_HOST_LENGTH, SClientIntention},
-        login::{CLoginDisconnect, SCustomQueryAnswer, SHello, SKey},
+        login::{CLoginDisconnect, SCustomQueryAnswer, SHello, SKey, SLoginAcknowledged},
+        status::SStatusRequest,
     },
     utils::{ConnectionProtocol, PacketError, RawPacket},
 };
@@ -62,6 +66,7 @@ use steel_utils::{
 use crate::{
     forwarding::{PlayerInfoForwarder, builtin_forwarder},
     pre_play_state::{PacketSequenceError, PrePlayPacket, PrePlayState},
+    read_timeout::LastRead,
 };
 
 const MAX_TICKS_BEFORE_LOGIN: u64 = 600;
@@ -131,7 +136,7 @@ where
 #[derive(Clone)]
 pub enum ConnectionUpdate {
     /// Enable encryption on the connection.
-    EnableEncryption([u8; 16]),
+    EnableEncryption(StreamKey),
     /// Upgrade the connection to the play state.
     Upgrade(Arc<PlayerConnection>),
 }
@@ -180,7 +185,7 @@ impl ServerConnectionSession {
 
 #[derive(Default)]
 pub(crate) struct ConnectionAction {
-    reader_encryption: Option<[u8; 16]>,
+    reader_encryption: Option<StreamKey>,
     reader_compression: Option<CompressionInfo>,
     upgrade: Option<Arc<PlayerConnection>>,
 }
@@ -210,7 +215,7 @@ impl ConnectionAction {
         }
     }
 
-    pub(crate) const fn with_reader_encryption(mut self, key: [u8; 16]) -> Self {
+    pub(crate) const fn with_reader_encryption(mut self, key: StreamKey) -> Self {
         self.reader_encryption = Some(key);
         self
     }
@@ -243,16 +248,20 @@ pub struct JavaTcpClient {
     pub server: Arc<Server>,
     /// The session id state for the active server connection listener
     pub connection_session: Arc<ServerConnectionSession>,
-    /// The challenge sent to the client during login.
-    pub challenge: AtomicCell<[u8; 4]>,
 
     /// Channel for broadcasting connection state updates.
     pub connection_updates: Sender<ConnectionUpdate>,
     /// Notification for when connection updates are processed.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "single-producer permit ack without a shared state predicate"
+    )]
     pub connection_updated: Arc<Notify>,
 
     pub(crate) pre_play_state: SyncMutex<PrePlayState>,
     pub(crate) login_deadline: AtomicCell<Option<LoginDeadline>>,
+    last_read: LastRead,
+    status_requested: AtomicCell<bool>,
     task_tracker: TaskTracker,
 }
 
@@ -304,6 +313,7 @@ impl JavaTcpClient {
     ) -> (Self, UnboundedReceiver<OutboundPacket>, JavaNetworkReader) {
         let (outgoing_queue, recv) = mpsc::unbounded_channel();
         let (connection_updates, _) = broadcast::channel(128);
+        let (last_read, read) = LastRead::track(read);
 
         let client = Self {
             id,
@@ -313,17 +323,20 @@ impl JavaTcpClient {
             cancel_token,
 
             outgoing_queue,
-            network_writer: Arc::new(AsyncMutex::new(Some(TCPNetworkEncoder::new(
-                BufWriter::new(write),
-            )))),
+            network_writer: JavaConnection::new_network_writer(write),
             compression: Arc::new(AtomicCell::new(None)),
             server,
             connection_session,
-            challenge: AtomicCell::new([0; 4]),
             connection_updates,
+            #[expect(
+                clippy::disallowed_types,
+                reason = "single-producer permit ack without a shared state predicate"
+            )]
             connection_updated: Arc::new(Notify::new()),
             pre_play_state: SyncMutex::new(PrePlayState::new()),
             login_deadline: AtomicCell::new(None),
+            last_read,
+            status_requested: AtomicCell::new(false),
             task_tracker,
         };
 
@@ -429,44 +442,48 @@ impl JavaTcpClient {
 
         self.task_tracker.spawn(async move {
             let mut connection = None;
+            let mut batch = Vec::with_capacity(OUTBOUND_BATCH_SIZE);
             loop {
                 select! {
                     biased;
                     () = cancel_token.cancelled() => {
-                        Self::write_queued_disconnect(&network_writer, &mut sender_recv, id).await;
+                        Self::write_queued_disconnect(&network_writer, &mut batch, &mut sender_recv, id).await;
                         break;
                     }
-                    outbound = sender_recv.recv() => {
-                        if let Some(outbound) = outbound {
-                            let (packet, close_after_write) = match outbound {
-                                OutboundPacket::Packet(packet) => (packet, false),
-                                OutboundPacket::Disconnect(packet) => (packet, true),
-                            };
+                    received = sender_recv.recv_many(&mut batch, OUTBOUND_BATCH_SIZE) => {
+                        if received == 0 {
+                            cancel_token.cancel();
+                            continue;
+                        }
 
-                            if close_after_write {
-                                if let Err(err) = Self::write_network_packet(&network_writer, &packet).await {
-                                    log::warn!("Failed to send disconnect packet to client {id}: {err}");
-                                }
-                                cancel_token.cancel();
+                        let has_disconnect = batch
+                            .iter()
+                            .any(|outbound| matches!(outbound, OutboundPacket::Disconnect(_)));
+                        let result = select! {
+                            biased;
+                            () = cancel_token.cancelled() => {
+                                Self::write_queued_disconnect(&network_writer, &mut batch, &mut sender_recv, id).await;
                                 break;
                             }
-
-                            let write_result = Self::write_network_packet(&network_writer, &packet);
-                            select! {
-                                biased;
-                                () = cancel_token.cancelled() => {
-                                    Self::write_queued_disconnect(&network_writer, &mut sender_recv, id).await;
+                            result = write_outbound_batch(&network_writer, &mut batch) => result,
+                        };
+                        match result {
+                            Ok(close_after_write) => {
+                                if close_after_write {
+                                    cancel_token.cancel();
                                     break;
-                                },
-                                result = write_result => {
-                                    if let Err(err) = result {
-                                        log::warn!("Failed to send packet to client {id}: {err}");
-                                        cancel_token.cancel();
-                                    }
                                 }
                             }
-                        } else {
-                            cancel_token.cancel();
+                            Err(err) => {
+                                if has_disconnect {
+                                    log::warn!(
+                                        "Failed to send disconnect packet to client {id}: {err}"
+                                    );
+                                } else {
+                                    log::warn!("Failed to send packet to client {id}: {err}");
+                                }
+                                cancel_token.cancel();
+                            }
                         }
                     }
                     connection_update = connection_updates_recv.recv() => {
@@ -479,7 +496,7 @@ impl JavaTcpClient {
                                             cancel_token.cancel();
                                             continue;
                                         };
-                                        writer.set_encryption(&key);
+                                        writer.set_encryption(&key.key, &key.iv);
                                         connection_updated.notify_one();
                                     },
                                     ConnectionUpdate::Upgrade(upgrade) => {
@@ -519,13 +536,19 @@ impl JavaTcpClient {
 
     async fn write_queued_disconnect(
         network_writer: &JavaNetworkWriter,
+        batch: &mut Vec<OutboundPacket>,
         sender_recv: &mut UnboundedReceiver<OutboundPacket>,
         id: u64,
     ) {
         let mut disconnect_packet = None;
+        for outbound in batch.drain(..) {
+            if let OutboundPacket::Disconnect(packet) = outbound {
+                disconnect_packet = Some(packet);
+            }
+        }
         loop {
             match sender_recv.try_recv() {
-                Ok(OutboundPacket::Packet(_)) => {}
+                Ok(OutboundPacket::Packet(_) | OutboundPacket::Bundle(_)) => {}
                 Ok(OutboundPacket::Disconnect(packet)) => disconnect_packet = Some(packet),
                 Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
             }
@@ -551,25 +574,9 @@ impl JavaTcpClient {
         self.task_tracker.spawn(async move {
             let mut connection = None;
             loop {
-                let incoming_event = if self_clone.login_deadline_expired() {
-                    LoginOperationResult::TimedOut
-                } else {
-                    let incoming_event = async {
-                        select! {
-                            packet = reader.get_raw_packet() => IncomingEvent::Packet(packet),
-                            connection_update = connection_updates_recv.recv() => {
-                                IncomingEvent::ConnectionUpdate(connection_update)
-                            }
-                        }
-                    };
-                    await_login_operation(
-                        &cancel_token,
-                        &self_clone.login_deadline,
-                        incoming_event,
-                        self_clone.wait_for_login_deadline(),
-                    )
-                    .await
-                };
+                let incoming_event = self_clone
+                    .next_incoming_event(&mut reader, &mut connection_updates_recv)
+                    .await;
 
                 match incoming_event {
                     LoginOperationResult::Completed(IncomingEvent::Packet(Ok(packet))) => {
@@ -580,7 +587,7 @@ impl JavaTcpClient {
                                     break;
                                 }
                                 if let Some(key) = action.reader_encryption {
-                                    reader.set_encryption(&key);
+                                    reader.set_encryption(&key.key, &key.iv);
                                 }
                                 if let Some(compression) = action.reader_compression {
                                     reader.set_compression(compression.threshold);
@@ -636,6 +643,8 @@ impl JavaTcpClient {
             drop(connection_updates_recv);
 
             if let Some(connection) = connection {
+                self_clone.last_read.stop_tracking();
+
                 let server = Arc::clone(&self_clone.server);
                 drop(self_clone);
 
@@ -645,6 +654,50 @@ impl JavaTcpClient {
                 }
             }
         });
+    }
+
+    async fn wait_for_read_timeout(&self) {
+        // TODO: Cover configuration once it sends keep-alives; until then a vanilla
+        // client may stay silent there for longer than the timeout.
+        if self.protocol.load() == ConnectionProtocol::Config {
+            pending::<()>().await;
+        }
+        self.last_read.timed_out().await;
+    }
+
+    async fn next_incoming_event(
+        &self,
+        reader: &mut JavaNetworkReader,
+        connection_updates_recv: &mut broadcast::Receiver<ConnectionUpdate>,
+    ) -> LoginOperationResult<IncomingEvent> {
+        if self.login_deadline_expired() {
+            return LoginOperationResult::TimedOut;
+        }
+
+        let incoming_event = async {
+            select! {
+                packet = reader.get_raw_packet() => IncomingEvent::Packet(packet),
+                connection_update = connection_updates_recv.recv() => {
+                    IncomingEvent::ConnectionUpdate(connection_update)
+                }
+            }
+        };
+        let login_operation = await_login_operation(
+            &self.cancel_token,
+            &self.login_deadline,
+            incoming_event,
+            self.wait_for_login_deadline(),
+        );
+        select! {
+            // Polled first so that bytes already waiting restart the timeout.
+            biased;
+            result = login_operation => result,
+            () = self.wait_for_read_timeout() => {
+                log::debug!("Client {} timed out", self.id);
+                self.close();
+                LoginOperationResult::Cancelled
+            }
+        }
     }
 
     fn login_deadline_expired(&self) -> bool {
@@ -730,6 +783,7 @@ impl JavaTcpClient {
                     forwarder.max_handshake_host_length()
                 });
                 let packet = SClientIntention::read_with_host_length(data, max_host_length)?;
+                ensure_fully_read(data)?;
                 let intent = match packet.intention {
                     ClientIntent::Status => ConnectionProtocol::Status,
                     ClientIntent::Login | ClientIntent::Transfer => ConnectionProtocol::Login,
@@ -829,7 +883,14 @@ impl JavaTcpClient {
 
         match packet.id {
             status::S_STATUS_REQUEST => {
-                self.handle_status_request().await;
+                // The packet has no fields; validating it rejects stray bytes.
+                SStatusRequest::validate_packet(data)?;
+                // Like vanilla, answer only one status request per connection.
+                if self.status_requested.swap(true) {
+                    self.close();
+                } else {
+                    self.handle_status_request().await;
+                }
             }
             status::S_PING_REQUEST => {
                 self.handle_ping_request(SPingRequest::read_packet(data)?)
@@ -870,7 +931,21 @@ impl JavaTcpClient {
                 }
                 Ok(self.handle_custom_query_answer(packet).await)
             }
+            login_packets::S_OPTIONS_APPLIED => {
+                if !packet.payload().is_empty() {
+                    return Err(PacketError::MalformedValue(
+                        "OptionsApplied requires an empty payload".to_owned(),
+                    ));
+                }
+
+                if let Err(error) = self.expect_pre_play_packet(PrePlayPacket::OptionsApplied) {
+                    return Ok(self.reject_unexpected_packet(error).await);
+                }
+                Ok(self.handle_options_applied().await)
+            }
             login_packets::S_LOGIN_ACKNOWLEDGED => {
+                // The packet has no fields; validating it rejects stray bytes.
+                SLoginAcknowledged::validate_packet(data)?;
                 if let Err(error) = self.expect_pre_play_packet(PrePlayPacket::LoginAcknowledged) {
                     return Ok(self.reject_unexpected_packet(error).await);
                 }
@@ -906,6 +981,8 @@ impl JavaTcpClient {
                 Ok(ConnectionAction::none())
             }
             config::S_FINISH_CONFIGURATION => {
+                // The packet has no fields; validating it rejects stray bytes.
+                SFinishConfiguration::validate_packet(data)?;
                 if let Err(error) = self.expect_pre_play_packet(PrePlayPacket::FinishConfiguration)
                 {
                     return Ok(self.reject_unexpected_packet(error).await);

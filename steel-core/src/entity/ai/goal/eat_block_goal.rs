@@ -2,7 +2,6 @@
 //! eating an edible block and running `Mob.ate`.
 
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
-use steel_registry::level_events;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_blocks;
 use steel_registry::vanilla_game_rules::MOB_GRIEFING;
@@ -107,13 +106,10 @@ impl Goal for EatBlockGoal {
             Mob::ate(mob);
         } else if world.get_block_state(below).get_block() == &vanilla_blocks::GRASS_BLOCK {
             if world.get_game_rule(&MOB_GRIEFING) {
-                world.level_event(
-                    level_events::PARTICLES_DESTROY_BLOCK,
+                world.destroy_block_effect_by_entity(
+                    mob.as_entity(),
                     below,
-                    level_events::encode_block_state_data(u32::from(
-                        vanilla_blocks::GRASS_BLOCK.default_state().0,
-                    )),
-                    None,
+                    vanilla_blocks::GRASS_BLOCK.default_state(),
                 );
                 world.set_block_state(
                     below,

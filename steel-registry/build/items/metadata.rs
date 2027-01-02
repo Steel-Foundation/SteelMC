@@ -1,6 +1,11 @@
+use serde::Deserialize;
+
 use super::{
     FromStr, Ident, Identifier, Span, ToShoutySnakeCase, TokenStream, Value, dye_color_token,
-    generate_sound_event_ref, identifier_token, quote, split_identifier,
+    identifier_token, quote, split_identifier,
+};
+use crate::generator_functions::{
+    SoundEventHolderJson, generate_option, generate_sound_event_holder,
 };
 
 pub(super) fn item_name_component_token(value: &Value) -> TokenStream {
@@ -31,53 +36,17 @@ pub(super) fn entity_type_ref_token(s: &str) -> Option<TokenStream> {
     Some(quote! { &vanilla_entities::#ident })
 }
 
-pub(super) fn registry_sound_event_holder_token(sound: &str, field: &str) -> TokenStream {
-    let id = Identifier::from_str(sound).unwrap_or_else(|error| {
-        panic!("invalid sound event id {sound:?} in item component field {field}: {error}")
-    });
-    let sound = generate_sound_event_ref(&id);
-    quote! { crate::sound_event::SoundEventHolder::registry(#sound) }
-}
-
 pub(super) fn sound_event_value_token(value: &Value, field: &str) -> TokenStream {
-    if let Some(sound) = value.as_str() {
-        return registry_sound_event_holder_token(sound, field);
-    }
-
-    let Some(sound) = value.as_object() else {
-        panic!("equippable field {field} must be a sound id string or direct sound object");
-    };
-    let sound_id_value = sound
-        .get("sound_id")
-        .and_then(Value::as_str)
-        .unwrap_or_else(|| panic!("direct equippable sound field {field} missing sound_id"));
-    Identifier::from_str(sound_id_value).unwrap_or_else(|error| {
-        panic!("invalid direct equippable sound id {sound_id_value:?} in field {field}: {error}")
+    let sound = SoundEventHolderJson::deserialize(value).unwrap_or_else(|error| {
+        panic!("invalid sound event {value} in item component field {field}: {error}")
     });
-    let sound_id = identifier_token(sound_id_value);
-    let fixed_range = sound.get("range").map_or_else(
-        || quote! { None },
-        |range| {
-            let range = range.as_f64().unwrap_or_else(|| {
-                panic!("direct equippable sound field {field} range must be a number")
-            }) as f32;
-            quote! { Some(#range) }
-        },
-    );
-
-    quote! {
-        crate::sound_event::SoundEventHolder::Direct {
-            sound_id: #sound_id,
-            fixed_range: #fixed_range,
-        }
-    }
+    generate_sound_event_holder(&sound)
 }
 
-pub(super) fn sound_event_holder_token(value: &Value, field: &str, default: &str) -> TokenStream {
-    value.get(field).map_or_else(
-        || registry_sound_event_holder_token(default, field),
-        |value| sound_event_value_token(value, field),
-    )
+pub(super) fn optional_sound_event_holder_token(value: &Value, field: &str) -> TokenStream {
+    generate_option(&value.get(field), |sound| {
+        sound_event_value_token(sound, field)
+    })
 }
 
 pub(super) fn rarity_component_token(value: &Value) -> Option<TokenStream> {
@@ -170,37 +139,44 @@ pub(super) fn swing_animation_component_token(value: &Value) -> Option<TokenStre
     })
 }
 
+/// Encodes a literal or context-provider reference as a `ResolvableInt`.
+///
+/// References stay references: they are resolved against the loot context when
+/// the component is consumed.
+fn resolvable_int_token(value: Option<&Value>, field: &str) -> TokenStream {
+    if let Some(Value::String(key)) = value {
+        let key = identifier_token(key);
+        return quote! { crate::ResolvableInt::reference(#key) };
+    }
+    let ticks = value
+        .and_then(Value::as_i64)
+        .and_then(|ticks| i32::try_from(ticks).ok())
+        .unwrap_or_else(|| panic!("{field} must be an i32 or a provider key"));
+    quote! { crate::ResolvableInt::constant(#ticks) }
+}
+
+/// Encodes a literal or context-provider reference as a `ResolvableFloat`.
+fn resolvable_float_token(value: Option<&Value>, field: &str) -> TokenStream {
+    if let Some(Value::String(key)) = value {
+        let key = identifier_token(key);
+        return quote! { crate::ResolvableFloat::reference(#key) };
+    }
+    let multiplier = value
+        .and_then(Value::as_f64)
+        .unwrap_or_else(|| panic!("{field} must be a number or a provider key"))
+        as f32;
+    quote! { crate::ResolvableFloat::constant(#multiplier) }
+}
+
 pub(super) fn cooking_fuel_component_token(value: &Value) -> TokenStream {
     let object = value
         .as_object()
         .unwrap_or_else(|| panic!("cooking_fuel component must be an object"));
-    let burn_time = match object.get("burn_time") {
-        Some(Value::String(key)) => {
-            let key = identifier_token(key);
-            quote! { crate::ResolvableInt::reference(#key) }
-        }
-        value => {
-            let ticks = value
-                .and_then(Value::as_i64)
-                .and_then(|ticks| i32::try_from(ticks).ok())
-                .unwrap_or_else(|| {
-                    panic!("cooking_fuel.burn_time must be an i32 or a provider key")
-                });
-            quote! { crate::ResolvableInt::constant(#ticks) }
-        }
-    };
-    let speed_multiplier = match object.get("speed_multiplier") {
-        Some(Value::String(key)) => {
-            let key = identifier_token(key);
-            quote! { crate::ResolvableFloat::reference(#key) }
-        }
-        value => {
-            let multiplier = value.and_then(Value::as_f64).unwrap_or_else(|| {
-                panic!("cooking_fuel.speed_multiplier must be a number or a provider key")
-            }) as f32;
-            quote! { crate::ResolvableFloat::constant(#multiplier) }
-        }
-    };
+    let burn_time = resolvable_int_token(object.get("burn_time"), "cooking_fuel.burn_time");
+    let speed_multiplier = resolvable_float_token(
+        object.get("speed_multiplier"),
+        "cooking_fuel.speed_multiplier",
+    );
     quote! {
         vanilla_components::CookingFuel::new(#burn_time, #speed_multiplier)
     }
@@ -231,16 +207,11 @@ pub(super) fn brewing_fuel_component_token(value: &Value) -> TokenStream {
     let object = value
         .as_object()
         .unwrap_or_else(|| panic!("brewing_fuel component must be an object"));
-    let uses = object
-        .get("uses")
-        .and_then(Value::as_str)
-        .unwrap_or_else(|| panic!("brewing_fuel.uses must be an identifier string"));
-    let speed_multiplier = object
-        .get("speed_multiplier")
-        .and_then(Value::as_str)
-        .unwrap_or_else(|| panic!("brewing_fuel.speed_multiplier must be an identifier string"));
-    let uses = identifier_token(uses);
-    let speed_multiplier = identifier_token(speed_multiplier);
+    let uses = resolvable_int_token(object.get("uses"), "brewing_fuel.uses");
+    let speed_multiplier = resolvable_float_token(
+        object.get("speed_multiplier"),
+        "brewing_fuel.speed_multiplier",
+    );
     quote! {
         vanilla_components::BrewingFuel::new(#uses, #speed_multiplier)
     }
@@ -369,6 +340,20 @@ pub(super) fn block_transformer_ref_token(value: &Value) -> TokenStream {
     quote! {
         vanilla_components::BlockTransformerComponent::new(
             &*crate::vanilla_block_transformers::#ident,
+        )
+    }
+}
+
+pub(super) fn dispense_behavior_ref_token(value: &Value) -> TokenStream {
+    let key = value
+        .as_str()
+        .unwrap_or_else(|| panic!("dispense_behavior component must be an identifier: {value}"));
+    let id = Identifier::from_str(key)
+        .unwrap_or_else(|error| panic!("invalid dispense_behavior component id {key:?}: {error}"));
+    let ident = Ident::new(&id.path.to_shouty_snake_case(), Span::call_site());
+    quote! {
+        vanilla_components::DispenseBehaviorComponent::new(
+            &crate::vanilla_dispense_behaviors::#ident,
         )
     }
 }

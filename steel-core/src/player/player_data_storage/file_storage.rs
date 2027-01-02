@@ -17,16 +17,15 @@ use super::known_players::{
 use super::permissions::{PlayerPermissionsFile, serialize_player_permissions_file};
 use super::stats::{PlayerStatsFile, serialize_player_stats_file};
 use super::{
-    GLOBAL_PLAYER_DATA_VERSION, GlobalPlayerData, GlobalPlayerDataFile, PlayerDataFile,
-    StoredPlayerFile, decode_global_file, decode_player_file, encode_global_file,
-    encode_player_file,
+    GlobalPlayerData, GlobalPlayerDataFile, PlayerDataFile, StoredPlayerFile, decode_global_file,
+    decode_player_file, encode_global_file, encode_player_file,
 };
 use crate::permission::PermissionSubjectIndex;
+use crate::player::KnownPlayers;
 use crate::player::advancement::PersistedAdvancements;
 use crate::player::advancement::PersistedAdvancementsRef;
 use crate::player::advancement::progress::AdvancementProgress;
 use crate::player::player_data::{PersistentPlayerData, PersistentStat};
-use crate::player::{KnownPlayers, Player};
 
 pub(crate) struct FilePlayerDataStorage {
     save_root: PathBuf,
@@ -40,12 +39,6 @@ impl FilePlayerDataStorage {
             save_root,
             file_locks: SyncMutex::new(FxHashMap::default()),
         })
-    }
-
-    pub(crate) async fn save_domain(&self, domain: &str, player: &Player) -> io::Result<()> {
-        let uuid = player.gameprofile.id();
-        let data = PersistentPlayerData::from_player(player);
-        self.save_domain_data(domain, uuid, &data).await
     }
 
     pub(crate) async fn save_domain_data(
@@ -276,7 +269,7 @@ impl FilePlayerDataStorage {
             return Ok(KnownPlayers::new());
         }
         let bytes = fs::read(path).await?;
-        decode_known_players_file(&bytes)?.into_known_players()
+        Ok(decode_known_players_file(&bytes)?.into_known_players())
     }
 
     pub(crate) async fn save_known_players_if_current(
@@ -296,7 +289,6 @@ impl FilePlayerDataStorage {
 
     pub(crate) async fn save_global(&self, uuid: Uuid, data: &GlobalPlayerData) -> io::Result<()> {
         let file = GlobalPlayerDataFile {
-            data_version: GLOBAL_PLAYER_DATA_VERSION,
             last_active_domain: data.last_active_domain.clone(),
         };
         let bytes = encode_global_file(&file)?;
@@ -377,7 +369,7 @@ impl FilePlayerDataStorage {
     }
 
     pub(crate) fn player_data_file(players_dir: &Path, uuid: Uuid) -> PathBuf {
-        players_dir.join(format!("data/{uuid}"))
+        players_dir.join(format!("data/{uuid}.dat"))
     }
 
     pub(crate) fn player_stats_file(players_dir: &Path, uuid: Uuid) -> PathBuf {

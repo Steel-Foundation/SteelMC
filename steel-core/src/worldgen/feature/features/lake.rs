@@ -1,3 +1,5 @@
+use steel_math::length_squared;
+
 use crate::worldgen::feature::prelude::*;
 use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
@@ -8,7 +10,6 @@ impl FeatureDecorationRunner {
         random: &mut WorldgenRandom,
         config: &LakeConfiguration,
         origin: BlockPos,
-        biome_zoom_seed: i64,
     ) -> bool {
         if origin.y() <= region.min_y() + 4 {
             return false;
@@ -35,7 +36,7 @@ impl FeatureDecorationRunner {
         Self::place_lake_contents(region, registry, config, &grid, origin, fluid);
         Self::place_lake_barrier(region, registry, random, config, &grid, origin);
         if get_fluid_state_from_block(fluid).is_water() {
-            Self::freeze_lake_surface(region, registry, config, biome_zoom_seed, origin);
+            Self::freeze_lake_surface(region, registry, config, origin);
         }
 
         true
@@ -55,7 +56,7 @@ impl FeatureDecorationRunner {
                     let x_delta = (f64::from(x) - x_center) / (x_radius / 2.0);
                     let y_delta = (f64::from(y) - y_center) / (y_radius / 2.0);
                     let z_delta = (f64::from(z) - z_center) / (z_radius / 2.0);
-                    if x_delta * x_delta + y_delta * y_delta + z_delta * z_delta < 1.0 {
+                    if length_squared(x_delta, y_delta, z_delta) < 1.0 {
                         grid[Self::lake_index(x, y, z)] = true;
                     }
                 }
@@ -190,14 +191,13 @@ impl FeatureDecorationRunner {
         region: &mut WorldGenRegion<'_>,
         registry: &Registry,
         config: &LakeConfiguration,
-        biome_zoom_seed: i64,
         origin: BlockPos,
     ) {
         let ice = vanilla_blocks::ICE.default_state();
         for x in 0..16 {
             for z in 0..16 {
                 let pos = origin.offset(x, 4, z);
-                if Self::should_freeze(region, registry, biome_zoom_seed, pos, false)
+                if Self::should_freeze(region, pos, false)
                     && BlockStateProviderEvaluator::test_block_predicate(
                         region,
                         registry,

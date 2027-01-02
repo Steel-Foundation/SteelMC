@@ -16,10 +16,12 @@ pub enum RecipeProperty {
     BlastFurnaceInput,
     SmokerInput,
     CampfireInput,
+    BrewingInput,
+    BrewingReagent,
 }
 
 impl RecipeProperty {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::SmithingBase,
         Self::SmithingTemplate,
         Self::SmithingAddition,
@@ -27,6 +29,8 @@ impl RecipeProperty {
         Self::BlastFurnaceInput,
         Self::SmokerInput,
         Self::CampfireInput,
+        Self::BrewingInput,
+        Self::BrewingReagent,
     ];
 
     #[must_use]
@@ -39,6 +43,8 @@ impl RecipeProperty {
             Self::BlastFurnaceInput => "blast_furnace_input",
             Self::SmokerInput => "smoker_input",
             Self::CampfireInput => "campfire_input",
+            Self::BrewingInput => "brewing_input",
+            Self::BrewingReagent => "brewing_reagent",
         })
     }
 }
@@ -86,6 +92,22 @@ impl RecipePropertySets {
             }
             if let Some(addition) = addition {
                 sets.extend(RecipeProperty::SmithingAddition, addition, items);
+            }
+        }
+
+        for recipe in recipes.by_type(&vanilla_recipe_types::BREWING).iter() {
+            let recipe = recipe.data();
+            if recipe.properties.is_collectable() {
+                sets.extend(
+                    RecipeProperty::BrewingInput,
+                    &recipe.input.ingredient,
+                    items,
+                );
+                sets.extend(
+                    RecipeProperty::BrewingReagent,
+                    &recipe.reagent.ingredient,
+                    items,
+                );
             }
         }
 

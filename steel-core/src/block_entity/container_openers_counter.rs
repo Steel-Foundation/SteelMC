@@ -27,6 +27,11 @@ pub(crate) struct ContainerOpenersCounter {
 impl ContainerOpenersCounter {
     pub(crate) const CHECK_TICK_DELAY: i32 = 5;
 
+    /// Returns the last published count without rescanning users.
+    pub(crate) fn opener_count(&self) -> i32 {
+        self.state.lock().count
+    }
+
     pub(crate) fn increment(&self, user: &dyn ContainerUser) -> OpenersChange {
         let interaction_range = user.container_interaction_range();
         let mut state = self.state.lock();
@@ -58,6 +63,29 @@ impl ContainerOpenersCounter {
         pos: BlockPos,
         container: ContainerId,
     ) -> OpenersChange {
+        let (count, max_range) = self.scan_users(world, pos, container);
+        let mut state = self.state.lock();
+        let previous = state.count;
+        state.count = count;
+        state.max_interaction_range = max_range;
+        OpenersChange {
+            previous,
+            current: count,
+        }
+    }
+
+    /// Vanilla: `getEntitiesWithContainerOpen`, reduced to the emptiness check its callers need.
+    pub(crate) fn has_entities_with_container_open(
+        &self,
+        world: &World,
+        pos: BlockPos,
+        container: ContainerId,
+    ) -> bool {
+        self.scan_users(world, pos, container).0 > 0
+    }
+
+    /// Counts live, non-spectator users with `container` open and their max interaction range.
+    fn scan_users(&self, world: &World, pos: BlockPos, container: ContainerId) -> (i32, f64) {
         let range = self.state.lock().max_interaction_range + OPENERS_SCAN_MARGIN;
         let min = DVec3::new(f64::from(pos.x()), f64::from(pos.y()), f64::from(pos.z()));
         let bounds = WorldAabb::new(min.x, min.y, min.z, min.x + 1.0, min.y + 1.0, min.z + 1.0)
@@ -73,14 +101,7 @@ impl ContainerOpenersCounter {
                 max_range = max_range.max(user.container_interaction_range());
             }
         }
-        let mut state = self.state.lock();
-        let previous = state.count;
-        state.count = count;
-        state.max_interaction_range = max_range;
-        OpenersChange {
-            previous,
-            current: count,
-        }
+        (count, max_range)
     }
 }
 

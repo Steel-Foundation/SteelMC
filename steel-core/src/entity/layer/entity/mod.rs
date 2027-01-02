@@ -3,7 +3,9 @@
 
 use std::collections::BTreeSet;
 
+use glam::Vec3Swizzles;
 use rand::{RngExt, rng};
+use simdnbt::borrow::NbtList as BorrowedNbtList;
 
 use steel_math::DEGREE_90;
 use steel_math::fast_floor;
@@ -30,7 +32,7 @@ mod sounds;
 pub use block_contact::{
     ON_POS_OFFSET, apply_inside_block_effect, block_pos_below_that_affects_movement,
     block_speed_factor, is_ignoring_block_triggers, is_on_rails, is_stepping_carefully,
-    make_stuck_in_block, movement_emission, on_climbable,
+    make_stuck_in_block, movement_emission, on_climbable, on_inside_block,
 };
 pub use body::{
     dimensions_for_pose, is_crouching, is_in_wall, look_at, look_at_entity, make_bounding_box_at,
@@ -38,9 +40,9 @@ pub use body::{
 };
 pub use combat::{
     attackable, award_kill_score, block_explosion_resistance, can_be_hit_by_projectile,
-    explosion_damage_origin, explosion_indirect_source, ignore_explosion, kill, killed_entity,
-    on_explosion_hit, projectile_receives_side_effects_on_hit, should_block_explode,
-    skip_attack_interaction,
+    explosion_damage_origin, explosion_indirect_source, ignore_explosion, is_pushed_by_explosions,
+    kill, killed_entity, on_explosion_hit, projectile_receives_side_effects_on_hit,
+    should_block_explode, skip_attack_interaction,
 };
 pub use fire::{
     can_freeze, fire_ignite_extra_ticks, fire_immune, fire_immune_ticks, remaining_fire_ticks_cap,
@@ -55,10 +57,10 @@ pub use interaction::{
 };
 pub use motion::{
     air_drag, backs_off_from_edge, can_be_collided_with, can_collide_with, can_simulate_movement,
-    cause_fall_damage, check_fall_damage, default_gravity, effective_gravity,
-    is_hard_collision_relevant, is_suppressing_bounce, known_movement, known_speed, max_up_step,
-    move_entity, push_entity, push_impulse, set_no_physics, teleport_to, try_set_position,
-    uses_client_movement_packets,
+    cause_fall_damage, check_client_controlled_fall_damage, check_fall_damage, default_gravity,
+    effective_gravity, is_hard_collision_relevant, is_suppressing_bounce, known_movement,
+    known_speed, max_up_step, move_entity, push_entity, push_impulse, set_no_physics, teleport_to,
+    try_set_position, uses_client_movement_packets,
 };
 pub use persistence::apply_implicit_item_components;
 pub use portals::{
@@ -70,8 +72,8 @@ pub use riding::{
     passenger_attachment_point, remove_vehicle, ride_tick, start_riding,
 };
 pub use sounds::{
-    fall_sounds, is_flapping, on_flap, play_sound, play_step_sound, sound_source,
-    swim_high_speed_splash_sound, swim_sound, swim_splash_sound,
+    fall_sounds, is_flapping, on_flap, play_sound, play_sound_holder, play_step_sound,
+    sound_source, swim_high_speed_splash_sound, swim_sound, swim_splash_sound,
 };
 pub use {
     block_contact::EntityBlockContact, body::EntityBody, combat::EntityCombat,
@@ -126,14 +128,27 @@ pub(crate) fn nbt_dvec3(tag: &NbtTag) -> Option<DVec3> {
     Some(DVec3::new(x, y, z))
 }
 
+/// Reads a vector from an NBT numeric collection, including numeric arrays.
 pub(crate) fn read_nbt_dvec3(nbt: &BorrowedNbtCompoundView<'_, '_>, key: &str) -> Option<DVec3> {
-    nbt_dvec3(&nbt.get(key)?.to_owned())
+    let tag = nbt.get(key)?;
+    tag.list()
+        .and_then(dvec3_from_nbt_double_list)
+        .or_else(|| nbt_dvec3(&tag.to_owned()))
+}
+
+/// Reads a vector from an NBT list whose elements are doubles.
+pub(crate) fn dvec3_from_nbt_double_list(list: BorrowedNbtList<'_, '_>) -> Option<DVec3> {
+    let doubles = list.doubles()?;
+    Some(DVec3::from_array(*doubles.first_chunk()?))
 }
 
 pub(crate) fn read_nbt_rotation(
     nbt: &BorrowedNbtCompoundView<'_, '_>,
     key: &str,
 ) -> Option<(f32, f32)> {
+    if let Some(rotation) = read_nbt_float_rotation(nbt, key) {
+        return Some(rotation);
+    }
     let values = nbt_collection_values(&nbt.get(key)?.to_owned())?;
     let values = values
         .iter()
@@ -142,6 +157,15 @@ pub(crate) fn read_nbt_rotation(
     let &[yaw, pitch, ..] = values.as_slice() else {
         return None;
     };
+    Some((yaw, pitch))
+}
+
+pub(crate) fn read_nbt_float_rotation(
+    nbt: &BorrowedNbtCompoundView<'_, '_>,
+    key: &str,
+) -> Option<(f32, f32)> {
+    let floats = nbt.list(key)?.floats()?;
+    let &[yaw, pitch] = floats.first_chunk()?;
     Some((yaw, pitch))
 }
 
@@ -498,6 +522,7 @@ pub trait Entity: EntityMethods + AsEntity + ErasedType + Send + Sync + 'static 
     /// Whether clients replay this entity's movement as a path of timed steps.
     fn uses_stepped_interpolation(&self) -> bool {
         // TODO: move the shulker exception into an override once Shulker is implemented.
+        // TODO: Shulkers attached to brittle ice below them must call `step_on` on it every tick.
         self.is_type::<Living<'_>>() && self.entity_type() != &vanilla_entities::SHULKER
     }
 
@@ -673,15 +698,6 @@ pub trait Entity: EntityMethods + AsEntity + ErasedType + Send + Sync + 'static 
         let owner = self.as_entity();
         self.for_each_component(&mut |component| component.load(owner, nbt));
     }
-
-    /// Calculates the squared Euclidean distance from this entity's position to the given position.
-    fn distance_to_sqr(&self, pos: DVec3) -> f64 {
-        let dx = self.position().x - pos.x;
-        let dy = self.position().y - pos.y;
-        let dz = self.position().z - pos.z;
-
-        dx * dx + dy * dy + dz * dz
-    }
 }
 
 /// `Entity`'s [`EntityProps::is_always_ticking`].
@@ -741,6 +757,9 @@ pub fn is_on_fire<E: Entity + ?Sized>(entity: &E) -> bool {
 
 /// `Entity`'s [`EntityProps::play_entity_on_fire_extinguished_sound`].
 pub fn play_entity_on_fire_extinguished_sound<E: Entity + ?Sized>(entity: &E) {
+    if !entity.base().start_extinguish_sound_cooldown() || entity.is_silent() {
+        return;
+    }
     let Some(world) = entity.level() else {
         return;
     };
@@ -777,6 +796,11 @@ pub fn light_level_dependent_magic_value<E: Entity + ?Sized>(entity: &E) -> f32 
 /// `Entity`'s [`EntityProps::is_pickable`].
 pub const fn is_pickable<E: Entity + ?Sized>(_entity: &E) -> bool {
     false
+}
+
+/// `Entity`'s [`EntityProps::get_pick_result`]: entities have none.
+pub const fn get_pick_result<E: Entity + ?Sized>(_entity: &E) -> Option<ItemStack> {
+    None
 }
 
 /// `Entity`'s [`EntityProps::is_pushable`].
@@ -896,7 +920,6 @@ pub fn base_tick<E: Entity + ?Sized>(entity: &E) {
     entity.base().advance_base_tick_state();
     entity.handle_portal();
     entity.base().advance_powder_snow_contact_for_base_tick();
-    entity.base().update_was_eye_in_water();
     entity.update_fluid_interaction();
     entity.update_swimming();
     if entity
@@ -910,7 +933,6 @@ pub fn base_tick<E: Entity + ?Sized>(entity: &E) {
             1.0,
         );
     }
-    entity.base().dampen_fall_distance_in_lava();
     entity.check_below_world();
     entity.sync_base_fire_freeze_entity_data();
     entity.set_first_tick(false);
@@ -983,7 +1005,7 @@ pub(crate) fn apply_entity_look_at(entity: &dyn Entity, from_anchor: EntityAncho
 
 fn look_at_rotation(from: DVec3, target: DVec3) -> (f32, f32) {
     let delta = target - from;
-    let horizontal = (delta.x * delta.x + delta.z * delta.z).sqrt();
+    let horizontal = delta.xz().length();
     let pitch = wrap_degrees(-trig::atan2_degrees(delta.y, horizontal));
     let yaw = wrap_degrees(trig::atan2_degrees(delta.z, delta.x) - DEGREE_90);
     (yaw, pitch)

@@ -3,6 +3,8 @@
     reason = "spike body placement mirrors vanilla feature state"
 )]
 
+use steel_math::length_squared_2d;
+
 use crate::worldgen::feature::prelude::*;
 use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
@@ -69,8 +71,8 @@ impl FeatureDecorationRunner {
                 let dx = x_offset.abs() as f32 - 0.25;
                 for z_offset in -new_width..=new_width {
                     let dz = z_offset.abs() as f32 - 0.25;
-                    let inside_radius =
-                        (x_offset == 0 && z_offset == 0) || dx * dx + dz * dz <= scale * scale;
+                    let inside_radius = (x_offset == 0 && z_offset == 0)
+                        || length_squared_2d(dx, dz) <= scale * scale;
                     let on_edge = x_offset == -new_width
                         || x_offset == new_width
                         || z_offset == -new_width

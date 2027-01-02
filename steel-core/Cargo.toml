@@ -53,7 +53,7 @@ glam.workspace = true
 rustc-hash.workspace = true
 smallvec.workspace = true
 small-map.workspace = true
-chrono.workspace = true
+jiff = { workspace = true, features = ["default"] }
 
 # UUID
 uuid.workspace = true

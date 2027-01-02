@@ -188,8 +188,9 @@ pub fn init_block_entities() {
             registry,
             SIGN => SignBlockEntity::new,
             HANGING_SIGN => SignBlockEntity::new_hanging,
-            CHEST => ChestBlockEntity::new,
+            CHEST => ChestBlockEntity::new_chest,
             BARREL => BarrelBlockEntity::new,
+            BREWING_STAND => BrewingStandBlockEntity::new,
             BEACON => BeaconBlockEntity::new,
             CONDUIT => ConduitBlockEntity::new,
             FURNACE => FurnaceBlockEntity::new,
@@ -214,6 +215,7 @@ pub fn init_block_entities() {
             SHULKER_BOX => ShulkerBoxBlockEntity::new,
             MOB_SPAWNER => SpawnerBlockEntity::new,
             SKULL => SkullBlockEntity::new,
+            TRAPPED_CHEST => ChestBlockEntity::new_trapped,
         );
 
         registry

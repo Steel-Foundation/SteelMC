@@ -24,6 +24,7 @@ use crate::{
     banner_pattern::BannerPatternRegistry,
     biome::BiomeRegistry,
     block_entity_type::BlockEntityTypeRegistry,
+    block_sound_set::BlockSoundSetRegistry,
     block_transformer::BlockTransformerRegistry,
     blocks::BlockRegistry,
     carver::ConfiguredCarverRegistry,
@@ -41,6 +42,7 @@ use crate::{
     decorated_pot_pattern::DecoratedPotPatternRegistry,
     dialog::DialogRegistry,
     dimension_type::DimensionTypeRegistry,
+    dispense_behavior::DispenseBehaviorRegistry,
     enchantment::EnchantmentRegistry,
     entity_data::{EntityDataSerializerRegistry, register_vanilla_entity_data_serializers},
     entity_type::EntityTypeRegistry,
@@ -65,8 +67,9 @@ use crate::{
     position_source::PositionSourceTypeRegistry,
     potion::PotionRegistry,
     recipe::{
-        RecipeBookCategoryRegistry, RecipePropertySets, RecipeRegistry, RecipeTypeRegistry,
-        StonecutterRecipeSet, vanilla_recipe_book_categories, vanilla_recipe_types,
+        RecipeBookCategoryRegistry, RecipeDisplaySet, RecipePropertySets, RecipeRegistry,
+        RecipeTypeRegistry, StonecutterRecipeSet, vanilla_recipe_book_categories,
+        vanilla_recipe_types,
     },
     sound_event::SoundEventRegistry,
     sound_events, steel_ticket_types,
@@ -77,23 +80,24 @@ use crate::{
     trim_material::TrimMaterialRegistry,
     trim_pattern::TrimPatternRegistry,
     vanilla_advancements, vanilla_attributes, vanilla_banner_pattern_tags, vanilla_banner_patterns,
-    vanilla_biome_tags, vanilla_biomes, vanilla_block_entity_types, vanilla_block_state_providers,
-    vanilla_block_tags, vanilla_block_transformers, vanilla_blocks, vanilla_cat_sound_variants,
-    vanilla_cat_variants, vanilla_chat_types, vanilla_chicken_sound_variants,
-    vanilla_chicken_variants, vanilla_configured_carvers, vanilla_configured_features,
-    vanilla_cow_sound_variants, vanilla_cow_variants, vanilla_custom_stats,
-    vanilla_damage_type_tags, vanilla_damage_types, vanilla_decorated_pot_patterns,
-    vanilla_dialog_tags, vanilla_dialogs, vanilla_dimension_types, vanilla_enchantment_tags,
-    vanilla_enchantments, vanilla_entities, vanilla_entity_type_tags, vanilla_fluid_tags,
-    vanilla_fluids, vanilla_frog_variants, vanilla_game_events, vanilla_game_rules,
-    vanilla_instrument_tags, vanilla_instruments, vanilla_item_tags, vanilla_items,
-    vanilla_jukebox_songs, vanilla_map_decoration_types, vanilla_menu_types, vanilla_mob_effects,
-    vanilla_painting_variant_tags, vanilla_painting_variants, vanilla_particle_types,
-    vanilla_pig_sound_variants, vanilla_pig_variants, vanilla_placed_features,
-    vanilla_poi_type_tags, vanilla_poi_types, vanilla_position_source_types, vanilla_potion_tags,
-    vanilla_potions, vanilla_recipes, vanilla_structure_processors, vanilla_structure_tags,
-    vanilla_structures, vanilla_template_pools, vanilla_ticket_types, vanilla_timeline_tags,
-    vanilla_timelines, vanilla_trim_materials, vanilla_trim_patterns, vanilla_villager_professions,
+    vanilla_biome_tags, vanilla_biomes, vanilla_block_entity_types, vanilla_block_sound_set_tags,
+    vanilla_block_sound_sets, vanilla_block_state_providers, vanilla_block_tags,
+    vanilla_block_transformers, vanilla_blocks, vanilla_cat_sound_variants, vanilla_cat_variants,
+    vanilla_chat_types, vanilla_chicken_sound_variants, vanilla_chicken_variants,
+    vanilla_configured_carvers, vanilla_configured_features, vanilla_cow_sound_variants,
+    vanilla_cow_variants, vanilla_custom_stats, vanilla_damage_type_tags, vanilla_damage_types,
+    vanilla_decorated_pot_patterns, vanilla_dialog_tags, vanilla_dialogs, vanilla_dimension_types,
+    vanilla_dispense_behaviors, vanilla_enchantment_tags, vanilla_enchantments, vanilla_entities,
+    vanilla_entity_type_tags, vanilla_fluid_tags, vanilla_fluids, vanilla_frog_variants,
+    vanilla_game_events, vanilla_game_rules, vanilla_instrument_tags, vanilla_instruments,
+    vanilla_item_tags, vanilla_items, vanilla_jukebox_songs, vanilla_map_decoration_types,
+    vanilla_menu_types, vanilla_mob_effects, vanilla_painting_variant_tags,
+    vanilla_painting_variants, vanilla_particle_types, vanilla_pig_sound_variants,
+    vanilla_pig_variants, vanilla_placed_features, vanilla_poi_type_tags, vanilla_poi_types,
+    vanilla_position_source_types, vanilla_potion_tags, vanilla_potions, vanilla_recipes,
+    vanilla_structure_processors, vanilla_structure_tags, vanilla_structures,
+    vanilla_template_pools, vanilla_ticket_types, vanilla_timeline_tags, vanilla_timelines,
+    vanilla_trim_materials, vanilla_trim_patterns, vanilla_villager_professions,
     vanilla_villager_types, vanilla_wolf_sound_variants, vanilla_wolf_variants,
     vanilla_world_clocks, vanilla_zombie_nautilus_variants,
     villager_profession::VillagerProfessionRegistry,
@@ -271,6 +275,8 @@ pub const PLACED_FEATURE_REGISTRY: Identifier =
 pub const BLOCK_STATE_PROVIDER_REGISTRY: Identifier =
     Identifier::vanilla_static("worldgen/block_state_provider");
 pub const BLOCK_TRANSFORMER_REGISTRY: Identifier = Identifier::vanilla_static("block_transformer");
+pub const BLOCK_SOUND_SET_REGISTRY: Identifier = Identifier::vanilla_static("block_sound_set");
+pub const DISPENSE_BEHAVIOR_REGISTRY: Identifier = Identifier::vanilla_static("dispense_behavior");
 pub const STRUCTURE_REGISTRY: Identifier = Identifier::vanilla_static("worldgen/structure");
 pub const STRUCTURE_PROCESSOR_LIST_REGISTRY: Identifier =
     Identifier::vanilla_static("worldgen/processor_list");
@@ -310,6 +316,8 @@ pub struct Registry {
     pub dimension_types: DimensionTypeRegistry,
     pub damage_types: DamageTypeRegistry,
     pub block_transformers: BlockTransformerRegistry,
+    pub block_sound_sets: BlockSoundSetRegistry,
+    pub dispense_behaviors: DispenseBehaviorRegistry,
     pub banner_patterns: BannerPatternRegistry,
     pub jukebox_songs: JukeboxSongRegistry,
     pub instruments: InstrumentRegistry,
@@ -325,6 +333,7 @@ pub struct Registry {
     pub recipes: RecipeRegistry,
     pub recipe_property_sets: RecipePropertySets,
     pub stonecutter_recipes: StonecutterRecipeSet,
+    pub recipe_displays: RecipeDisplaySet,
     pub entity_types: EntityTypeRegistry,
     pub block_entity_types: BlockEntityTypeRegistry,
     pub game_rules: GameRuleRegistry,
@@ -420,6 +429,11 @@ impl Registry {
             &mut registry.damage_types,
         );
         vanilla_block_transformers::register_block_transformers(&mut registry.block_transformers);
+        vanilla_block_sound_sets::register_block_sound_sets(&mut registry.block_sound_sets);
+        vanilla_block_sound_set_tags::BlockSoundSetTag::register_block_sound_set_tags(
+            &mut registry.block_sound_sets,
+        );
+        vanilla_dispense_behaviors::register_dispense_behaviors(&mut registry.dispense_behaviors);
         vanilla_banner_patterns::register_banner_patterns(&mut registry.banner_patterns);
         vanilla_banner_pattern_tags::BannerPatternTag::register_banner_pattern_tags(
             &mut registry.banner_patterns,
@@ -525,6 +539,8 @@ impl Registry {
         self.dimension_types.freeze();
         self.damage_types.freeze();
         self.block_transformers.freeze();
+        self.block_sound_sets.freeze();
+        self.dispense_behaviors.freeze();
         self.banner_patterns.freeze();
         self.jukebox_songs.freeze();
         self.instruments.freeze();
@@ -540,6 +556,7 @@ impl Registry {
         self.recipes.freeze(&self.recipe_types);
         self.recipe_property_sets = RecipePropertySets::from_recipes(&self.recipes, &self.items);
         self.stonecutter_recipes = StonecutterRecipeSet::from_recipes(&self.recipes, &self.items);
+        self.recipe_displays = RecipeDisplaySet::from_recipes(&self.recipes, &self.items);
         self.entity_types.freeze();
         self.block_entity_types.freeze();
         self.game_rules.freeze();
@@ -791,6 +808,8 @@ impl Registry {
             dimension_types: DimensionTypeRegistry::new(),
             damage_types: DamageTypeRegistry::new(),
             block_transformers: BlockTransformerRegistry::new(),
+            block_sound_sets: BlockSoundSetRegistry::new(),
+            dispense_behaviors: DispenseBehaviorRegistry::new(),
             banner_patterns: BannerPatternRegistry::new(),
             jukebox_songs: JukeboxSongRegistry::new(),
             instruments: InstrumentRegistry::new(),
@@ -806,6 +825,7 @@ impl Registry {
             recipes: RecipeRegistry::new(),
             recipe_property_sets: RecipePropertySets::default(),
             stonecutter_recipes: StonecutterRecipeSet::default(),
+            recipe_displays: RecipeDisplaySet::default(),
             entity_types: EntityTypeRegistry::new(),
             block_entity_types: BlockEntityTypeRegistry::new(),
             game_rules: GameRuleRegistry::new(),

@@ -9,22 +9,13 @@ impl FeatureDecorationRunner {
         random: &mut WorldgenRandom,
         config: &VegetationPatchConfiguration,
         origin: BlockPos,
-        biome_zoom_seed: i64,
     ) -> bool {
         let x_radius = config.xz_radius.sample(random) + 1;
         let z_radius = config.xz_radius.sample(random) + 1;
         let surface = Self::place_vegetation_patch_ground(
             region, registry, random, config, origin, x_radius, z_radius,
         );
-        Self::distribute_vegetation_patch(
-            region,
-            registry,
-            random,
-            config,
-            &surface,
-            biome_zoom_seed,
-            false,
-        );
+        Self::distribute_vegetation_patch(region, registry, random, config, &surface, false);
         !surface.is_empty()
     }
 
@@ -34,7 +25,6 @@ impl FeatureDecorationRunner {
         random: &mut WorldgenRandom,
         config: &VegetationPatchConfiguration,
         origin: BlockPos,
-        biome_zoom_seed: i64,
     ) -> bool {
         let x_radius = config.xz_radius.sample(random) + 1;
         let z_radius = config.xz_radius.sample(random) + 1;
@@ -50,15 +40,7 @@ impl FeatureDecorationRunner {
             );
         }
 
-        Self::distribute_vegetation_patch(
-            region,
-            registry,
-            random,
-            config,
-            &water_surface,
-            biome_zoom_seed,
-            true,
-        );
+        Self::distribute_vegetation_patch(region, registry, random, config, &water_surface, true);
         !water_surface.is_empty()
     }
 
@@ -179,7 +161,6 @@ impl FeatureDecorationRunner {
         random: &mut WorldgenRandom,
         config: &VegetationPatchConfiguration,
         surface: &JavaBlockPosSet,
-        biome_zoom_seed: i64,
         waterlogged: bool,
     ) {
         if config.vegetation_chance <= 0.0 {
@@ -203,7 +184,6 @@ impl FeatureDecorationRunner {
                 random,
                 vegetation_origin,
                 &config.vegetation_feature,
-                biome_zoom_seed,
             );
             if waterlogged && placed {
                 let state = region.block_state(surface_pos);

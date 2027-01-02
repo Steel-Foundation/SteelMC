@@ -115,7 +115,7 @@ fn damage_reductions_use_the_retained_attacker_after_removal() {
 
     let removed = attached_world
         .entity_manager()
-        .remove_live_entity(attacker_id, RemovalReason::Discarded);
+        .remove_live_entity(attacker_id);
     assert!(removed.is_some());
     attacker.set_removed(RemovalReason::Discarded);
     let damage_applied = victim.hurt(explicit_world, &source, 10.0);
@@ -415,6 +415,20 @@ fn partial_damage_within_the_cooldown_leaves_hurt_time_alone() {
     assert!(entity.hurt(test_world(), &source, 6.0));
 
     assert_eq!(entity.living().hurt_time(), remaining);
+}
+
+#[test]
+fn only_cooldown_bypassing_damage_repeats_an_equal_hit_within_the_cooldown() {
+    init_vanilla_registry();
+    let entity = LivingFluidTestEntity::new_in_world(0.0, 0.0, true, test_world());
+    let generic = DamageSource::environment(&vanilla_damage_types::GENERIC);
+    let kill = DamageSource::environment(&vanilla_damage_types::GENERIC_KILL);
+    assert!(entity.hurt(test_world(), &generic, 4.0));
+
+    assert!(!entity.hurt(test_world(), &generic, 4.0));
+    assert!(entity.hurt(test_world(), &kill, 4.0));
+
+    assert_f32_close(entity.living().health(), 12.0);
 }
 
 #[test]

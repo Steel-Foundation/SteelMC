@@ -1,5 +1,12 @@
 //! `LivingEntity.travel` and its fluid, air and gliding variants.
 
+use glam::Vec3Swizzles;
+
+use steel_registry::TagQuery;
+use steel_registry::fluid::Fluid;
+use steel_registry::vanilla_fluid_tags::FluidTag;
+use steel_registry::vanilla_fluids;
+
 use super::*;
 
 const HORIZONTAL_AIR_DRAG: f32 = 0.91;
@@ -183,9 +190,11 @@ impl Living<'_> {
         DVec3::new(movement.x, y, movement.z)
     }
 
-    /// Gives the entity an upward boost when it collides horizontally while rising out of a fluid.
+    /// Gives an entity that is trying to leave a fluid an upward boost when it hits a wall.
     pub fn jump_out_of_fluid(&self, old_y: f64) {
-        if !self.horizontal_collision() {
+        let is_leaving =
+            self.is_jumping() || self.is_swimming() || self.has_controlling_passenger();
+        if !is_leaving || !self.horizontal_collision() {
             return;
         }
 
@@ -200,16 +209,24 @@ impl Living<'_> {
         }
     }
 
+    /// Returns whether a fluid in `fluid_tag` is too deep for this entity to stand in.
+    #[must_use]
+    pub fn is_fluid_deep_enough_to_swim(
+        &self,
+        fluid_tag: &(impl TagQuery<Fluid> + ?Sized),
+    ) -> bool {
+        self.fluid_contact().fluid_height(fluid_tag) > self.fluid_jump_threshold()
+    }
+
     /// Applies buoyancy to keep a ridden entity afloat when it's tagged to float while ridden.
-    pub fn float_in_water_while_ridden(&self) {
+    pub fn float_in_liquid_while_ridden(&self) {
         if !REGISTRY
             .entity_types
             .is_in_tag(self.entity_type(), EntityTypeTag::CAN_FLOAT_WHILE_RIDDEN)
         {
             return;
         }
-        if !self.is_vehicle() || self.fluid_contact().water_height() <= self.fluid_jump_threshold()
-        {
+        if !self.is_vehicle() || !self.is_fluid_deep_enough_to_swim(FluidTag::ENTITY_FLOATABLE) {
             return;
         }
 
@@ -254,7 +271,7 @@ impl Living<'_> {
 
         movement = DVec3::new(
             movement.x * f64::from(slow_down),
-            movement.y * f64::from(0.8_f32),
+            movement.y * f64::from(vanilla_fluids::WATER.drag),
             movement.z * f64::from(slow_down),
         );
         self.set_velocity(self.fluid_falling_adjusted_movement(base_gravity, is_falling, movement));
@@ -274,20 +291,21 @@ impl Living<'_> {
     ) -> Option<MoveResult> {
         self.move_relative(0.02, input);
         let result = self.move_entity(MoverType::SelfMovement, self.velocity())?;
-        if self.fluid_contact().lava_height() <= self.fluid_jump_threshold() {
+        let drag = f64::from(vanilla_fluids::LAVA.drag);
+        if self.is_fluid_deep_enough_to_swim(FluidTag::LAVA) {
+            self.set_velocity(self.velocity() * drag);
+        } else {
             let movement = self.velocity();
             self.set_velocity(DVec3::new(
-                movement.x * 0.5,
+                movement.x * drag,
                 movement.y * f64::from(0.8_f32),
-                movement.z * 0.5,
+                movement.z * drag,
             ));
             self.set_velocity(self.fluid_falling_adjusted_movement(
                 base_gravity,
                 is_falling,
                 self.velocity(),
             ));
-        } else {
-            self.set_velocity(self.velocity() * 0.5);
         }
 
         if base_gravity != 0.0 {
@@ -305,13 +323,13 @@ impl Living<'_> {
         let is_falling = self.velocity().y <= 0.0;
         let old_y = self.position().y;
         let base_gravity = self.effective_gravity();
-        if self.is_in_water() {
-            let result = self.travel_in_water(input, base_gravity, is_falling, old_y);
-            self.float_in_water_while_ridden();
-            return result;
-        }
-
-        self.travel_in_lava(input, base_gravity, is_falling, old_y)
+        let result = if self.is_in_water() {
+            self.travel_in_water(input, base_gravity, is_falling, old_y)
+        } else {
+            self.travel_in_lava(input, base_gravity, is_falling, old_y)
+        };
+        self.float_in_liquid_while_ridden();
+        result
     }
 
     /// Mirrors the validation part of vanilla `LivingEntity.updateFallFlying()`.
@@ -336,8 +354,8 @@ impl Living<'_> {
     pub fn update_fall_flying_movement(&self, mut movement: DVec3) -> DVec3 {
         let look_angle = self.look_angle();
         let pitch_radians = self.rotation().1.to_radians();
-        let look_horizontal_length = horizontal_distance(look_angle);
-        let move_horizontal_length = horizontal_distance(movement);
+        let look_horizontal_length = look_angle.xz().length();
+        let move_horizontal_length = movement.xz().length();
         let gravity = self.effective_gravity();
         let lift_force = f64::from(pitch_radians).cos().powi(2);
         movement.y += gravity * (-1.0 + lift_force * 0.75);
@@ -416,10 +434,10 @@ impl Living<'_> {
         }
 
         let previous_movement = self.velocity();
-        let previous_horizontal_speed = horizontal_distance(previous_movement);
+        let previous_horizontal_speed = previous_movement.xz().length();
         self.set_velocity(self.update_fall_flying_movement(previous_movement));
         let result = self.move_entity(MoverType::SelfMovement, self.velocity());
-        let new_horizontal_speed = horizontal_distance(self.velocity());
+        let new_horizontal_speed = self.velocity().xz().length();
         self.handle_fall_flying_collisions(previous_horizontal_speed, new_horizontal_speed);
         result
     }
@@ -430,7 +448,7 @@ impl Living<'_> {
 /// Returns the water-movement slowdown multiplier.
 #[must_use]
 pub const fn water_slow_down<E: Parts>(_entity: &E) -> f32 {
-    0.8
+    vanilla_fluids::WATER.drag
 }
 
 /// `LivingEntity`'s [`LivingProps::flying_speed`].

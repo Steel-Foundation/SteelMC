@@ -1,6 +1,3 @@
-use std::pin::pin;
-use std::task::{Context, Poll, Waker};
-
 use super::*;
 use crate::entity::entities::EndermanEntity;
 use crate::entity::entities::ItemEntity;
@@ -119,8 +116,8 @@ fn arrow_kill_smelts_by_direct_attacker_and_loots_by_attacker() {
 }
 
 #[test]
-fn enderman_drops_carried_grass_while_world_loot_random_is_reserved() {
-    let world_fixture = death_loot_world("enderman_drop_with_reserved_world_random");
+fn enderman_drops_carried_grass() {
+    let world_fixture = death_loot_world("enderman_drops_carried_grass");
     let world = &world_fixture.world;
     let enderman = EndermanEntity::new(
         &vanilla_entities::ENDERMAN,
@@ -133,18 +130,9 @@ fn enderman_drops_carried_grass_while_world_loot_random_is_reserved() {
         .try_add_entity(Arc::clone(&enderman) as SharedEntity)
         .expect("enderman should attach to the loaded chunk");
 
-    let mut request = pin!(world.request_loot_random(None, 0));
-    let Poll::Ready(result) = request
-        .as_mut()
-        .poll(&mut Context::from_waker(Waker::noop()))
-    else {
-        panic!("the world loot stream should be available before the enderman dies");
-    };
-    let reservation = result.expect("world loot stream reservation");
     enderman
         .living()
         .die(&DamageSource::environment(&vanilla_damage_types::GENERIC));
-    drop(reservation);
 
     let drops = dropped_item_stacks(world);
     assert!(
