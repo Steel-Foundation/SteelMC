@@ -118,7 +118,7 @@ function checkRegressions({ core }) {
     return;
   }
 
-  const regressions = findRegressions(withoutDeleted(base, readTestNames(TESTS_DIR)), curr);
+  const regressions = findRegressions(base, curr);
   fs.writeFileSync(REGRESSIONS, JSON.stringify(regressions, null, 2));
   if (regressions.length === 0) {
     core.info("No regressions detected");
