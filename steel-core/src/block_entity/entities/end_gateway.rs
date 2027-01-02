@@ -100,10 +100,6 @@ impl EndGatewayBlockEntity {
         self.set_changed();
     }
 
-    const fn nbt_bool(value: bool) -> i8 {
-        value as i8
-    }
-
     fn load_exit_portal(nbt: &NbtCompoundView<'_, '_>) -> Option<BlockPos> {
         let exit = nbt.int_array("exit_portal")?;
         if exit.len() != 3 {
@@ -147,7 +143,7 @@ impl BlockEntity for EndGatewayBlockEntity {
             );
         }
         if gateway.exact_teleport {
-            nbt.insert("ExactTeleport", Self::nbt_bool(true));
+            nbt.insert("ExactTeleport", true);
         }
     }
 

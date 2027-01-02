@@ -3,16 +3,19 @@
 use steel_registry::data_components::components::KineticWeapon;
 use steel_registry::data_components::vanilla_components::{KINETIC_WEAPON, USE_EFFECTS};
 use steel_registry::game_events::GameEventRef;
+use steel_registry::sound_event::SoundEventHolder;
+use steel_registry::sound_events;
 
 use super::Parts;
 use super::{
     CEntityEvent, EntityStatus, EquipmentSlot, EquipmentSlotItem, InteractionHand,
-    InteractionResult, InventoryTickContext, ItemRef, ItemStack, Living, Player, SoundEventRef,
+    InteractionResult, InventoryTickContext, ItemRef, ItemStack, Living, Player,
     equipment_items_to_packet_items, vanilla_game_events,
 };
 use crate::behavior::{ITEM_BEHAVIORS, apply_use_remainder, tick_consumable_use};
 use crate::entity::prelude::*;
 use crate::entity::{LivingEntityRef, Mob};
+use crate::inventory::equipment::EntityEquipment as _;
 
 const USING_ITEM_FLAG: i8 = 1;
 const OFF_HAND_ACTIVE_ITEM_FLAG: i8 = 1 << 1;
@@ -77,6 +80,29 @@ impl Living<'_> {
             && equippable.can_be_equipped_by(self.entity_type())
     }
 
+    /// Resolves the sound holder for equipping the stack in its designated slot.
+    #[must_use]
+    pub fn equip_sound<'item>(
+        &self,
+        slot: EquipmentSlot,
+        stack: &'item ItemStack,
+    ) -> Option<&'item SoundEventHolder> {
+        let equippable = stack.get_equippable()?;
+        if slot != equippable.slot {
+            return None;
+        }
+
+        let sound = equippable.equip_sound.as_ref()?;
+        if slot == EquipmentSlot::Saddle
+            && sound.registry_ref() == Some(&sound_events::ENTITY_HORSE_SADDLE)
+            && let Some(saddle_sound) = self.saddle_equip_sound()
+        {
+            return Some(saddle_sound);
+        }
+
+        Some(sound)
+    }
+
     /// Plays the equip sound and equip game event.
     pub fn on_equip_item(&self, slot: EquipmentSlot, previous: &ItemStack, stack: &ItemStack) {
         if self.is_spectator()
@@ -90,7 +116,7 @@ impl Living<'_> {
             && let Some(sound) = self.equip_sound(slot, stack)
             && let Some(world) = self.level()
         {
-            world.play_sound_at(sound, self.sound_source(), self.position(), 1.0, 1.0, None);
+            world.play_sound_holder_at(sound, self.sound_source(), self.position(), 1.0, 1.0, None);
         }
 
         if self.does_emit_equip_event(slot) {
@@ -131,12 +157,15 @@ impl Living<'_> {
 
     /// Emits event when use effects allow interaction vibrations.
     pub fn cause_use_vibration(&self, stack: &ItemStack, event: GameEventRef) {
-        if stack
-            .get(USE_EFFECTS)
-            .is_some_and(|effects| effects.interact_vibrations)
-        {
+        if Self::item_interact_vibrations(stack) {
             self.game_event(event);
         }
+    }
+
+    fn item_interact_vibrations(stack: &ItemStack) -> bool {
+        stack
+            .get(USE_EFFECTS)
+            .is_some_and(|effects| effects.interact_vibrations)
     }
 
     /// Returns the active hand, if an item is in use.
@@ -328,12 +357,22 @@ impl Living<'_> {
     /// Stops use without calling the release hook.
     pub fn stop_using_item(&self) {
         let was_using_item = self.is_using_item();
-        let use_item = self.living_base().use_item();
         self.set_living_entity_flag(USING_ITEM_FLAG, false);
-        if was_using_item {
-            self.cause_use_vibration(&use_item, &vanilla_game_events::ITEM_INTERACT_FINISH);
+        if was_using_item && self.use_item_interact_vibrations() {
+            self.game_event(&vanilla_game_events::ITEM_INTERACT_FINISH);
         }
         self.living_base().clear_use_item();
+    }
+
+    fn use_item_interact_vibrations(&self) -> bool {
+        let hand = self.get_used_item_hand();
+        if let Some(player) = self.cast::<Player>() {
+            let inventory = player.inventory.lock();
+            if inventory.holds_use_item(hand) {
+                return Self::item_interact_vibrations(inventory.get_item_in_hand(hand));
+            }
+        }
+        Self::item_interact_vibrations(&self.living_base().use_item())
     }
 
     /// Refreshes transient item and enchantment attribute modifiers for one equipment slot.
@@ -497,17 +536,10 @@ pub fn with_equipment_slot_mut<E: Parts>(
     visitor(equipment.get_mut(slot));
 }
 
-/// Returns the equip sound Steel can currently resolve for this entity.
+/// Default for entities without a saddle sound override.
 #[must_use]
-pub fn equip_sound<E: Parts>(
-    _entity: &E,
-    slot: EquipmentSlot,
-    stack: &ItemStack,
-) -> Option<SoundEventRef> {
-    let equippable = stack.get_equippable()?;
-    (slot == equippable.slot)
-        .then(|| equippable.equip_sound.registry_ref())
-        .flatten()
+pub const fn saddle_equip_sound<E: Parts>(_entity: &E) -> Option<&'static SoundEventHolder> {
+    None
 }
 
 /// Whether changing `slot` emits the equip game event. Every slot does by default.

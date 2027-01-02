@@ -78,7 +78,8 @@ fn send_particle(
 
     let result = if ctx.argument("viewers").is_ok() {
         let mut result = 0;
-        for player in ctx.players("viewers")? {
+        let viewers = ctx.players("viewers")?;
+        for player in viewers {
             if world.send_particles_to(
                 &player,
                 particle.clone(),

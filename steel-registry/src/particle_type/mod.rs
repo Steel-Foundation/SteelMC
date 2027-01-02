@@ -12,10 +12,11 @@ use steel_utils::{Downcast as _, DowncastType, DowncastTypeKey, ErasedType, Iden
 
 use crate::{REGISTRY, RegistryExt};
 pub use options::{
-    BlockParticleOption, ColorParticleOption, DustColorTransitionOptions, DustParticleOptions,
-    GeyserBaseParticleOptions, GeyserParticleOptions, ItemParticleOption, PowerParticleOption,
-    SculkChargeParticleOptions, ShriekParticleOption, SimpleParticleOptions, SpellParticleOption,
-    TrailParticleOption, VibrationParticleOption,
+    BlockParticleOption, BubbleColumnUpParticleOptions, ColorParticleOption,
+    DustColorTransitionOptions, DustParticleOptions, GeyserBaseParticleOptions,
+    GeyserParticleOptions, ItemParticleOption, PowerParticleOption, SculkChargeParticleOptions,
+    ShriekParticleOption, SimpleParticleOptions, SpellParticleOption, TrailParticleOption,
+    VibrationParticleOption, WaterCurrentDownParticleOptions,
 };
 pub use registry::ParticleTypeRegistry;
 
@@ -236,17 +237,19 @@ mod tests {
     use std::io::Cursor;
 
     use glam::DVec3;
+    use simdnbt::owned::NbtCompound;
 
     use steel_utils::codec::VarInt;
     use steel_utils::serial::{ReadFrom, WriteTo};
     use steel_utils::{ArgbColor, BlockPos, BlockStateId, Identifier, RgbColor};
 
     use super::{
-        BlockParticleOption, ColorParticleOption, DustColorTransitionOptions, DustParticleOptions,
-        GeyserBaseParticleOptions, GeyserParticleOptions, ItemParticleOption, ParticleData,
-        ParticleOptions, ParticleType, ParticleTypeRegistry, PowerParticleOption,
-        SculkChargeParticleOptions, ShriekParticleOption, SpellParticleOption, TrailParticleOption,
-        VibrationParticleOption,
+        BlockParticleOption, BubbleColumnUpParticleOptions, ColorParticleOption,
+        DustColorTransitionOptions, DustParticleOptions, GeyserBaseParticleOptions,
+        GeyserParticleOptions, ItemParticleOption, ParticleData, ParticleOptions, ParticleType,
+        ParticleTypeRegistry, PowerParticleOption, SculkChargeParticleOptions,
+        ShriekParticleOption, SpellParticleOption, TrailParticleOption, VibrationParticleOption,
+        WaterCurrentDownParticleOptions,
     };
     use crate::item_stack_template::ItemStackTemplate;
     use crate::position_source::{BlockPositionSource, EntityPositionSource, PositionSource};
@@ -271,6 +274,22 @@ mod tests {
         };
         assert_eq!(cursor.position() as usize, encoded.len());
         assert_eq!(decoded, expected);
+    }
+
+    #[test]
+    fn bubble_column_options_apply_vanilla_defaults_and_bounds() {
+        let empty = NbtCompound::new();
+        assert!(WaterCurrentDownParticleOptions::from_nbt(&empty).is_err());
+        assert_eq!(
+            BubbleColumnUpParticleOptions::from_nbt(&empty),
+            Ok(BubbleColumnUpParticleOptions::new(0.0))
+        );
+
+        let mut options = NbtCompound::new();
+        options.insert("radius", -0.0_f32);
+        options.insert("pop_chance", 1.01_f32);
+        assert!(WaterCurrentDownParticleOptions::from_nbt(&options).is_err());
+        assert!(BubbleColumnUpParticleOptions::from_nbt(&options).is_err());
     }
 
     #[test]
@@ -301,6 +320,14 @@ mod tests {
         assert_round_trip(ParticleData::new(
             &vanilla_particle_types::GEYSER_BASE,
             GeyserBaseParticleOptions::new(7, 0.75),
+        ));
+        assert_round_trip(ParticleData::new(
+            &vanilla_particle_types::CURRENT_DOWN,
+            WaterCurrentDownParticleOptions::new(0.5),
+        ));
+        assert_round_trip(ParticleData::new(
+            &vanilla_particle_types::BUBBLE_COLUMN_UP,
+            BubbleColumnUpParticleOptions::new(0.25),
         ));
         assert_round_trip(ParticleData::new(
             &vanilla_particle_types::DRAGON_BREATH,

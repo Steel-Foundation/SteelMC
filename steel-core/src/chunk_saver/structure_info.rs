@@ -3,25 +3,46 @@ use std::io;
 use rustc_hash::FxHashMap;
 
 use steel_utils::{ChunkPos, Identifier};
+use steel_worldgen::structure::start::{ExplorationClaimId, StructureStartReferences};
 
-use super::{ChunkStorage, PersistentChunk};
+use super::{ChunkStorage, PersistentChunk, PersistentStructureStart};
 use crate::chunk::status::ChunkStatus;
 
-/// Reference counts of valid starts in a chunk whose structure stage is complete.
+/// Reference counts and exploration claims of valid starts in a completed structure stage.
 /// This snapshot does not construct chunk sections, entities, or structure pieces.
 #[derive(Debug, PartialEq, Eq)]
 pub struct ChunkStructureInfo {
-    starts: FxHashMap<Identifier, i32>,
+    starts: FxHashMap<Identifier, StructureStartReferences>,
 }
 
 impl ChunkStructureInfo {
+    pub(super) fn empty() -> Self {
+        Self {
+            starts: FxHashMap::default(),
+        }
+    }
+
     pub(super) fn from_persistent(data: &PersistentChunk<'_>, status: ChunkStatus) -> Option<Self> {
+        Self::from_starts(&data.structure_starts, status)
+    }
+
+    pub(super) fn from_starts(
+        structure_starts: &[PersistentStructureStart],
+        status: ChunkStatus,
+    ) -> Option<Self> {
         (status >= ChunkStatus::StructureStarts).then(|| Self {
-            starts: data
-                .structure_starts
+            starts: structure_starts
                 .iter()
                 .filter(|start| !start.pieces.is_empty())
-                .map(|start| (start.structure.clone(), start.references))
+                .map(|start| {
+                    (
+                        start.structure.clone(),
+                        StructureStartReferences {
+                            count: start.references,
+                            exploration_claim: start.exploration_claim,
+                        },
+                    )
+                })
                 .collect(),
         })
     }
@@ -29,9 +50,18 @@ impl ChunkStructureInfo {
     /// Whether a valid start satisfies the requested reference constraint.
     #[must_use]
     pub fn contains(&self, structure: &Identifier, require_unreferenced: bool) -> bool {
+        self.matches_search(structure, require_unreferenced, None)
+    }
+
+    pub(crate) fn matches_search(
+        &self,
+        structure: &Identifier,
+        require_unreferenced: bool,
+        claim: Option<ExplorationClaimId>,
+    ) -> bool {
         self.starts
             .get(structure)
-            .is_some_and(|references| !require_unreferenced || *references == 0)
+            .is_some_and(|references| references.matches_search(require_unreferenced, claim))
     }
 }
 
@@ -45,7 +75,7 @@ impl ChunkStorage {
     ) -> io::Result<Option<ChunkStructureInfo>> {
         match self {
             Self::Disk(storage) => storage.read_structure_info(pos, thread_pool).await,
-            Self::RamOnly(storage) => Ok(storage.read_structure_info(pos).await),
+            Self::RamOnly(storage) => Ok(storage.read_structure_info(pos)),
         }
     }
 }
@@ -101,11 +131,8 @@ mod tests {
             );
             for status in [ChunkStatus::Empty, ChunkStatus::StructureStarts] {
                 let prepared =
-                    ChunkStorage::prepare_chunk_save(&chunk, status, &[], true).expect("snapshot");
-                storage
-                    .save_chunk_data(prepared, &pool)
-                    .await
-                    .expect("save");
+                    ChunkStorage::prepare_chunk_save(&chunk, status, true).expect("snapshot");
+                storage.save_chunk_data_sync(prepared).expect("save");
                 let info = storage
                     .read_structure_info(pos, &pool)
                     .await

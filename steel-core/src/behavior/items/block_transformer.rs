@@ -82,14 +82,16 @@ pub(crate) fn use_on(context: &mut UseOnContext) -> InteractionResult {
             .world
             .set_block(pos, new_state, UpdateFlags::UPDATE_ALL_IMMEDIATE);
 
-        context.world.play_sound_holder_at(
-            &transform.sound,
-            SoundSource::Blocks,
-            pos.get_center(),
-            1.0,
-            1.0,
-            Some(context.player.id()),
-        );
+        if let Some(sound) = &transform.sound {
+            context.world.play_sound_holder_at(
+                sound,
+                SoundSource::Blocks,
+                pos.get_center(),
+                1.0,
+                1.0,
+                Some(context.player.id()),
+            );
+        }
 
         let particle_event = particle_event(transform.particle);
         if let Some(event) = particle_event {

@@ -148,16 +148,24 @@ impl ItemBehavior for MapItem {
     }
 
     fn inventory_tick(&self, context: &mut InventoryTickContext<'_>) {
-        let Some(stack) = context.with_item(|stack| stack.copy_with_count(stack.count())) else {
+        let world = context.world;
+        let viewer = context.owner.cast::<Player>();
+        let Some((stack, notice)) = context.with_item(|stack| {
+            let (_, notice) = MapItemSavedData::refresh_exploration_stack(world, stack, viewer);
+            (stack.copy_with_count(stack.count()), notice)
+        }) else {
             return;
         };
-        let Some(data) = Self::get_saved_data(context.world, &stack) else {
+        let Some(player) = viewer else {
             return;
         };
-        let Some(player) = context.owner.cast::<Player>() else {
+        if let Some(notice) = notice {
+            notice.send(player);
+        }
+        let Some(data) = Self::get_saved_data(world, &stack) else {
             return;
         };
-        let Some(player) = context.world.players.get_by_uuid(&player.gameprofile.id()) else {
+        let Some(player) = world.players.get_by_uuid(&player.gameprofile.id()) else {
             return;
         };
         MapItemSavedData::tick_carried_by(&data, Arc::clone(&player), &stack, None);

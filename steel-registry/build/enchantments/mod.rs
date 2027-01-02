@@ -9,10 +9,10 @@ use steel_utils::Identifier;
 use steel_utils::types::GameType;
 
 use crate::generator_functions::generate_sound_event_ref;
+use crate::nbt::{NbtCompoundOrder, NbtValueHint, generate_nbt_compound};
 
 mod effects;
 mod generation;
-mod nbt;
 mod parsing;
 
 use effects::{
@@ -22,7 +22,6 @@ use effects::{
     generate_targeted_entity_effects, generate_targeted_value_effects,
 };
 use generation::generate_enchantment_effects;
-use nbt::{NbtValueHint, generate_nbt_compound};
 use parsing::{
     damage_type_ref_token, identifier_token, parse_enchantment_target, parse_entity_effect_json,
     parse_required_tag, parse_requirements_json, slot_to_tokens,
@@ -595,7 +594,13 @@ pub(crate) fn build() -> TokenStream {
             &mut value_statics,
             &mut value_static_counter,
         );
-        let effects_nbt = generate_nbt_compound(effects_nbt, "effects", NbtValueHint::Infer);
+
+        let effects_nbt = generate_nbt_compound(
+            effects_nbt,
+            "effects",
+            NbtValueHint::Infer,
+            NbtCompoundOrder::Input,
+        );
 
         stream.extend(quote! {
             fn #effects_nbt_fn_ident() -> NbtCompound {

@@ -226,6 +226,7 @@ fn spawn_data_clamps_position_and_refreshes_old_transform() {
         "Pos",
         NbtList::Double(vec![100_000_000.0, -100_000_000.0, 100_000_000.0]),
     );
+    nbt.insert("Motion", NbtList::Float(vec![0.25, -0.5, 0.75]));
     nbt.insert("Rotation", NbtList::Float(vec![90.0, -30.0]));
 
     let mut bytes = Vec::new();
@@ -241,6 +242,7 @@ fn spawn_data_clamps_position_and_refreshes_old_transform() {
     );
     assert_eq!(entity.position(), expected_position);
     assert_eq!(entity.base().old_position(), expected_position);
+    assert_eq!(entity.velocity(), DVec3::new(0.25, -0.5, 0.75));
     assert_eq!(entity.rotation(), (90.0, -30.0));
     assert_eq!(entity.base().old_rotation(), (90.0, -30.0));
 }
@@ -780,7 +782,6 @@ struct LivingFluidTestEntity {
     entity_type: EntityTypeRef,
     affected_by_fluids: bool,
     can_stand_on_fluid: bool,
-    on_non_air_block_for_frost: bool,
     in_wall_for_base_tick: bool,
     rejects_wither: bool,
 }
@@ -818,7 +819,6 @@ impl LivingFluidTestEntity {
             entity_type: &vanilla_entities::PLAYER,
             affected_by_fluids,
             can_stand_on_fluid: false,
-            on_non_air_block_for_frost: false,
             in_wall_for_base_tick: false,
             rejects_wither: false,
         }
@@ -845,11 +845,6 @@ impl LivingFluidTestEntity {
 
     const fn with_entity_type(mut self, entity_type: EntityTypeRef) -> Self {
         self.entity_type = entity_type;
-        self
-    }
-
-    const fn with_non_air_frost_block(mut self) -> Self {
-        self.on_non_air_block_for_frost = true;
         self
     }
 
@@ -947,10 +942,6 @@ impl LivingFluidTestEntity {
     fn living_can_stand_on_fluid(&self, _fluid_state: FluidState) -> bool {
         self.can_stand_on_fluid
     }
-
-    fn living_is_on_non_air_block_for_frost(&self) -> bool {
-        self.on_non_air_block_for_frost
-    }
 }
 
 impl LivingTable for LivingFluidTestEntity {
@@ -958,7 +949,6 @@ impl LivingTable for LivingFluidTestEntity {
         can_be_affected: Self::living_can_be_affected,
         is_affected_by_fluids: Self::living_is_affected_by_fluids,
         can_stand_on_fluid: Self::living_can_stand_on_fluid,
-        is_on_non_air_block_for_frost: Self::living_is_on_non_air_block_for_frost,
         ..LivingProps::new()
     };
 }

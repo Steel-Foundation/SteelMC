@@ -26,13 +26,13 @@ use crate::{
     },
     block_entity::{
         BLOCK_ENTITIES, SharedBlockEntity,
-        entities::{CHEST_SLOTS, ChestBlockEntity},
+        entities::{CHEST_SLOTS, ChestBlockEntity, JukeboxBlockEntity},
     },
     entity::{EntityMethods as _, ai::path::PathComputationType},
     inventory::{
         container::calculate_redstone_signal_from_containers,
         lock::{ContainerLockGuard, ContainerRef},
-        menu::kinds::block_chest,
+        menu::kinds::{block_chest, jukebox_chest},
     },
     nameable::Nameable,
     player::Player,
@@ -361,31 +361,31 @@ pub(crate) fn use_without_item(
     }
     let inventory = Arc::clone(&player.inventory);
     let open_world = Arc::clone(world);
-    player.open_loot_container_menu(
-        chest.owners.iter().map(Arc::clone).collect(),
-        move |player| {
-            let current_state = open_world.get_block_state(pos);
-            if current_state != state
-                || ChestBlock::get_container(current_state, &open_world, pos, false).is_none()
-                || !chest.owners.iter().all(|owner| {
-                    owner
-                        .downcast_ref::<ChestBlockEntity>()
-                        .is_some_and(|chest| chest.can_open(player))
-                })
-            {
-                return;
-            }
-            player.open_menu(title, move |context| {
-                block_chest(
-                    inventory,
-                    context.container_id,
-                    chest.owners,
-                    chest.containers,
-                    CHEST_SLOTS,
-                )
-            });
-        },
-    );
+    if !player.unpack_container_loot(&chest.owners) {
+        return InteractionResult::Success;
+    }
+    player.open_menu(title, move |context| {
+        if chest.owners.len() == 1
+            && let Some(jukebox) = open_world.get_block_entity(pos.below())
+            && jukebox.is::<JukeboxBlockEntity>()
+        {
+            return jukebox_chest(
+                inventory,
+                context.container_id,
+                chest.owners,
+                chest.containers,
+                jukebox,
+            );
+        }
+
+        block_chest(
+            inventory,
+            context.container_id,
+            chest.owners,
+            chest.containers,
+            CHEST_SLOTS,
+        )
+    });
     InteractionResult::Success
 }
 
