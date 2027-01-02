@@ -40,7 +40,7 @@ const PERF_RECORDING_DURATION: Duration = Duration::from_secs(10);
 const PROFILING_RESULTS_DIR: &str = "debug/profiling";
 
 /// Chunk-map phase timings recorded for every world tick.
-const CHUNK_MAP_PHASE_COUNT: usize = 14;
+const CHUNK_MAP_PHASE_COUNT: usize = 13;
 
 /// Chunk-map counters recorded for every world tick.
 const CHUNK_MAP_COUNT_COUNT: usize = 17;
@@ -525,7 +525,6 @@ impl ChunkMapMetrics {
             ticking_snapshot_rebuild,
             rebuilt_ticking_chunk_count,
             lookup_cache: readiness_lookup_cache,
-            schedule_generation,
             scheduled_count,
             run_generation,
             process_unloads,
@@ -556,7 +555,6 @@ impl ChunkMapMetrics {
                 ("readiness_reconcile", *readiness_reconcile),
                 ("post_process_generation", *post_process_generation),
                 ("ticking_snapshot_rebuild", *ticking_snapshot_rebuild),
-                ("schedule_generation", *schedule_generation),
                 ("run_generation", *run_generation),
                 ("process_unloads", *process_unloads),
                 ("broadcast_changes", *broadcast_changes),

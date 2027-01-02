@@ -17,7 +17,7 @@ mod shulker_box_menu;
 pub use anvil_menu::{AnvilKind, anvil};
 pub use basic_menu::BasicKind;
 pub use beacon_menu::{BeaconKind, beacon};
-pub(crate) use block_chest_menu::block_chest;
+pub(crate) use block_chest_menu::{block_chest, jukebox_chest};
 pub use brewing_stand_menu::{BrewingStandMenuKind, brewing_stand_menu};
 pub use crafting_menu::{CraftingKind, crafting};
 pub use enchantment_menu::{EnchantmentKind, enchantment};

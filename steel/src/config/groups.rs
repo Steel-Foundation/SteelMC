@@ -13,6 +13,7 @@ use steel_core::permission::{
     PermissionGroupStore, PermissionGroupStoreError, PermissionGroups, PermissionGroupsConfig,
     PermissionMetadataRuleConfig, PermissionMetadataValue,
 };
+use steel_utils::atomic_file;
 
 pub(super) const DEFAULT_GROUPS: &str = include_str!("../../../package-content/groups.toml");
 pub(super) const DEFAULT_COLLECTIONS: &str =
@@ -273,9 +274,7 @@ async fn write_atomic_config(path: &Path, contents: String) -> io::Result<()> {
         ));
     };
     async_fs::create_dir_all(parent).await?;
-    let temp_path = path.with_extension("toml.tmp");
-    async_fs::write(&temp_path, contents).await?;
-    async_fs::rename(temp_path, path).await
+    atomic_file::write(path, contents.as_bytes()).await
 }
 
 pub(super) fn load_or_create_groups(

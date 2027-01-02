@@ -13,7 +13,6 @@ use rustc_hash::FxHashMap;
 
 use steel_utils::BlockPos;
 
-mod removal;
 #[cfg(test)]
 mod tests;
 mod tree;
@@ -168,29 +167,6 @@ impl JavaBlockPosSet {
 
     pub(crate) fn java_ordered_positions(&self) -> Vec<BlockPos> {
         self.java_order().copied().collect()
-    }
-
-    pub(crate) fn pop_java_ordered_position(&mut self) -> Option<BlockPos> {
-        let index = self
-            .buckets
-            .iter()
-            .position(|bucket| bucket.head != EMPTY)?;
-        let bucket = self.buckets[index];
-        let node = bucket.head;
-        let entry = &self.entries[node as usize];
-        let pos = entry.pos;
-        self.buckets[index].head = entry.next;
-        self.len -= 1;
-        if self.buckets[index].head == EMPTY {
-            self.buckets[index].tail = 0;
-        } else if bucket.is_tree() {
-            let next = self.buckets[index].head;
-            self.links_mut(next).prev = EMPTY;
-            // Iterator removal preserves linked order rather than moving the tree root.
-            self.remove_from_tree(node);
-        }
-        self.trees.remove(&node);
-        Some(pos)
     }
 
     #[cfg(test)]

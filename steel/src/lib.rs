@@ -13,15 +13,18 @@ use std::{
 use tokio::{net::TcpListener, runtime::Runtime, select};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
-use steel_core::{
-    GIT_HASH_SHORT, command::CommandRegistry, permission::PermissionManager, server::Server,
-};
+use steel_core::{command::CommandRegistry, permission::PermissionManager, server::Server};
 use steel_login::{JavaTcpClient, ServerConnectionSession};
 
 /// Server configuration module.
 pub mod config;
 /// A module for logging utilities.
 pub mod logger;
+
+/// The full hash of the commit this build was made from.
+pub const GIT_HASH: &str = env!("GIT_HASH");
+/// The short hash of the commit this build was made from.
+pub const GIT_HASH_SHORT: &str = env!("GIT_HASH_SHORT");
 
 /// Static access to the server
 pub static SERVER: OnceLock<Arc<Server>> = OnceLock::new();
@@ -118,6 +121,7 @@ impl SteelServer {
             worlds_config,
             permissions,
             command_registry,
+            GIT_HASH_SHORT,
         )
         .await
         .map_err(SteelServerError::Core)?;

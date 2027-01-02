@@ -12,10 +12,10 @@ use steel_registry::stat::vanilla_stat_types;
 use steel_registry::{vanilla_entities, vanilla_game_events, vanilla_items};
 use steel_utils::TICKS_PER_SECOND;
 
-use super::throw_projectile::throw_sound_pitch;
 use crate::behavior::{InteractionResult, ItemBehavior, UseItemContext};
 use crate::entity::entities::FishingHookEntity;
 use crate::entity::prelude::*;
+use crate::entity::projectile::throw_sound_pitch;
 use crate::entity::{RemovalReason, SharedEntity, next_entity_id};
 
 /// Behavior for the fishing rod item.

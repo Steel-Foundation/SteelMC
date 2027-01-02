@@ -6,12 +6,11 @@ use super::{decode_file, encode_file};
 use crate::player::{GAME_PROFILE_CACHE_LIMIT, KnownPlayer, KnownPlayers};
 
 const KNOWN_PLAYERS_MAGIC: [u8; 4] = *b"STLK";
-pub(super) const KNOWN_PLAYERS_STORAGE_VERSION: u16 = 1;
-const KNOWN_PLAYERS_DATA_VERSION: i32 = 1;
+/// v2: Dropped redundant inner `data_version` and enabled zstd frame checksums + exact decoding.
+pub(super) const KNOWN_PLAYERS_STORAGE_VERSION: u16 = 2;
 
 #[derive(SchemaWrite, SchemaRead)]
 pub(super) struct KnownPlayersFile {
-    data_version: i32,
     players: Vec<KnownPlayerFile>,
 }
 
@@ -25,7 +24,6 @@ struct KnownPlayerFile {
 impl KnownPlayersFile {
     pub(super) fn from_known_players(players: &KnownPlayers) -> Self {
         Self {
-            data_version: KNOWN_PLAYERS_DATA_VERSION,
             players: players
                 .entries()
                 .iter()
@@ -39,25 +37,14 @@ impl KnownPlayersFile {
         }
     }
 
-    pub(super) fn into_known_players(self) -> io::Result<KnownPlayers> {
-        if self.data_version != KNOWN_PLAYERS_DATA_VERSION {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "unsupported known player index payload version {}",
-                    self.data_version
-                ),
-            ));
-        }
-        Ok(KnownPlayers::from_entries(self.players.into_iter().map(
-            |player| {
-                KnownPlayer::with_expiration(
-                    Uuid::from_bytes(player.uuid),
-                    player.last_known_name,
-                    player.expires_at_millis,
-                )
-            },
-        )))
+    pub(super) fn into_known_players(self) -> KnownPlayers {
+        KnownPlayers::from_entries(self.players.into_iter().map(|player| {
+            KnownPlayer::with_expiration(
+                Uuid::from_bytes(player.uuid),
+                player.last_known_name,
+                player.expires_at_millis,
+            )
+        }))
     }
 }
 
@@ -71,6 +58,6 @@ pub(super) fn encode_known_players_file(file: &KnownPlayersFile) -> io::Result<V
 
 pub(super) fn decode_known_players_file(bytes: &[u8]) -> io::Result<KnownPlayersFile> {
     let payload = decode_file(KNOWN_PLAYERS_MAGIC, KNOWN_PLAYERS_STORAGE_VERSION, bytes)?;
-    wincode::deserialize(&payload)
+    wincode::deserialize_exact(&payload)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))
 }

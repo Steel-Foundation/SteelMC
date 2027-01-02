@@ -57,6 +57,12 @@ simple_tag_builder!(
 );
 simple_tag_builder!(biome, "worldgen/biome", "biome", "BiomeRegistry");
 simple_tag_builder!(
+    block_sound_set,
+    "block_sound_set",
+    "block_sound_set",
+    "BlockSoundSetRegistry"
+);
+simple_tag_builder!(
     damage_type,
     "damage_type",
     "damage_type",
