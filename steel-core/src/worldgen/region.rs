@@ -27,8 +27,8 @@ use crate::behavior::{BLOCK_BEHAVIORS, FLUID_BEHAVIORS};
 use crate::block_entity::{BLOCK_ENTITIES, SharedBlockEntity};
 use crate::chunk::{
     Chunk,
-    chunk_generation_task::ChunkHolderCache,
     chunk_holder::ChunkHolder,
+    chunk_holder_cache::ChunkHolderCache,
     chunk_pyramid::ChunkStep,
     full_chunk::FullChunkRef,
     heightmap::{Heightmap, HeightmapType},
@@ -366,7 +366,7 @@ impl<'a> WorldGenRegion<'a> {
             return None;
         }
 
-        let holder = self.cache.get(chunk_x, chunk_z);
+        let holder = self.cache.try_get(chunk_x, chunk_z)?;
         let chunk = holder.try_chunk(available_status)?;
         let published_status = holder.published_status()?;
         Some(WorldGenChunkRef {
@@ -1294,10 +1294,13 @@ impl<'region, 'world, 'profile> WorldGenBulkSectionAccess<'region, 'world, 'prof
         local_z: usize,
         state: BlockStateId,
     ) -> BlockStateId {
-        let Some(status) = holder.published_status() else {
+        let Some((status, chunk)) = holder
+            .published_status()
+            .and_then(|status| Some((status, holder.try_chunk(status)?)))
+        else {
             panic!("worldgen chunk data cannot lose its published status");
         };
-        if status < ChunkStatus::InitializeLight {
+        if !chunk.tracks_generation_writes(status) {
             return section.set_block_state_for_generation(local_x, local_y, local_z, state);
         }
 

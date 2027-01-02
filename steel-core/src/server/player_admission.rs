@@ -158,39 +158,29 @@ impl Server {
         connection_cancel: &CancellationToken,
         login_deadline_tick: u64,
     ) -> Result<(), DuplicatePlayerWaitError> {
-        loop {
-            let admission_changed = self.player_admission_changed.notified();
-            tokio::pin!(admission_changed);
-            admission_changed.as_mut().enable();
+        tokio::select! {
+            // A UUID freed on the deadline tick is still admitted, so check it first.
+            biased;
+            () = self.player_admission_changed.wait_for(|| {
+                let existing = {
+                    let admissions = self.player_admissions.lock();
+                    let existing = self.online_players.get_by_uuid(&uuid);
+                    if existing.is_none() && !admissions.contains_key(&uuid) {
+                        return true;
+                    }
+                    existing
+                };
 
-            let existing = {
-                let admissions = self.player_admissions.lock();
-                let existing = self.online_players.get_by_uuid(&uuid);
-                if existing.is_none() && !admissions.contains_key(&uuid) {
-                    return Ok(());
+                if let Some(existing) = existing
+                    && !existing.connection.closed()
+                {
+                    existing.disconnect(translations::MULTIPLAYER_DISCONNECT_DUPLICATE_LOGIN.msg());
                 }
-                existing
-            };
-
-            if let Some(existing) = existing
-                && !existing.connection.closed()
-            {
-                existing.disconnect(translations::MULTIPLAYER_DISCONNECT_DUPLICATE_LOGIN.msg());
-            }
-
-            tokio::select! {
-                biased;
-                () = connection_cancel.cancelled() => {
-                    return Err(DuplicatePlayerWaitError::Cancelled);
-                }
-                () = self.cancel_token.cancelled() => {
-                    return Err(DuplicatePlayerWaitError::Cancelled);
-                }
-                () = &mut admission_changed => {}
-                () = self.wait_until_tick(login_deadline_tick) => {
-                    return Err(DuplicatePlayerWaitError::TimedOut);
-                }
-            }
+                false
+            }) => Ok(()),
+            () = connection_cancel.cancelled() => Err(DuplicatePlayerWaitError::Cancelled),
+            () = self.cancel_token.cancelled() => Err(DuplicatePlayerWaitError::Cancelled),
+            () = self.wait_until_tick(login_deadline_tick) => Err(DuplicatePlayerWaitError::TimedOut),
         }
     }
 

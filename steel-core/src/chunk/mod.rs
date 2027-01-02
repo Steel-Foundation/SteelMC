@@ -1,8 +1,9 @@
 //! This module contains all the chunk related structures and logic.
 
 mod block_entity_listener;
-pub mod chunk_generation_task;
+mod chunk_generation_scheduler;
 pub mod chunk_holder;
+pub mod chunk_holder_cache;
 /// The chunk map manages chunk loading, generation, and lifecycle.
 pub mod chunk_map;
 pub mod chunk_pyramid;

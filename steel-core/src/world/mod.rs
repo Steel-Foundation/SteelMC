@@ -103,7 +103,7 @@ use crate::{
         GameTime, GameTimeSource, LevelDataManager, RespawnData, WorldGenerationSettings,
     },
     player::{Player, connection::NetworkConnection},
-    poi::{PoiStorage, PointOfInterestStorage},
+    poi::{PoiStorage, PointOfInterestStorage, persistence::PersistentPoiColumn},
 };
 use crate::{chunk::chunk_map::ChunkMapGameTickTimings, world::weather::Weather};
 
@@ -443,7 +443,7 @@ impl World {
         }
 
         Ok(Arc::new_cyclic(|weak_self: &Weak<World>| {
-            let chunk_map = Arc::new(ChunkMap::new_with_storage_and_ticket_storage(
+            let chunk_map = ChunkMap::new_with_storage_and_ticket_storage(
                 chunk_runtime,
                 Weak::clone(weak_self),
                 dimension_type,
@@ -455,8 +455,8 @@ impl World {
                 config.view_distance,
                 config.simulation_distance,
                 ticket_storage,
-            ));
-            chunk_map.start_generation_refill_loop();
+            );
+            chunk_map.start_generation_scheduler();
 
             Self {
                 damage_history: Arc::downgrade(&config.damage_history),
@@ -753,24 +753,41 @@ impl World {
         self.chunk_map.save_all_chunks().await
     }
 
+    fn is_poi_column_resolved(&self, pos: ChunkPos) -> bool {
+        let storage = self.poi_storage.lock();
+        storage.is_column_loaded(pos) || storage.is_store_missing(pos)
+    }
+
+    fn apply_loaded_poi_column(&self, pos: ChunkPos, column: Option<&PersistentPoiColumn>) {
+        let mut storage = self.poi_storage.lock();
+        if storage.is_column_loaded(pos) {
+            return;
+        }
+        match column {
+            Some(column) => storage.insert_loaded_column(pos, column, false),
+            None => storage.mark_store_missing(pos),
+        }
+    }
+
     /// Loads a POI column unless it is resident or known to be absent on disk.
     pub async fn load_poi_column(&self, pos: ChunkPos) -> io::Result<()> {
-        {
-            let storage = self.poi_storage.lock();
-            if storage.is_column_loaded(pos) || storage.is_store_missing(pos) {
-                return Ok(());
-            }
+        if self.is_poi_column_resolved(pos) {
+            return Ok(());
         }
 
         let column = self.poi_store.load_column(pos).await?;
-        let mut storage = self.poi_storage.lock();
-        if storage.is_column_loaded(pos) {
+        self.apply_loaded_poi_column(pos, column.as_ref());
+        Ok(())
+    }
+
+    /// Loads a POI column synchronously unless it is resident or known to be absent on disk.
+    pub fn load_poi_column_sync(&self, pos: ChunkPos) -> io::Result<()> {
+        if self.is_poi_column_resolved(pos) {
             return Ok(());
         }
-        match column {
-            Some(column) => storage.insert_loaded_column(pos, &column, false),
-            None => storage.mark_store_missing(pos),
-        }
+
+        let column = self.poi_store.load_column_sync(pos)?;
+        self.apply_loaded_poi_column(pos, column.as_ref());
         Ok(())
     }
 

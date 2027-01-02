@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use crate::chunk::{
-    chunk_generation_task::ChunkHolderCache, chunk_holder::ChunkHolder,
+    chunk_holder::ChunkHolder, chunk_holder_cache::ChunkHolderCache,
     chunk_status_tasks::ChunkStatusTasks, status::ChunkStatus,
 };
 use crate::worldgen::context::WorldGenContext;
@@ -206,7 +206,7 @@ const fn const_max_status(a: Option<ChunkStatus>, b: Option<ChunkStatus>) -> Opt
 
 /// A task that generates a chunk.
 pub type ChunkStatusTask =
-    fn(Arc<WorldGenContext>, &ChunkStep, &Arc<ChunkHolderCache>, Arc<ChunkHolder>);
+    fn(&WorldGenContext, &ChunkStep, &Arc<ChunkHolderCache>, &Arc<ChunkHolder>);
 
 /// A chunk step (const-compatible).
 #[derive(Clone, Copy)]
@@ -244,15 +244,15 @@ impl ChunkStep {
     }
 }
 
-fn noop_task(
-    _context: Arc<WorldGenContext>,
+const fn noop_task(
+    _context: &WorldGenContext,
     _step: &ChunkStep,
     _cache: &Arc<ChunkHolderCache>,
-    _holder: Arc<ChunkHolder>,
+    _holder: &Arc<ChunkHolder>,
 ) {
 }
 
-/// Represents the hierarchy and dependencies for chunk generation or loading.
+/// Represents the hierarchy and dependencies for chunk generation.
 pub struct ChunkPyramid {
     steps: [ChunkStep; STATUS_COUNT],
 }
@@ -407,45 +407,6 @@ define_pyramid! {
         Spawn => {
             requirements: [(Features, 1)],
             task: ChunkStatusTasks::generate_spawn,
-        },
-        Full => {
-            task: ChunkStatusTasks::full,
-        },
-    };
-}
-
-define_pyramid! {
-    pub const LOADING_PYRAMID = {
-        Empty => {
-            task: noop_task,
-        },
-        StructureStarts => {
-            task: ChunkStatusTasks::load_structure_starts,
-        },
-        StructureReferences => {
-            task: noop_task,
-        },
-        NoiseBiomes => {
-            task: noop_task,
-        },
-        Biomes => {
-            task: noop_task,
-        },
-        Terrain => {
-            task: noop_task,
-        },
-        Features => {
-            task: ChunkStatusTasks::drop_noise_biomes,
-        },
-        InitializeLight => {
-            task: ChunkStatusTasks::initialize_light,
-        },
-        Light => {
-            requirements: [(InitializeLight, 1)],
-            task: ChunkStatusTasks::load_light,
-        },
-        Spawn => {
-            task: noop_task,
         },
         Full => {
             task: ChunkStatusTasks::full,
