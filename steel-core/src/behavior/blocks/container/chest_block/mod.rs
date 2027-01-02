@@ -1,7 +1,7 @@
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
-use smallvec::{SmallVec, smallvec};
+use smallvec::SmallVec;
 use text_components::TextComponent;
 
 use steel_macros::block_behavior;
@@ -26,13 +26,13 @@ use crate::{
     },
     block_entity::{
         BLOCK_ENTITIES, SharedBlockEntity,
-        entities::{CHEST_SLOTS, ChestBlockEntity},
+        entities::{CHEST_SLOTS, ChestBlockEntity, JukeboxBlockEntity},
     },
     entity::{EntityMethods as _, ai::path::PathComputationType},
     inventory::{
         container::calculate_redstone_signal_from_containers,
         lock::{ContainerLockGuard, ContainerRef},
-        menu::kinds::block_chest,
+        menu::kinds::{block_chest, jukebox_chest},
     },
     nameable::Nameable,
     player::Player,
@@ -51,11 +51,19 @@ pub struct ChestBlock {
     pub(crate) close_sound: SoundEventRef,
 }
 
+pub(crate) const DOUBLE_CHEST_HALVES: usize = 2;
+
 /// A chest's inventories in vanilla slot order, retaining their real owners.
 pub struct ChestContainer {
-    pub(crate) owners: SmallVec<[SharedBlockEntity; 2]>,
+    pub(crate) owners: SmallVec<SharedBlockEntity, DOUBLE_CHEST_HALVES>,
     /// Right half first for doubles; each half remains independently lockable.
-    pub containers: SmallVec<[ContainerRef; 2]>,
+    pub containers: SmallVec<ContainerRef, DOUBLE_CHEST_HALVES>,
+}
+
+impl ChestContainer {
+    const fn is_double(&self) -> bool {
+        self.owners.len() == DOUBLE_CHEST_HALVES
+    }
 }
 
 const FACING: &EnumProperty<Direction> = &BlockStateProperties::HORIZONTAL_FACING;
@@ -107,8 +115,10 @@ impl ChestBlock {
         {
             return None;
         }
+
         let chest_type = state.get_value(TYPE);
-        let mut owners: SmallVec<[SharedBlockEntity; 2]> = smallvec![first];
+        let mut owners: SmallVec<SharedBlockEntity, DOUBLE_CHEST_HALVES> = SmallVec::from([first]);
+
         if chest_type != ChestType::Single {
             let neighbor_pos = pos.relative(Self::connected_direction(state));
             let neighbor = world.get_block_state(neighbor_pos);
@@ -144,7 +154,8 @@ impl ChestBlock {
                 return name;
             }
         }
-        if chest.owners.len() == 2 {
+
+        if chest.is_double() {
             translations::CONTAINER_CHEST_DOUBLE.msg().component()
         } else {
             translations::CONTAINER_CHEST.msg().component()
@@ -344,10 +355,12 @@ pub(crate) fn use_without_item(
                     .message([title])
                     .component(),
             );
+
             let mut center = pos.get_center();
-            if chest.owners.len() == 2 {
+            if chest.is_double() {
                 center += DVec3::from(ChestBlock::connected_direction(state).offset_vec()) * 0.5;
             }
+
             world.play_sound_at(
                 &sound_events::BLOCK_CHEST_LOCKED,
                 SoundSource::Blocks,
@@ -361,31 +374,31 @@ pub(crate) fn use_without_item(
     }
     let inventory = Arc::clone(&player.inventory);
     let open_world = Arc::clone(world);
-    player.open_loot_container_menu(
-        chest.owners.iter().map(Arc::clone).collect(),
-        move |player| {
-            let current_state = open_world.get_block_state(pos);
-            if current_state != state
-                || ChestBlock::get_container(current_state, &open_world, pos, false).is_none()
-                || !chest.owners.iter().all(|owner| {
-                    owner
-                        .downcast_ref::<ChestBlockEntity>()
-                        .is_some_and(|chest| chest.can_open(player))
-                })
-            {
-                return;
-            }
-            player.open_menu(title, move |context| {
-                block_chest(
-                    inventory,
-                    context.container_id,
-                    chest.owners,
-                    chest.containers,
-                    CHEST_SLOTS,
-                )
-            });
-        },
-    );
+    if !player.unpack_container_loot(&chest.owners) {
+        return InteractionResult::Success;
+    }
+    player.open_menu(title, move |context| {
+        if chest.owners.len() == 1
+            && let Some(jukebox) = open_world.get_block_entity(pos.below())
+            && jukebox.is::<JukeboxBlockEntity>()
+        {
+            return jukebox_chest(
+                inventory,
+                context.container_id,
+                chest.owners,
+                chest.containers,
+                jukebox,
+            );
+        }
+
+        block_chest(
+            inventory,
+            context.container_id,
+            chest.owners,
+            chest.containers,
+            CHEST_SLOTS,
+        )
+    });
     InteractionResult::Success
 }
 

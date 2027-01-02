@@ -147,7 +147,8 @@ impl Player {
         }
 
         let domain = self.get_world().domain().to_owned();
-        for world in self.server().worlds.worlds_in_domain(&domain) {
+        let domain_worlds = self.server().worlds.worlds_in_domain(&domain);
+        for world in domain_worlds {
             world.set_difficulty(difficulty);
         }
     }

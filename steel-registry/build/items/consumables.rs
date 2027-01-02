@@ -1,6 +1,6 @@
 use super::{
     FromStr, Ident, Identifier, Span, ToShoutySnakeCase, TokenStream, Value, holder_set_token,
-    quote, registry_sound_event_holder_token, sound_event_value_token,
+    optional_sound_event_holder_token, quote, sound_event_value_token,
 };
 
 pub(super) fn mob_effect_ref_token(value: &str) -> TokenStream {
@@ -211,10 +211,7 @@ pub(super) fn consumable_component_token(value: &Value) -> TokenStream {
         "consume_seconds must be non-negative"
     );
     let animation = item_use_animation_token(object.get("animation"));
-    let sound = object.get("sound").map_or_else(
-        || registry_sound_event_holder_token("minecraft:entity.generic.eat", "consumable.sound"),
-        |value| sound_event_value_token(value, "consumable.sound"),
-    );
+    let sound = optional_sound_event_holder_token(value, "sound");
     let has_consume_particles = object.get("has_consume_particles").is_none_or(|value| {
         value
             .as_bool()

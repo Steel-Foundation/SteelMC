@@ -452,7 +452,7 @@ fn barrel_tracks_viewers_and_rechecks_open_state() {
     world.remove_player_for_world_change(&first);
     world.remove_player_for_world_change(&second);
     let chunk_map = &world.chunk_map;
-    chunk_map.stop_generation_refill_loop();
+    chunk_map.stop_generation_scheduler();
     chunk_map.task_tracker.close();
     chunk_map
         .chunk_runtime
@@ -512,4 +512,79 @@ fn pre_remove_preserves_slots_for_existing_menu_references() {
     let container = barrel.storage.container.lock();
     assert_eq!(container.items().len(), BARREL_SLOTS);
     assert!(container.items().iter().all(ItemStack::is_empty));
+}
+
+#[test]
+fn removing_a_barrel_updates_comparators_reading_through_a_block() {
+    use steel_registry::blocks::properties::BlockStateProperties;
+    use steel_utils::{ChunkPos, Direction, Downcast as _, types::UpdateFlags};
+
+    use crate::test_support::{fresh_test_world, insert_ready_full_chunk, tick_test_world};
+
+    init_vanilla_registry();
+    init_behaviors();
+    let world_fixture = fresh_test_world("barrel_removal_comparator");
+    let world = &world_fixture.world;
+    let barrel_pos = BlockPos::new(8, 64, 8);
+    let wall_pos = barrel_pos.relative(Direction::West);
+    let comparator_pos = wall_pos.relative(Direction::West);
+    insert_ready_full_chunk(world, ChunkPos::from_block_pos(barrel_pos));
+
+    assert!(world.set_block(
+        wall_pos,
+        vanilla_blocks::STONE.default_state(),
+        UpdateFlags::UPDATE_NONE,
+    ));
+    assert!(world.set_block(
+        comparator_pos.below(),
+        vanilla_blocks::STONE.default_state(),
+        UpdateFlags::UPDATE_NONE,
+    ));
+    assert!(world.set_block(
+        barrel_pos,
+        vanilla_blocks::BARREL.default_state(),
+        UpdateFlags::UPDATE_NONE,
+    ));
+    let comparator_state = vanilla_blocks::COMPARATOR
+        .default_state()
+        .set_value(&BlockStateProperties::HORIZONTAL_FACING, Direction::East);
+    assert!(world.set_block(comparator_pos, comparator_state, UpdateFlags::UPDATE_NONE));
+
+    let barrel = world
+        .get_block_entity(barrel_pos)
+        .expect("barrel block entity");
+    let barrel = barrel
+        .downcast_ref::<BarrelBlockEntity>()
+        .expect("barrel entity");
+    barrel
+        .storage
+        .container
+        .lock()
+        .set_item(0, ItemStack::new(&vanilla_items::STONE));
+    barrel.set_changed();
+
+    for tick in 1..=4 {
+        tick_test_world(world, tick, true);
+    }
+    assert!(
+        world
+            .get_block_state(comparator_pos)
+            .get_value(&BlockStateProperties::POWERED)
+    );
+
+    assert!(world.set_block(
+        barrel_pos,
+        vanilla_blocks::AIR.default_state(),
+        UpdateFlags::UPDATE_ALL,
+    ));
+    assert!(world.has_scheduled_block_tick(comparator_pos, &vanilla_blocks::COMPARATOR));
+
+    for tick in 5..=8 {
+        tick_test_world(world, tick, true);
+    }
+    assert!(
+        !world
+            .get_block_state(comparator_pos)
+            .get_value(&BlockStateProperties::POWERED)
+    );
 }

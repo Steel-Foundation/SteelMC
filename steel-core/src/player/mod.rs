@@ -66,7 +66,6 @@ use steel_registry::game_rules::GameRuleRef;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::items::ItemRef;
 use steel_registry::particle_type::{BlockParticleOption, ParticleData};
-use steel_registry::sound_event::SoundEventRef;
 use steel_registry::stat::vanilla_stat_types;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_entity_data::PlayerEntityData;
@@ -273,7 +272,7 @@ pub struct Player {
     /// snapshots this before encoding and compares after to detect stale batches.
     pub chunk_send_epoch: SyncMutex<u32>,
 
-    /// Domain-residence identity and persisted entities awaiting restoration.
+    /// Domain-residence identity and persisted entities and items awaiting restoration.
     residence: SyncMutex<PlayerResidenceState>,
     /// In-flight ender pearls thrown by this player, kept weakly so they persist
     /// with the player and re-spawn on login (vanilla `ServerPlayer.enderPearls`).
@@ -301,6 +300,8 @@ struct PlayerResidenceState {
     token: DomainResidenceToken,
     pending_root_vehicle: Option<PendingRootVehicleRestore>,
     pending_ender_pearls: Vec<PersistentEnderPearl>,
+    /// Saved cursor and menu input items to hand back once the player is in the world.
+    pending_menu_items: Vec<ItemStack>,
 }
 
 impl PlayerResidenceState {
@@ -309,6 +310,7 @@ impl PlayerResidenceState {
             token: DomainResidenceToken(1),
             pending_root_vehicle: None,
             pending_ender_pearls: Vec::new(),
+            pending_menu_items: Vec::new(),
         }
     }
 
@@ -319,6 +321,7 @@ impl PlayerResidenceState {
         self.token = DomainResidenceToken(next_token);
         self.pending_root_vehicle = None;
         self.pending_ender_pearls.clear();
+        self.pending_menu_items.clear();
         self.token
     }
 }
@@ -646,11 +649,28 @@ impl Player {
         self.movement.lock().finish_client_tick();
     }
 
-    /// Returns whether this player and `target` may damage each other.
+    /// returns whether pvp and team rules allow this player to damage `target`
     #[must_use]
-    pub fn can_harm_player(&self, _target: &Player) -> bool {
-        // TODO: Check scoreboard team friendly fire once teams exist.
-        self.get_world().get_game_rule(&PVP)
+    pub fn can_harm_player(&self, target: &Player) -> bool {
+        let world = self.get_world();
+        if !world.get_game_rule(&PVP) {
+            return false;
+        }
+
+        let Some(server) = self.server.upgrade() else {
+            return true;
+        };
+
+        if world.domain() != target.get_world().domain() {
+            return true;
+        }
+
+        server
+            .scoreboards
+            .get(world.domain())
+            .is_none_or(|scoreboard| {
+                scoreboard.do_teams_allow_damage(self.gameprofile.name(), target.gameprofile.name())
+            })
     }
 
     /// `Player.hurtServer`: player-specific guards and the difficulty scaling
@@ -706,7 +726,7 @@ impl Player {
             }
         }
 
-        if amount == 0.0 {
+        if amount == 0.0 && !source.knocks_back_players_without_damage() {
             return false;
         }
 
@@ -1165,16 +1185,11 @@ impl Player {
         }
     }
 
-    /// Marks live ender pearls as stored with this player so chunk saves remove
+    /// Marks live ender pearls as stored with this player so entity saves remove
     /// them from world storage and player data remains the sole owner.
     pub fn store_ender_pearls_with_player(&self) {
         for pearl in self.ender_pearls() {
-            let world = pearl.level();
-            let chunk = ChunkPos::from_entity_pos(pearl.position());
             pearl.set_removed(RemovalReason::StoredWithPlayer);
-            if let Some(world) = world {
-                world.mark_chunk_dirty(chunk);
-            }
         }
     }
 

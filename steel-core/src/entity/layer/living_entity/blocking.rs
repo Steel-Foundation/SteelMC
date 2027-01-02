@@ -13,6 +13,8 @@ use crate::inventory::equipment::EntityEquipment as _;
 use crate::player::Player;
 
 const PARTIAL_BLOCK_KNOCKBACK: f64 = 0.5;
+/// Damage assumed when checking whether a hit without damage would be blocked.
+const HARMLESS_HIT_BLOCKING_DAMAGE: f32 = 1.0;
 
 impl Living<'_> {
     /// Returns the blocking item once its use delay has elapsed.
@@ -31,24 +33,19 @@ impl Living<'_> {
             .then_some((self.get_used_item_hand(), use_item))
     }
 
-    /// Reduces incoming damage with the active blocking item.
+    /// Returns the damage stopped by the active blocking item, or `None` if it does not block.
+    ///
+    /// A harmless hit that still knocks players back can be blocked for zero damage.
     pub(super) fn apply_item_blocking(
         &self,
         world: &World,
         source: &DamageSource,
         damage: f32,
-    ) -> f32 {
-        if damage <= 0.0 {
-            return 0.0;
-        }
-        let Some((hand, blocking_with)) = self.item_blocking_with() else {
-            return 0.0;
-        };
-        let Some(blocks_attacks) = blocking_with.get(BLOCKS_ATTACKS) else {
-            return 0.0;
-        };
+    ) -> Option<f32> {
+        let (hand, blocking_with) = self.item_blocking_with()?;
+        let blocks_attacks = blocking_with.get(BLOCKS_ATTACKS)?;
         if blocks_attacks.is_bypassed_by(source.damage_type) {
-            return 0.0;
+            return None;
         }
         if source.direct_entity().is_some_and(|entity| {
             entity.is_type::<AbstractArrowLayer>()
@@ -58,7 +55,7 @@ impl Living<'_> {
                         .is_some_and(|arrow| *arrow.pierce_level.get() > 0)
                 })
         }) {
-            return 0.0;
+            return None;
         }
 
         let angle = source
@@ -71,6 +68,13 @@ impl Living<'_> {
                 vector::normalize(horizontal).dot(view).acos()
             });
 
+        if damage <= 0.0 {
+            return blocks_attacks
+                .resolve_blocked_damage(source.damage_type, HARMLESS_HIT_BLOCKING_DAMAGE, angle)
+                .filter(|_| source.knocks_back_players_without_damage())
+                .map(|_| 0.0);
+        }
+
         let damage_blocked =
             blocks_attacks.resolve_blocked_damage(source.damage_type, damage, angle);
         blocks_attacks::hurt_blocking_item(
@@ -78,9 +82,9 @@ impl Living<'_> {
             &blocking_with,
             self,
             hand,
-            damage_blocked,
+            damage_blocked.unwrap_or(0.0),
         );
-        if damage_blocked > 0.0
+        if let Some(damage_blocked) = damage_blocked
             && !source.is(vanilla_damage_type_tags::DamageTypeTag::IS_PROJECTILE)
             && let Some(attacker) = source
                 .direct_entity()

@@ -1,5 +1,7 @@
 //! Player interaction, leashes and shearing.
 
+use steel_registry::sound_event::SoundEventHolder;
+
 use super::*;
 use crate::entity::Leashable;
 use crate::entity::Living;
@@ -115,6 +117,7 @@ pub trait EntityInteraction: Entity {
                     continue;
                 };
                 if !equippable.can_be_sheared
+                    || equippable.slot != slot
                     || !has_infinite_materials
                         && item_stack
                             .has_enchantment_effect(EnchantmentEffectComponent::PreventArmorChange)
@@ -122,7 +125,10 @@ pub trait EntityInteraction: Entity {
                     continue;
                 }
 
-                let shearing_sound = equippable.shearing_sound.registry_ref();
+                let shearing_sound = equippable
+                    .shearing_sound
+                    .as_ref()
+                    .and_then(SoundEventHolder::registry_ref);
                 (equipment.take(slot), shearing_sound)
             };
             let (item_stack, shearing_sound) = sheared;

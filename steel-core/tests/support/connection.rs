@@ -1,14 +1,28 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 use text_components::TextComponent;
 
 use steel_protocol::packet_traits::{CompressionInfo, EncodedPacket};
+use steel_utils::locks::SyncMutex;
 
 use crate::player::connection::NetworkConnection;
 
 #[derive(Default)]
 pub(crate) struct TestConnection {
     closed: AtomicBool,
+    packets: Option<Arc<SyncMutex<Vec<EncodedPacket>>>>,
+}
+
+impl TestConnection {
+    pub(crate) fn recording(packets: Arc<SyncMutex<Vec<EncodedPacket>>>) -> Self {
+        Self {
+            packets: Some(packets),
+            ..Self::default()
+        }
+    }
 }
 
 impl NetworkConnection for TestConnection {
@@ -16,9 +30,17 @@ impl NetworkConnection for TestConnection {
         None
     }
 
-    fn send_encoded(&self, _packet: EncodedPacket) {}
+    fn send_encoded(&self, packet: EncodedPacket) {
+        if let Some(packets) = &self.packets {
+            packets.lock().push(packet);
+        }
+    }
 
-    fn send_encoded_bundle(&self, _packets: Vec<EncodedPacket>) {}
+    fn send_encoded_bundle(&self, bundle: Vec<EncodedPacket>) {
+        if let Some(packets) = &self.packets {
+            packets.lock().extend(bundle);
+        }
+    }
 
     fn disconnect_with_reason(&self, _reason: TextComponent) {
         self.close();

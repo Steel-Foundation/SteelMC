@@ -7,7 +7,7 @@ use steel_utils::{ChunkPos, SectionPos};
 
 use crate::chunk::{
     Chunk,
-    chunk_generation_task::ChunkHolderCache,
+    chunk_holder_cache::ChunkHolderCache,
     chunk_pyramid::GENERATION_PYRAMID,
     section::{ChunkSection, Sections},
     status::ChunkStatus,

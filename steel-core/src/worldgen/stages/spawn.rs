@@ -3,7 +3,7 @@ use std::sync::Arc;
 use steel_registry::vanilla_game_rules::SPAWN_MOBS;
 
 use crate::chunk::{
-    chunk_generation_task::ChunkHolderCache, chunk_holder::ChunkHolder, chunk_pyramid::ChunkStep,
+    chunk_holder::ChunkHolder, chunk_holder_cache::ChunkHolderCache, chunk_pyramid::ChunkStep,
 };
 use crate::worldgen::generator::ChunkGenerator;
 use crate::worldgen::generator::context::WorldGenContext;
@@ -11,14 +11,14 @@ use crate::worldgen::region::WorldGenRegion;
 use crate::worldgen::spawn::spawn_original_mobs;
 
 pub(crate) fn generate(
-    context: Arc<WorldGenContext>,
+    context: &WorldGenContext,
     step: &ChunkStep,
     cache: &Arc<ChunkHolderCache>,
-    holder: Arc<ChunkHolder>,
+    holder: &Arc<ChunkHolder>,
 ) {
-    let Some(biome_zoom_seed) = context.generator.original_mob_spawn_biome_seed() else {
+    if !context.generator.spawns_original_mobs() {
         return;
-    };
+    }
 
     let world = context.world();
     let world_seed = {
@@ -34,6 +34,6 @@ pub(crate) fn generate(
         .generator
         .create_worldgen_region_random(world_seed, center);
 
-    let mut region = WorldGenRegion::new(&context, step, cache, center, region_random);
-    spawn_original_mobs(&mut region, &world, world_seed, biome_zoom_seed);
+    let mut region = WorldGenRegion::new(context, step, cache, center, region_random);
+    spawn_original_mobs(&mut region, &world, world_seed);
 }
