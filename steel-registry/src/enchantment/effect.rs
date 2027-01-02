@@ -1,4 +1,4 @@
-use glam::DVec3;
+use glam::{DVec3, Vec3Swizzles};
 
 use steel_math::round_f64;
 use steel_utils::Identifier;
@@ -263,12 +263,10 @@ impl MovementPredicate {
         self.x.matches(velocity.x)
             && self.y.matches(velocity.y)
             && self.z.matches(velocity.z)
-            && self.speed.matches_sqr(
-                velocity.x * velocity.x + velocity.y * velocity.y + velocity.z * velocity.z,
-            )
+            && self.speed.matches_sqr(velocity.length_squared())
             && self
                 .horizontal_speed
-                .matches_sqr(velocity.x * velocity.x + velocity.z * velocity.z)
+                .matches_sqr(velocity.xz().length_squared())
             && self.vertical_speed.matches(velocity.y.abs())
             && self.fall_distance.matches(fall_distance)
     }

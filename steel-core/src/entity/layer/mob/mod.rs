@@ -7,12 +7,14 @@ mod spawn_armor;
 use std::ops::Deref;
 use std::sync::Arc;
 
-use glam::DVec3;
+use glam::{DVec3, Vec3Swizzles};
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
 
-use steel_math::trig;
-use steel_math::{DEG_TO_RAD, DEGREE_90, DEGREE_360, fast_floor, wrap_degrees};
+use steel_math::{
+    DEG_TO_RAD, DEGREE_90, DEGREE_360, fast_floor, length_2d, length_squared_2d, wrap_degrees,
+};
+use steel_math::{length_squared, trig};
 use steel_protocol::packets::game::CTakeItemEntity;
 use steel_registry::attribute::AttributeRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
@@ -162,6 +164,8 @@ layer_props! {
         fn pickup_reach() -> DVec3;
         /// `Mob.canHoldItem`: whether this mob is willing to hold the item.
         fn can_hold_item(item_stack: &ItemStack) -> bool;
+        /// Whether this mob wants the item it walked over.
+        fn wants_to_pick_up(world: &Arc<World>, item_stack: &ItemStack) -> bool;
         /// `Mob.getMaxFallDistance`: blocks fallen before taking damage.
         fn max_fall_distance() -> i32;
         /// `Mob.getMaxHeadXRot`: degrees the head may pitch independently of the body.
@@ -203,6 +207,10 @@ layer_props! {
             reason: EntitySpawnReason,
             group_data: Option<SpawnGroupData>,
         ) -> Option<SpawnGroupData>;
+        /// `Mob.requiresCustomPersistence`: whether the mob must not despawn.
+        fn requires_custom_persistence() -> bool;
+        /// `Mob.setTarget`: validates and stores the attack target.
+        fn set_target(target: Option<&SharedEntity>) -> bool;
     }
 }
 
@@ -261,7 +269,6 @@ impl<'a> Mob<'a> {
     }
 }
 
-/// `Mob`'s [`LivingProps::server_ai_step`].
 pub fn server_ai_step<E: Parts>(entity: &E) {
     let mob = &entity.mob();
     mob.increment_no_action_time();
@@ -274,8 +281,6 @@ pub fn server_ai_step<E: Parts>(entity: &E) {
     mob.tick_jump_control();
 }
 
-/// `Mob`'s [`LivingProps::ai_step`].
-///
 /// `Mob.aiStep`: after `super`, daylight burning and item pickup. They sit
 /// outside the `serverAiStep` AI gate, so mobs with `NoAI` still burn and
 /// collect loot as in vanilla.
@@ -292,7 +297,6 @@ pub fn ai_step<E: Parts>(entity: &E) -> Option<MoveResult> {
     movement
 }
 
-/// `Mob`'s [`LivingProps::base_experience_reward`].
 pub fn base_experience_reward<E: Parts>(entity: &E) -> i32 {
     let mob = &entity.mob();
     let xp_reward = mob.xp_reward();
@@ -317,7 +321,6 @@ pub fn base_experience_reward<E: Parts>(entity: &E) -> i32 {
     result
 }
 
-/// `Mob`'s [`LivingProps::can_dispenser_equip_into_slot`].
 pub fn can_dispenser_equip_into_slot<E: Parts>(mob: &E, _: EquipmentSlot) -> bool {
     mob.mob().can_pick_up_loot()
 }
@@ -335,8 +338,6 @@ pub const fn living_props<E: Parts>() -> LivingProps<E, MobLayer> {
     }
 }
 
-/// `Mob`'s [`EntityProps::tick`].
-///
 /// `Mob.tick` updates the goal control flags every 5 ticks, whether or
 /// not the AI runs.
 pub fn tick<E: Parts>(mob: &E) {
@@ -346,14 +347,11 @@ pub fn tick<E: Parts>(mob: &E) {
     }
 }
 
-/// `Mob`'s [`EntityProps::base_tick`].
 pub fn base_tick<E: Parts>(mob: &E) {
     living_entity::base_tick(mob);
     mob.mob().mob_base_tick();
 }
 
-/// `Mob`'s [`EntityProps::interact`].
-///
 /// Dispatches held-item, entity, and mob-specific interactions in order.
 /// `Mob.interact` around its `super.interact()`.
 pub fn interact<E: Parts>(
@@ -392,7 +390,11 @@ pub fn interact<E: Parts>(
     interaction_result
 }
 
-/// `Mob`'s [`EntityProps::controlling_passenger`].
+/// Returns the default spawn egg for this mob's type.
+pub fn get_pick_result<E: Parts>(entity: &E) -> Option<ItemStack> {
+    SpawnEggItem::by_id(entity.entity_type()).map(ItemStack::new)
+}
+
 pub fn controlling_passenger<E: Parts>(entity: &E) -> Option<SharedEntity> {
     let mob = &entity.mob();
     let first_passenger = mob.first_passenger()?;
@@ -406,13 +408,11 @@ pub fn controlling_passenger<E: Parts>(entity: &E) -> Option<SharedEntity> {
     Some(first_passenger)
 }
 
-/// `Mob`'s [`EntityProps::check_despawn`].
 pub fn check_despawn<E: Parts>(entity: &E) {
     let mob = &entity.mob();
     mob.check_mob_despawn_with(mob.nearest_player_distance_sqr());
 }
 
-/// `Mob`'s [`EntityProps::is_effective_ai`].
 pub fn is_effective_ai<E: Parts>(mob: &E) -> bool {
     mob.is_server_driven_movement() && !mob.mob().is_no_ai()
 }
@@ -425,6 +425,7 @@ pub const fn entity_props<E: Parts>() -> EntityProps<E, MobLayer> {
         tick: tick::<E>,
         base_tick: base_tick::<E>,
         interact: interact::<E>,
+        get_pick_result: get_pick_result::<E>,
         controlling_passenger: controlling_passenger::<E>,
         check_despawn: check_despawn::<E>,
         is_effective_ai: is_effective_ai::<E>,
@@ -453,39 +454,32 @@ impl<E: MobTable + Leashable> Parts for E {
     }
 }
 
-/// `Mob`'s [`MobProps::ambient_sound`].
 pub const fn ambient_sound<E: Parts>(_entity: &E) -> Option<SoundEventRef> {
     None
 }
 
-/// `Mob`'s [`MobProps::ambient_sound_interval`].
 pub const fn ambient_sound_interval<E: Parts>(_entity: &E) -> i32 {
     80
 }
 
-/// `Mob`'s [`MobProps::remove_when_far_away`].
 pub const fn remove_when_far_away<E: Parts>(_entity: &E, _dist_sqr: f64) -> bool {
     true
 }
 
-/// `Mob`'s [`MobProps::ate`].
 pub fn ate<E: Parts>(entity: &E) {
     let mob = &entity.mob();
     mob.game_event(&vanilla_game_events::EAT);
 }
 
-/// `Mob`'s [`MobProps::mob_can_be_leashed`].
 pub fn mob_can_be_leashed<E: Parts>(entity: &E) -> bool {
     let mob = &entity.mob();
     !mob.is_type::<dyn Enemy>()
 }
 
-/// `Mob`'s [`MobProps::preferred_weapon_type`].
 pub const fn preferred_weapon_type<E: Parts>(_entity: &E) -> Option<TagRef<Item>> {
     None
 }
 
-/// `Mob`'s [`MobProps::check_spawn_rules`].
 pub const fn check_spawn_rules<E: Parts>(
     _entity: &E,
     _world: &Arc<World>,
@@ -494,60 +488,66 @@ pub const fn check_spawn_rules<E: Parts>(
     true
 }
 
-/// `Mob`'s [`MobProps::pickup_reach`].
 pub const fn pickup_reach<E: Parts>(_entity: &E) -> DVec3 {
     ITEM_PICKUP_REACH
 }
 
-/// `Mob`'s [`MobProps::can_hold_item`].
 pub const fn can_hold_item<E: Parts>(_entity: &E, _item_stack: &ItemStack) -> bool {
     true
 }
 
-/// `Mob`'s [`MobProps::max_fall_distance`].
+pub fn wants_to_pick_up<E: Parts>(entity: &E, _world: &Arc<World>, item_stack: &ItemStack) -> bool {
+    entity.mob().can_hold_item(item_stack)
+}
+
 pub const fn max_fall_distance<E: Parts>(_entity: &E) -> i32 {
     3
 }
 
-/// `Mob`'s [`MobProps::max_head_x_rot`].
 pub const fn max_head_x_rot<E: Parts>(_entity: &E) -> f32 {
     40.0
 }
 
-/// `Mob`'s [`MobProps::max_head_y_rot`].
 pub const fn max_head_y_rot<E: Parts>(_entity: &E) -> f32 {
     75.0
 }
 
-/// `Mob`'s [`MobProps::play_attack_sound`].
 pub const fn play_attack_sound<E: Parts>(_entity: &E) {}
 
-/// `Mob`'s [`MobProps::sun_protection_slot`].
 pub const fn sun_protection_slot<E: Parts>(_entity: &E) -> EquipmentSlot {
     EquipmentSlot::Head
 }
 
-/// `Mob`'s [`MobProps::should_stay_close_to_leash_holder`].
 pub const fn should_stay_close_to_leash_holder<E: Parts>(_entity: &E) -> bool {
     true
 }
 
-/// `Mob`'s [`MobProps::follow_leash_speed`].
 pub const fn follow_leash_speed<E: Parts>(_entity: &E) -> f64 {
     1.0
 }
 
-/// `Mob`'s [`MobProps::is_pathfinder`].
+pub fn requires_custom_persistence<E: Parts>(entity: &E) -> bool {
+    let mob = entity.mob();
+    mob.is_passenger() || mob.leashable().is_leashed()
+}
+
+/// Stores the validated attack target.
+///
+/// Returns `false` when the supplied entity is not a living entity.
+pub fn set_target<E: Parts>(entity: &E, target: Option<&SharedEntity>) -> bool {
+    let mob = entity.mob();
+    mob.mob_base()
+        .set_target(target, |target| mob.is_valid_target(target))
+}
+
 pub const fn is_pathfinder<E: Parts>(_entity: &E) -> bool {
     false
 }
 
-/// `Mob`'s [`MobProps::walk_target_value`].
 pub const fn walk_target_value<E: Parts>(_entity: &E, _pos: BlockPos) -> f32 {
     0.0
 }
 
-/// `Mob`'s [`MobProps::is_preventing_player_rest`].
 pub const fn is_preventing_player_rest<E: Parts>(
     _entity: &E,
     _world: &World,
@@ -636,12 +636,9 @@ impl<'a> Mob<'a> {
             .target(|target| self.is_valid_target(target))
     }
 
-    /// Sets vanilla `Mob.target`.
-    ///
-    /// Returns `false` when the supplied entity is not a living entity.
-    pub fn set_target(&self, target: Option<&SharedEntity>) -> bool {
-        self.mob_base()
-            .set_target(target, |target| self.is_valid_target(target))
+    /// Returns the raw target even when it is no longer a valid attack target.
+    pub fn target_unchecked(&self) -> Option<SharedEntity> {
+        self.mob_base().target_unchecked()
     }
 
     pub fn is_valid_target(&self, target: &Living<'_>) -> bool {
@@ -794,10 +791,6 @@ impl<'a> Mob<'a> {
         // TODO: Apply USE_REMAINDER components once item use-remainder support exists.
     }
 
-    pub fn requires_custom_persistence(&self) -> bool {
-        self.is_passenger() || self.leashable.is_leashed()
-    }
-
     pub fn is_persistence_required(&self) -> bool {
         self.mob_base().state.lock().persistence_required
     }
@@ -837,12 +830,6 @@ impl<'a> Mob<'a> {
             .lock()
             .drop_chances
             .set_guaranteed_drop(slot);
-    }
-
-    /// Vanilla `Mob.wantsToPickUp`: whether this mob wants to collect the item it
-    /// just walked over. Defaults to whatever the mob is willing to hold.
-    pub fn wants_to_pick_up(&self, item_stack: &ItemStack) -> bool {
-        self.can_hold_item(item_stack)
     }
 
     /// Vanilla `Mob.pickUpItem`: take a dropped item into this mob's equipment.
@@ -1110,7 +1097,7 @@ impl<'a> Mob<'a> {
             if item_entity.is_removed()
                 || item.is_empty()
                 || item_entity.has_pickup_delay()
-                || !self.wants_to_pick_up(&item)
+                || !self.wants_to_pick_up(&world, &item)
             {
                 continue;
             }
@@ -1280,13 +1267,13 @@ impl<'a> Mob<'a> {
     pub fn is_within_home_pos(&self, pos: BlockPos) -> bool {
         let home = self.mob_base().state.lock().home_restriction;
         home.radius == -1
-            || block_pos_distance_sqr(home.position, pos) < home_radius_sqr(home.radius)
+            || (home.position.squared_distance(pos) as f64) < home_radius_sqr(home.radius)
     }
 
     pub fn is_within_home_vec(&self, pos: DVec3) -> bool {
         let home = self.mob_base().state.lock().home_restriction;
         home.radius == -1
-            || block_center_distance_sqr(home.position, pos) < home_radius_sqr(home.radius)
+            || home.position.squared_distance_center(pos) < home_radius_sqr(home.radius)
     }
 
     pub fn set_home_to(&self, position: BlockPos, radius: i32) {
@@ -1662,12 +1649,35 @@ impl<'a> Mob<'a> {
         }
     }
 
+    /// Turns the body directly toward `entity`, clamped per axis.
+    ///
+    /// Unlike the look control, this sets `yRot`/`xRot` immediately.
+    pub fn look_at(&self, entity: &dyn Entity, y_max: f32, x_max: f32) {
+        let position = self.position();
+        let target_position = entity.position();
+        let xd = target_position.x - position.x;
+        let zd = target_position.z - position.z;
+        let yd = if entity.cast::<Living<'_>>().is_some() {
+            entity.eye_y() - self.eye_y()
+        } else {
+            let aabb = entity.bounding_box();
+            f64::midpoint(aabb.min(Axis::Y), aabb.max(Axis::Y)) - self.eye_y()
+        };
+
+        let horizontal = length_2d(xd, zd);
+        let wanted_yaw = y_rot_towards(xd, zd);
+        let wanted_pitch = -trig::atan2_degrees(yd, horizontal);
+        let (yaw, pitch) = self.rotation();
+        self.base().set_x_rot(rotlerp(pitch, wanted_pitch, x_max));
+        self.base().set_y_rot(rotlerp(yaw, wanted_yaw, y_max));
+    }
+
     pub fn tick_move_to_control(&self, wanted_position: DVec3, speed_modifier: f64) {
         let position = self.position();
         let xd = wanted_position.x - position.x;
         let yd = wanted_position.y - position.y;
         let zd = wanted_position.z - position.z;
-        let dd = xd * xd + yd * yd + zd * zd;
+        let dd = length_squared(xd, yd, zd);
         if dd < MIN_MOVEMENT_DISTANCE_SQUARED {
             let input = self.travel_input();
             self.set_travel_input(LivingTravelInput::new(
@@ -1678,7 +1688,7 @@ impl<'a> Mob<'a> {
             return;
         }
 
-        let y_rot = trig::atan2_degrees(zd, xd) - DEGREE_90;
+        let y_rot = y_rot_towards(xd, zd);
         self.base()
             .set_y_rot(rotlerp(self.rotation().0, y_rot, MOVE_CONTROL_MAX_TURN));
         let movement_speed = self
@@ -1702,7 +1712,7 @@ impl<'a> Mob<'a> {
         let mut strafe_forward = forward;
         let mut strafe_right = right;
 
-        let mut distance = (strafe_forward * strafe_forward + strafe_right * strafe_right).sqrt();
+        let mut distance = length_2d(strafe_forward, strafe_right);
         if distance < 1.0 {
             distance = 1.0;
         }
@@ -1766,13 +1776,13 @@ impl<'a> Mob<'a> {
             let xd = wanted_position.x - position.x;
             let yd = wanted_position.y - self.eye_y();
             let zd = wanted_position.z - position.z;
-            let horizontal = (xd * xd + zd * zd).sqrt();
+            let horizontal = length_2d(xd, zd);
             if horizontal > LOOK_CONTROL_MIN_DELTA || yd.abs() > LOOK_CONTROL_MIN_DELTA {
                 let target_pitch = -trig::atan2_degrees(yd, horizontal);
                 pitch = rotate_towards(0.0, target_pitch, look_control.x_max_rot_angle());
             }
             if zd.abs() > LOOK_CONTROL_MIN_DELTA || xd.abs() > LOOK_CONTROL_MIN_DELTA {
-                let target_yaw = trig::atan2_degrees(zd, xd) - DEGREE_90;
+                let target_yaw = y_rot_towards(xd, zd);
                 self.set_y_head_rot(rotate_towards(
                     self.y_head_rot(),
                     target_yaw,
@@ -1821,7 +1831,7 @@ impl<'a> Mob<'a> {
     pub fn tick_body_rotation_control(&self) {
         let moving = {
             let delta = self.position() - self.old_position();
-            delta.x * delta.x + delta.z * delta.z > MIN_MOVEMENT_DISTANCE_SQUARED
+            delta.xz().length_squared() > MIN_MOVEMENT_DISTANCE_SQUARED
         };
         let carrying_mob_passenger = self
             .first_passenger()
@@ -1845,7 +1855,6 @@ impl<'a> Mob<'a> {
     }
 }
 
-/// `Mob`'s [`MobProps::custom_server_ai_step`].
 pub const fn custom_server_ai_step<E: Parts>(_entity: &E) {}
 
 /// Default body for `Mob.doHurtTarget`.
@@ -1926,7 +1935,6 @@ pub const fn on_offspring_spawned_from_egg<E: Parts>(
 ) {
 }
 
-/// `Mob`'s [`MobProps::finalize_spawn`].
 pub fn finalize_spawn<E: Parts>(
     entity: &E,
     _world: &Arc<World>,
@@ -1948,7 +1956,6 @@ pub fn finalize_spawn<E: Parts>(
     group_data
 }
 
-/// `Mob`'s [`MobProps::mob_interact`].
 pub const fn mob_interact<E: Parts>(
     _entity: &E,
     _player: &Player,
@@ -2009,7 +2016,9 @@ fn default_attack_reach() -> f64 {
 
 fn should_jump_to_wanted_position(mob: &Mob<'_>, xd: f64, yd: f64, zd: f64) -> bool {
     let max_up_step = f64::from(mob.max_up_step());
-    if yd > max_up_step && xd * xd + zd * zd < f64::from(mob.base().dimensions().width.max(1.0)) {
+    if yd > max_up_step
+        && length_squared_2d(xd, zd) < f64::from(mob.base().dimensions().width.max(1.0))
+    {
         return true;
     }
 
@@ -2037,20 +2046,15 @@ fn position_shape_top(pos: BlockPos, local_y: f64) -> f64 {
     f64::from(pos.y()) + local_y
 }
 
-pub fn block_pos_distance_sqr(a: BlockPos, b: BlockPos) -> f64 {
-    let dx = f64::from(a.x() - b.x());
-    let dy = f64::from(a.y() - b.y());
-    let dz = f64::from(a.z() - b.z());
-    dx * dx + dy * dy + dz * dz
-}
-
-pub fn block_center_distance_sqr(pos: BlockPos, target: DVec3) -> f64 {
-    pos.get_center().distance_squared(target)
-}
-
 fn home_radius_sqr(radius: i32) -> f64 {
     let radius = f64::from(radius);
     radius * radius
+}
+
+/// Yaw in degrees that faces along the horizontal offset `(xd, zd)`.
+#[inline]
+fn y_rot_towards(xd: f64, zd: f64) -> f32 {
+    trig::atan2_degrees(zd, xd) - DEGREE_90
 }
 
 fn rotlerp(a: f32, b: f32, max: f32) -> f32 {

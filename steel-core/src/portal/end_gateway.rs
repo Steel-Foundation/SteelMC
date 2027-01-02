@@ -104,7 +104,8 @@ pub(crate) fn calculate_transition(
     portal_pos: BlockPos,
     source_is_end: bool,
 ) -> Option<TeleportTransition> {
-    let (exit, exact) = match gateway_exit_state(world, portal_pos)? {
+    let exit_state = gateway_exit_state(world, portal_pos)?;
+    let (exit, exact) = match exit_state {
         GatewayExitState::Stored { exit, exact } => (exit, exact),
         GatewayExitState::Missing { exact } if source_is_end => {
             let exit = find_or_create_valid_teleport_pos(world, portal_pos)?

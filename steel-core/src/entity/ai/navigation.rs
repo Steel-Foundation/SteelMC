@@ -270,7 +270,7 @@ impl PathNavigation {
         )?;
         self.target_pos = Some(path.target());
         self.reach_range = request.reach_range;
-        self.reset_stuck_timeout();
+        self.reset_timeout();
         Some(path)
     }
 
@@ -376,8 +376,9 @@ impl PathNavigation {
 
         self.target_pos = self.path.as_ref().map(Path::target);
         self.speed_modifier = speed_modifier;
-        self.last_stuck_check = self.tick;
-        self.last_stuck_check_pos = mob_position;
+        if !same_as_current {
+            self.reset_stuck_check(mob_position);
+        }
         self.done = false;
         true
     }
@@ -414,8 +415,6 @@ impl PathNavigation {
 
         self.direct_target = None;
         self.speed_modifier = speed_modifier;
-        self.last_stuck_check = self.tick;
-        self.last_stuck_check_pos = mob_position;
         self.done = false;
         true
     }
@@ -460,7 +459,7 @@ impl PathNavigation {
             return None;
         }
 
-        let path = self.path.as_mut()?;
+        let path = self.path.as_ref()?;
         let Some(target) = path_move_target(path, context.mob_bounding_box_width) else {
             self.stop();
             return None;
@@ -471,13 +470,13 @@ impl PathNavigation {
             && fast_floor(context.ground_mob_position.x) == fast_floor(target.x)
             && fast_floor(context.ground_mob_position.z) == fast_floor(target.z)
         {
-            path.advance();
+            self.advance_path(context.ground_mob_position);
         }
 
-        if path.is_done() {
+        let Some(path) = self.path.as_ref().filter(|path| !path.is_done()) else {
             self.stop();
             return None;
-        }
+        };
 
         path_move_target(path, context.mob_bounding_box_width)
             .map(|target| (target, self.speed_modifier))
@@ -578,10 +577,10 @@ impl PathNavigation {
                 .is_some_and(|node| can_cut_corner(node.path_type))
                 && should_target_next_node_in_direction(path, context.ground_mob_position);
             if is_close_enough_to_current_node || should_cut_corner {
-                path.advance();
+                self.advance_path(context.ground_mob_position);
             }
 
-            if path.is_done() {
+            if self.path.as_ref().is_none_or(Path::is_done) {
                 self.stop();
                 return None;
             }
@@ -623,8 +622,7 @@ impl PathNavigation {
                 self.stuck = false;
             }
 
-            self.last_stuck_check = self.tick;
-            self.last_stuck_check_pos = mob_position;
+            self.reset_stuck_check(mob_position);
         }
 
         if self.is_done() {
@@ -654,11 +652,25 @@ impl PathNavigation {
     }
 
     fn timeout_path(&mut self) {
-        self.reset_stuck_timeout();
+        self.reset_timeout();
         self.stop();
     }
 
-    const fn reset_stuck_timeout(&mut self) {
+    /// Restarts the window in which the mob has to cover some distance.
+    const fn reset_stuck_check(&mut self, mob_position: DVec3) {
+        self.last_stuck_check = self.tick;
+        self.last_stuck_check_pos = mob_position;
+    }
+
+    /// Moves on to the next node, giving the mob a fresh window to reach it.
+    const fn advance_path(&mut self, mob_position: DVec3) {
+        if let Some(path) = self.path.as_mut() {
+            path.advance();
+            self.reset_stuck_check(mob_position);
+        }
+    }
+
+    const fn reset_timeout(&mut self) {
         self.timeout_cached_node = BlockPos::ZERO;
         self.timeout_timer = 0;
         self.timeout_limit = 0.0;

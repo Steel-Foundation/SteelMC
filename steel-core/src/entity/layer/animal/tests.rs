@@ -1,5 +1,6 @@
 use steel_registry::{REGISTRY, init_vanilla_registry, vanilla_blocks};
 use steel_utils::BlockStateId;
+use steel_utils::random::legacy_random::LegacyRandom;
 use steel_worldgen::density_functions::overworld::OverworldNoiseSettings;
 
 use super::*;
@@ -50,7 +51,7 @@ fn natural_spawn(level: &SpawnRuleLevel, reason: EntitySpawnReason) -> bool {
         level,
         reason,
         BlockPos::new(0, 64, 0),
-        &mut rand::rng(),
+        &mut RandomSource::Legacy(LegacyRandom::from_seed(0)),
     )
 }
 

@@ -47,7 +47,7 @@ pub(crate) fn calculate_entry_transition(
     target_world: &Arc<World>,
     entity: &dyn Entity,
 ) -> Option<TeleportTransition> {
-    if !target_world.create_end_platform(end_platform_origin()) {
+    if !entity.is_spectator() && !target_world.create_end_platform(end_platform_origin()) {
         log::error!("Unable to create End platform at {}", target_world.key);
         return None;
     }

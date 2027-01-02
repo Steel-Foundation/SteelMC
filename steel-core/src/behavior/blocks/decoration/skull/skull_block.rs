@@ -9,7 +9,7 @@ use steel_registry::item_stack::ItemStack;
 use steel_utils::{BlockPos, BlockStateId};
 
 use crate::behavior::blocks::decoration::skull::abstract_skull_block::AbstractSkullBlock;
-use crate::behavior::{BlockBehavior, BlockEntityCreation, BlockLootContext, BlockPlaceContext};
+use crate::behavior::{BlockBehavior, BlockEntityCreation, BlockPlaceContext};
 use crate::block_entity::SharedBlockEntity;
 use crate::entity::ai::path::PathComputationType;
 use crate::world::World;
@@ -66,14 +66,6 @@ impl BlockBehavior for SkullBlock {
         include_data: bool,
     ) -> Option<ItemStack> {
         self.default_get_clone_item_stack(block, state, block_entity, include_data)
-    }
-
-    fn get_drops(
-        &self,
-        state: BlockStateId,
-        context: &BlockLootContext<'_>,
-    ) -> Option<Vec<ItemStack>> {
-        self.default_get_drops(state, context)
     }
 }
 

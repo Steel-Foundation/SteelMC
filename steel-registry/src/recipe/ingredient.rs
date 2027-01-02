@@ -1,9 +1,9 @@
 //! Ingredient matching for recipes.
 
 use crate::{
-    REGISTRY, TagRef, TaggedRegistryExt,
+    REGISTRY, RegistryHolderSet, TagRef, TaggedRegistryExt,
     item_stack::ItemStack,
-    items::{Item, ItemRef},
+    items::{Item, ItemRef, ItemRegistry},
 };
 
 /// Represents what items can satisfy a recipe slot.
@@ -51,10 +51,28 @@ impl Ingredient {
     /// Returns all items that could satisfy this ingredient (for recipe book display).
     #[must_use]
     pub fn get_items(&self) -> Vec<ItemRef> {
+        self.collect_items(|tag| REGISTRY.items.get_tag(tag).unwrap_or_default())
+    }
+
+    pub(super) fn items_in(&self, items: &ItemRegistry) -> Vec<ItemRef> {
+        self.collect_items(|tag| items.get_tag(tag).unwrap_or_default())
+    }
+
+    #[must_use]
+    pub fn to_holder_set(&self) -> RegistryHolderSet<Item> {
+        match self {
+            Self::Empty => RegistryHolderSet::Direct(Vec::new()),
+            Self::Item(item) => RegistryHolderSet::Direct(vec![*item]),
+            Self::Tag(tag) => RegistryHolderSet::from_tag(*tag),
+            Self::Choice(items) => RegistryHolderSet::Direct(items.to_vec()),
+        }
+    }
+
+    fn collect_items(&self, tag_items: impl FnOnce(TagRef<Item>) -> Vec<ItemRef>) -> Vec<ItemRef> {
         match self {
             Self::Empty => Vec::new(),
             Self::Item(item) => vec![*item],
-            Self::Tag(tag) => REGISTRY.items.get_tag(*tag).unwrap_or_default(),
+            Self::Tag(tag) => tag_items(tag),
             Self::Choice(items) => items.to_vec(),
         }
     }

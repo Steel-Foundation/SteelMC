@@ -32,6 +32,8 @@ const FRAME_WALL_OFFSET: f64 = 0.46875;
 const FRAME_WIDTH: f64 = 0.75;
 const FRAME_THICKNESS: f64 = 0.0625;
 const FRAME_DROP_OFFSET: f64 = 0.15_f32 as f64;
+/// Keeps drops of frames hanging below a block from spawning inside that block.
+const CEILING_FRAME_DROP_Y_OFFSET: f64 = -0.25;
 
 /// Displayed items, including map hit bounds, shared markers, and comparator output.
 #[entity_behavior(class = "ItemFrame")]
@@ -142,9 +144,30 @@ impl ItemFrameEntity {
             item.set_count(1);
         }
         let has_item = !item.is_empty();
-        self.entity_data.lock().item.set(item);
+        let comparator_update = if update_comparators {
+            ComparatorUpdate::Always
+        } else {
+            ComparatorUpdate::None
+        };
+        self.set_item_slot(item, has_item, comparator_update);
+    }
+
+    /// Single writer for `entity_data.item` so every update keeps the frame's
+    /// bounding box and comparator signal in sync.
+    fn set_item_slot(
+        &self,
+        item: ItemStack,
+        play_add_sound: bool,
+        comparator_update: ComparatorUpdate,
+    ) {
+        let occupancy_changed = {
+            let mut data = self.entity_data.lock();
+            let changed = data.item.get().is_empty() != item.is_empty();
+            data.item.set(item);
+            changed
+        };
         self.recalculate_position_or_warn();
-        if has_item {
+        if play_add_sound {
             self.play_sound(
                 if self.entity_type == &vanilla_entities::GLOW_ITEM_FRAME {
                     &sound_events::ENTITY_GLOW_ITEM_FRAME_ADD_ITEM
@@ -155,7 +178,12 @@ impl ItemFrameEntity {
                 1.0,
             );
         }
-        if update_comparators && let Some(world) = self.level() {
+        let should_update = match comparator_update {
+            ComparatorUpdate::None => false,
+            ComparatorUpdate::OnOccupancyChange => occupancy_changed,
+            ComparatorUpdate::Always => true,
+        };
+        if should_update && let Some(world) = self.level() {
             world.update_neighbor_for_output_signal(self.block_pos(), &vanilla_blocks::AIR);
         }
     }
@@ -197,12 +225,18 @@ impl ItemFrameEntity {
     }
 
     fn drop_at_frame_location(&self, item: ItemStack) -> Option<Arc<ItemEntity>> {
-        let direction = self.direction().offset_vec().as_dvec3();
+        let direction = self.direction();
+        let y_offset = if direction == Direction::Down {
+            CEILING_FRAME_DROP_Y_OFFSET
+        } else {
+            0.0
+        };
+        let direction = direction.offset_vec().as_dvec3();
         self.spawn_at_location_with_offset(
             item,
             DVec3::new(
                 direction.x * FRAME_DROP_OFFSET,
-                0.0,
+                y_offset,
                 direction.z * FRAME_DROP_OFFSET,
             ),
         )
@@ -349,6 +383,10 @@ impl ItemFrame for ItemFrameEntity {
         self.entity_data.lock().item.get().clone()
     }
 
+    fn replace_map(&self, map: ItemStack) {
+        self.set_item_slot(map, false, ComparatorUpdate::OnOccupancyChange);
+    }
+
     fn analog_output(&self) -> i32 {
         let entity_data = self.entity_data.lock();
         if entity_data.item.get().is_empty() {
@@ -362,15 +400,11 @@ impl ItemFrame for ItemFrameEntity {
 mod entity_impl;
 
 impl block_attached::BlockAttached for ItemFrameEntity {
-    fn on_killed(&self) {
-        self.remove_framed_map(&self.item());
-    }
-
     fn survives(&self) -> bool {
         if self.frame_state.lock().fixed {
             return true;
         }
-        if self.has_level_collision() {
+        if self.collides_with_blocks() {
             return false;
         }
         let Some(world) = self.level() else {
@@ -401,6 +435,12 @@ impl block_attached::BlockAttached for ItemFrameEntity {
     fn recalculate_bounding_box(&self) -> Result<(), EntityMoveError> {
         self.try_recalculate_position()
     }
+}
+
+enum ComparatorUpdate {
+    None,
+    OnOccupancyChange,
+    Always,
 }
 
 const fn direction_2d_data_value(direction: Direction) -> u8 {

@@ -5,16 +5,17 @@ use steel_registry::packets::status::C_STATUS_RESPONSE;
 
 #[derive(Serialize, Clone, Debug)]
 pub struct Sample {
-    /// The player's name.
-    pub name: String,
     /// The player's UUID.
     pub id: String,
+    /// The player's name
+    pub name: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Players {
     pub max: i32,
     pub online: i32,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sample: Vec<Sample>,
 }
 
@@ -27,10 +28,15 @@ pub struct Version {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub description: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub players: Option<Players>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<Version>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub favicon: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub enforces_secure_chat: bool,
 }
 
@@ -63,10 +69,6 @@ mod tests {
         };
         let json = serde_json::to_value(status).expect("status should serialize");
 
-        assert_eq!(
-            json.get("enforcesSecureChat"),
-            Some(&serde_json::json!(true))
-        );
-        assert!(json.get("enforce_secure_chat").is_none());
+        assert_eq!(json, serde_json::json!({"enforcesSecureChat": true}));
     }
 }

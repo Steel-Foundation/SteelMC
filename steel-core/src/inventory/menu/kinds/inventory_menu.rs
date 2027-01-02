@@ -172,10 +172,6 @@ impl MenuKind for InventoryKind {
     ///
     /// Always returns `Some`: the item originally in the slot, or empty if
     /// nothing moved.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "mirrors Java's InventoryMenu::quickMoveStack branch structure"
-    )]
     fn quick_move(
         &mut self,
         behavior: &mut MenuBehavior,
@@ -183,22 +179,14 @@ impl MenuKind for InventoryKind {
         slot_index: usize,
         player: &Player,
     ) -> Option<ItemStack> {
-        if slot_index >= behavior.slots().len() {
+        let Some((clicked, mut stack_mut)) = behavior.quick_move_stacks(guard, slot_index) else {
             return Some(ItemStack::empty());
-        }
-
-        let stack = behavior.slots()[slot_index].get_item(guard).clone();
-        if stack.is_empty() {
-            return Some(ItemStack::empty());
-        }
+        };
         if self.result.contains(slot_index)
             && !behavior.slots()[slot_index].may_pickup(guard, player)
         {
             return Some(ItemStack::empty());
         }
-
-        let clicked = stack.clone();
-        let mut stack_mut = stack;
 
         // Target range depends on the clicked slot.
         let moved = if self.result.contains(slot_index) {
@@ -289,29 +277,15 @@ impl MenuKind for InventoryKind {
             return Some(ItemStack::empty());
         }
 
-        behavior.update_quick_move_source(guard, slot_index, &stack_mut, &clicked);
+        let result = behavior.finish_quick_move(guard, slot_index, player, &clicked, &stack_mut);
 
-        if stack_mut.count == clicked.count {
-            return Some(ItemStack::empty());
-        }
-
-        let taken = clicked.copy_with_count(clicked.count - stack_mut.count);
-        let slot = &behavior.slots()[slot_index];
-        slot.on_quick_craft(&taken, player);
-        if let Some(remainder) = slot.on_take(guard, &stack_mut, player) {
-            // Crafting remainders like empty buckets go back to the inventory.
-            player.add_item_or_drop_with_guard(guard, remainder, Prediction::Predicted);
-        }
-
-        if self.result.contains(slot_index) {
+        if self.result.contains(slot_index) && !stack_mut.is_empty() {
             // Drop result output that didn't fit.
-            if !stack_mut.is_empty() {
-                let _ = guard
-                    .run_unlocked(|| player.drop_item(stack_mut, false, Prediction::Predicted));
-            }
+            let _ =
+                guard.run_unlocked(|| player.drop_item(stack_mut, false, Prediction::Predicted));
         }
 
-        Some(clicked)
+        Some(result)
     }
 
     /// Prevents taking from the result slot during pickup-all.

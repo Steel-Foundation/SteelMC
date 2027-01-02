@@ -1,6 +1,4 @@
-use glam::IVec3;
-
-use steel_registry::{biome::BiomeRef, vanilla_biomes};
+use steel_registry::{RegistryEntry as _, biome::BiomeRef, vanilla_biomes};
 use steel_utils::BlockPos;
 use steel_utils::ChunkPos;
 use steel_utils::random::RandomSource;
@@ -8,6 +6,7 @@ use steel_worldgen::biomes::BiomeSourceKind;
 use steel_worldgen::noise::Beardifier;
 
 use crate::chunk::Chunk;
+use crate::chunk::noise_biomes::NoiseBiomeChunk;
 use crate::worldgen::generator::{
     ChunkGenerator, GenerationChunk, TerrainPhase, xoroshiro_worldgen_region_random,
 };
@@ -62,23 +61,20 @@ impl ChunkGenerator for EmptyChunkGenerator {
 
     fn create_structures(&self, _chunk: &Chunk) {}
 
-    fn create_biomes(&self, _chunk: &Chunk) {}
+    fn create_noise_biomes(&self, chunk: &Chunk) -> NoiseBiomeChunk {
+        NoiseBiomeChunk::uniform(
+            chunk.min_y(),
+            chunk.sections().sections.len(),
+            vanilla_biomes::PLAINS.id() as u16,
+        )
+    }
 
-    fn fill_from_noise(
+    fn build_terrain(
         &self,
         _chunk: GenerationChunk<'_, TerrainPhase>,
         _beardifier: Option<&Beardifier>,
     ) {
     }
-
-    fn build_surface(
-        &self,
-        _chunk: GenerationChunk<'_, TerrainPhase>,
-        _neighbor_biomes: &dyn Fn(IVec3) -> u16,
-    ) {
-    }
-
-    fn apply_carvers(&self, _chunk: GenerationChunk<'_, TerrainPhase>) {}
 
     fn create_worldgen_region_random(&self, world_seed: i64, center: ChunkPos) -> RandomSource {
         xoroshiro_worldgen_region_random(world_seed, center)

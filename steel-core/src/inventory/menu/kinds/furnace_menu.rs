@@ -2,17 +2,16 @@
 
 use std::array::from_fn;
 
-use steel_registry::recipe::SingleItemRecipeInput;
+use steel_registry::data_components::vanilla_components::COOKING_FUEL;
+use steel_registry::recipe::RecipeProperty;
 use steel_registry::{REGISTRY, menu_type::MenuTypeRef, vanilla_menu_types};
 use steel_utils::{DowncastType, DowncastTypeKey, locks::Shared};
 
 use crate::block_entity::entities::{FurnaceContainer, FurnaceKind};
-use crate::inventory::fuel_values::VANILLA_FUEL_VALUES;
 use crate::inventory::menu::builder::SectionKind;
 use crate::inventory::prelude::*;
 use crate::inventory::slots::{FurnaceFuelSlot, FurnaceResultSlot};
 use crate::player::player_inventory::PlayerInventory;
-use crate::player::player_inventory::Prediction;
 
 /// Builds the three-slot Vanilla menu for one furnace-family block entity.
 #[must_use]
@@ -90,13 +89,14 @@ impl FurnaceMenuKind {
     }
 
     fn can_smelt(&self, stack: &ItemStack) -> bool {
+        let property = match self.kind {
+            FurnaceKind::Furnace => RecipeProperty::FurnaceInput,
+            FurnaceKind::BlastFurnace => RecipeProperty::BlastFurnaceInput,
+            FurnaceKind::Smoker => RecipeProperty::SmokerInput,
+        };
         REGISTRY
-            .recipes
-            .find_match(
-                self.kind.recipe_type(),
-                &SingleItemRecipeInput::new(stack.clone()),
-            )
-            .is_some()
+            .recipe_property_sets
+            .contains(property, stack.item())
     }
 }
 
@@ -130,14 +130,9 @@ impl MenuKind for FurnaceMenuKind {
         slot_index: usize,
         player: &Player,
     ) -> Option<ItemStack> {
-        if slot_index >= behavior.slots().len() {
+        let Some((clicked, mut remaining)) = behavior.quick_move_stacks(guard, slot_index) else {
             return Some(ItemStack::empty());
-        }
-        let clicked = behavior.slots()[slot_index].get_item(guard).clone();
-        if clicked.is_empty() {
-            return Some(ItemStack::empty());
-        }
-        let mut remaining = clicked.clone();
+        };
 
         let moved = if self.result.contains(slot_index) {
             behavior.move_item_stack_to(
@@ -166,7 +161,7 @@ impl MenuKind for FurnaceMenuKind {
                 self.input.end(),
                 FillDirection::Forward,
             )
-        } else if VANILLA_FUEL_VALUES.is_fuel(clicked.item()) {
+        } else if clicked.has(COOKING_FUEL) {
             behavior.move_item_stack_to(
                 guard,
                 slot_index,
@@ -199,22 +194,13 @@ impl MenuKind for FurnaceMenuKind {
         if !moved {
             return Some(ItemStack::empty());
         }
-        behavior.update_quick_move_source(guard, slot_index, &remaining, &clicked);
-        if remaining.count() == clicked.count() {
-            return Some(ItemStack::empty());
-        }
-        let taken = clicked.copy_with_count(clicked.count - remaining.count);
-        let slot = &behavior.slots()[slot_index];
-        slot.on_quick_craft(&taken, player);
-        if let Some(remainder) = slot.on_take(guard, &remaining, player) {
-            player.add_item_or_drop_with_guard(guard, remainder, Prediction::Predicted);
-        }
-        Some(clicked)
+        Some(behavior.finish_quick_move(guard, slot_index, player, &clicked, &remaining))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use steel_registry::recipe::SingleItemRecipeInput;
     use steel_registry::{init_vanilla_registry, vanilla_items};
     use steel_utils::locks::IntoShared as _;
 

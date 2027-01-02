@@ -18,8 +18,12 @@ use steel_utils::BlockStateId;
 
 use crate::entity::{Entity, InsideBlockEffectCollector, InsideBlockEffectType};
 use crate::fluid::{FlowingFluid, FluidBehavior, get_flow as flowing_fluid_flow};
-use crate::fluid::{FluidRef, FluidState, is_water_fluid, liquid_block_state, water_id};
+use crate::fluid::{
+    FluidRef, FluidState, FluidStateExt, is_water_fluid, liquid_block_state, water_id,
+};
 use crate::world::World;
+
+const ENTITY_FLOW_SCALE: f64 = 0.014;
 
 /// Water fluid implementation.
 ///
@@ -28,6 +32,10 @@ use crate::world::World;
 pub struct WaterFluid;
 
 impl FluidBehavior for WaterFluid {
+    fn entity_flow_scale(&self, _world: &Arc<World>) -> f64 {
+        ENTITY_FLOW_SCALE
+    }
+
     fn create_legacy_block(&self, fluid_state: FluidState) -> BlockStateId {
         liquid_block_state(&vanilla_blocks::WATER, fluid_state)
     }
@@ -78,15 +86,10 @@ impl FluidBehavior for WaterFluid {
         _fluid_state: FluidState,
         _world: &Arc<World>,
         _pos: BlockPos,
-        other_fluid: FluidRef,
+        other_fluid: FluidState,
         direction: Direction,
     ) -> bool {
-        direction == Direction::Down && !is_water_fluid(other_fluid)
-    }
-
-    /// Drops block resources when water replaces a non-air block.
-    fn before_destroying_block(&self, world: &Arc<World>, pos: BlockPos, state: BlockStateId) {
-        world.drop_resources(state, pos);
+        direction == Direction::Down && !other_fluid.is_water()
     }
 
     /// Extinguishes fire.

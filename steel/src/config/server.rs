@@ -5,7 +5,7 @@ use steel_core::{
     chunk::chunk_ticket_manager::MAX_SUPPORTED_VIEW_DISTANCE,
     config::{
         CompressionInfo, DEFAULT_MAX_CHAINED_NEIGHBOR_UPDATES, DEFAULT_SPAM_THRESHOLD_SECONDS,
-        RuntimeConfig, ServerLinks, validate_login_security,
+        DEFAULT_SPAWN_PROTECTION_RADIUS, RuntimeConfig, ServerLinks, validate_login_security,
     },
 };
 
@@ -17,6 +17,10 @@ const fn default_spam_threshold_seconds() -> i32 {
 
 const fn default_max_chained_neighbor_updates() -> i32 {
     DEFAULT_MAX_CHAINED_NEIGHBOR_UPDATES
+}
+
+const fn default_spawn_protection_radius() -> i32 {
+    DEFAULT_SPAWN_PROTECTION_RADIUS
 }
 
 /// Steel config minimum for packet compression threshold, in bytes.
@@ -46,6 +50,9 @@ pub struct ServerConfig {
     pub view_distance: u8,
     /// The simulation distance of the server.
     pub simulation_distance: u8,
+    /// Horizontal spawn protection radius in blocks. Nonpositive values disable it.
+    #[serde(default = "default_spawn_protection_radius")]
+    pub spawn_protection_radius: i32,
     /// Maximum queued neighbor-update tasks in one chained run; negative means unlimited.
     #[serde(default = "default_max_chained_neighbor_updates")]
     pub max_chained_neighbor_updates: i32,
@@ -102,6 +109,7 @@ impl ServerConfig {
             max_players: self.max_players,
             view_distance: self.view_distance,
             simulation_distance: self.simulation_distance,
+            spawn_protection_radius: self.spawn_protection_radius,
             max_chained_neighbor_updates: self.max_chained_neighbor_updates,
             online_mode: self.online_mode,
             auth_server: self.auth_server,

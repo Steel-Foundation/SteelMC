@@ -25,7 +25,12 @@ pub enum PositionPath {
     /// The entity moved straight to a single position.
     Linear(DVec3),
     /// The entity moved through intermediate positions the client replays in order.
-    Stepped(Vec<PositionStep>),
+    Stepped {
+        /// Positions reached along the way, in order.
+        steps: Vec<PositionStep>,
+        /// Whether the client drops its pending interpolation and starts this path at once.
+        start_immediately: bool,
+    },
 }
 
 impl PositionPath {
@@ -34,7 +39,7 @@ impl PositionPath {
     pub fn end_position(&self) -> Option<DVec3> {
         match self {
             Self::Linear(position) => Some(*position),
-            Self::Stepped(steps) => steps.last().map(|step| step.position),
+            Self::Stepped { steps, .. } => steps.last().map(|step| step.position),
         }
     }
 }
@@ -46,9 +51,13 @@ impl WriteTo for PositionPath {
                 VarInt(0).write(writer)?;
                 position.write(writer)
             }
-            Self::Stepped(steps) => {
+            Self::Stepped {
+                steps,
+                start_immediately,
+            } => {
                 VarInt(1).write(writer)?;
-                steps.write_prefixed::<VarInt>(writer)
+                steps.write_prefixed::<VarInt>(writer)?;
+                start_immediately.write(writer)
             }
         }
     }
@@ -67,6 +76,8 @@ pub struct CEntityPositionSync {
     pub y_rot: f32,
     /// Rotation around the X axis, in degrees.
     pub x_rot: f32,
+    /// Head rotation around the Y axis, in degrees.
+    pub y_head_rot: f32,
     /// Whether the entity is on the ground.
     pub on_ground: bool,
 }
@@ -88,6 +99,7 @@ mod tests {
             path: PositionPath::Linear(DVec3::new(1.0, 2.0, 3.0)),
             y_rot: 0.0,
             x_rot: 0.0,
+            y_head_rot: 90.0,
             on_ground: true,
         });
 
@@ -95,8 +107,9 @@ mod tests {
         for value in [1.0f64, 2.0, 3.0] {
             expected.extend_from_slice(&value.to_be_bytes());
         }
-        expected.extend_from_slice(&0.0f32.to_be_bytes());
-        expected.extend_from_slice(&0.0f32.to_be_bytes());
+        for value in [0.0f32, 0.0, 90.0] {
+            expected.extend_from_slice(&value.to_be_bytes());
+        }
         expected.push(1);
 
         assert_eq!(bytes, expected);
@@ -106,12 +119,16 @@ mod tests {
     fn stepped_path_writes_prefixed_steps() {
         let bytes = encode(&CEntityPositionSync {
             entity_id: 12,
-            path: PositionPath::Stepped(vec![PositionStep {
-                position: DVec3::new(1.0, 2.0, 3.0),
-                tick_offset: 2,
-            }]),
+            path: PositionPath::Stepped {
+                steps: vec![PositionStep {
+                    position: DVec3::new(1.0, 2.0, 3.0),
+                    tick_offset: 2,
+                }],
+                start_immediately: true,
+            },
             y_rot: 0.0,
             x_rot: 0.0,
+            y_head_rot: 90.0,
             on_ground: false,
         });
 
@@ -120,8 +137,10 @@ mod tests {
             expected.extend_from_slice(&value.to_be_bytes());
         }
         expected.push(2);
-        expected.extend_from_slice(&0.0f32.to_be_bytes());
-        expected.extend_from_slice(&0.0f32.to_be_bytes());
+        expected.push(1);
+        for value in [0.0f32, 0.0, 90.0] {
+            expected.extend_from_slice(&value.to_be_bytes());
+        }
         expected.push(0);
 
         assert_eq!(bytes, expected);
