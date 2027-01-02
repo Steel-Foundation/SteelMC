@@ -60,13 +60,14 @@ use super::known_players::{
 use super::player_admission::{PendingPlayerJoin, PlayerAdmissionState};
 use super::service_keys::CONNECT_TIMEOUT as SERVICE_KEY_CONNECT_TIMEOUT;
 use super::{
-    CancellationToken, ChunkSender, CommandRequest, DomainPlayerData, DomainPlayerState,
-    EnderPearlRestoreJob, FxHashMap, KnownPlayerCacheState, KnownPlayers, PersistentEnderPearl,
-    PersistentEntity, PersistentPlayerData, PersistentRootVehicle, PreparedSpawn,
-    RootVehicleRestoreJob, Server, SyncMutex, TabListTickStats, UnpreparedDomainPlayerData,
-    UnpreparedDomainPlayerState, WorldEntry, can_entity_return_from_end_to_overworld,
-    cap_positive_thread_count, is_allowed_to_enter_portal_target, is_end_return_transition,
-    offline_uuid, portal_entity_still_valid, test_server_with_worlds_and_config,
+    AccessControl, CancellationToken, ChunkSender, CommandRequest, DomainPlayerData,
+    DomainPlayerState, EnderPearlRestoreJob, FxHashMap, KnownPlayerCacheState, KnownPlayers,
+    PersistentEnderPearl, PersistentEntity, PersistentPlayerData, PersistentRootVehicle,
+    PreparedSpawn, RootVehicleRestoreJob, Server, SyncMutex, TabListTickStats,
+    UnpreparedDomainPlayerData, UnpreparedDomainPlayerState, WorldEntry,
+    can_entity_return_from_end_to_overworld, cap_positive_thread_count,
+    is_allowed_to_enter_portal_target, is_end_return_transition, offline_uuid,
+    portal_entity_still_valid, test_server_with_worlds_and_config,
     validate_player_permission_group_update,
 };
 use crate::behavior::init_behaviors;
@@ -77,10 +78,10 @@ use crate::command::execution::{
 use crate::command::sender::{CommandExecutionOwner, CommandSender};
 use crate::config::{ResolvedDomainConfig, RuntimeConfig, WorldsConfig};
 use crate::entity::damage::DamageSource;
-use crate::entity::entities::{EnderPearlEntity, SnowballEntity};
+use crate::entity::entities::{EnderPearlEntity, ItemEntity, SnowballEntity};
 use crate::entity::prelude::*;
 use crate::entity::{
-    ActiveMobEffect, DEFAULT_MAX_AIR_SUPPLY, Entity, RemovalReason, SharedEntity, init_entities,
+    ActiveMobEffect, Entity, EntityFireFreezeState, RemovalReason, SharedEntity, init_entities,
     next_entity_id,
 };
 use crate::level_data::RespawnData;
@@ -91,6 +92,7 @@ use crate::permission::{
 };
 use crate::player::connection::NetworkConnection;
 use crate::player::player_data::PersistentSlot;
+use crate::player::player_inventory::PlayerInventory;
 use crate::player::{Player, PlayerConnection, PlayerRespawnConfig, ResetReason};
 use crate::portal::{WorldChangeRequest, WorldSelection};
 use crate::test_support::{
@@ -245,9 +247,9 @@ async fn test_server_with_worlds(
 
 mod connection_lifecycle;
 mod loot_containers;
-mod loot_saves;
 mod perf;
 mod player_limit;
+mod spawn_protection;
 
 #[test]
 #[expect(
@@ -745,7 +747,7 @@ fn domain_restore_jobs_do_not_follow_a_different_player_session() {
 
         world.remove_player_for_world_change(&old_player);
         assert!(server.remove_online_player_sync(&foreign_player).is_some());
-        world.chunk_map.stop_generation_refill_loop();
+        world.chunk_map.stop_generation_scheduler();
         world.chunk_map.task_tracker.close();
         world.chunk_map.task_tracker.wait().await;
         drop((old_player, foreign_player, server));
@@ -1255,11 +1257,9 @@ fn portal_job_validity_rechecks_vanilla_portal_eligibility() {
 fn apply_non_default_domain_data(player: &Player) {
     init_behaviors();
     let mut source_data = PersistentPlayerData::from_player(player);
-    source_data.entity.remaining_fire_ticks = 40;
-    source_data.entity.ticks_frozen = 20;
-    source_data.entity.is_in_powder_snow = true;
-    source_data.entity.was_in_powder_snow = true;
-    source_data.entity.has_visual_fire = true;
+    set_saved_entity_tag(&mut source_data, "Fire", 40_i16);
+    set_saved_entity_tag(&mut source_data, "TicksFrozen", 20_i32);
+    set_saved_entity_tag(&mut source_data, "HasVisualFire", 1_i8);
     set_saved_health(&mut source_data, 7.0);
     source_data.abilities.flying_speed = 0.2;
     source_data.abilities.walking_speed = 0.3;
@@ -1292,6 +1292,9 @@ fn apply_non_default_domain_data(player: &Player) {
         false,
     ));
     source_data.apply_to_player_without_location(player);
+    player
+        .base()
+        .set_fire_freeze_state(EntityFireFreezeState::from_parts(40, 20, true, true, true));
 
     player
         .living()
@@ -1314,11 +1317,11 @@ fn assert_default_domain_data(player: &Player) {
     assert!(player.base().tags().is_empty());
     let target_data = PersistentPlayerData::from_player(player);
     assert!(target_data.respawn_config.is_none());
-    assert_eq!(target_data.entity.remaining_fire_ticks, 0);
-    assert_eq!(target_data.entity.ticks_frozen, 0);
-    assert!(!target_data.entity.is_in_powder_snow);
-    assert!(!target_data.entity.was_in_powder_snow);
-    assert!(!target_data.entity.has_visual_fire);
+    assert_eq!(player.remaining_fire_ticks(), 0);
+    assert_eq!(player.ticks_frozen(), 0);
+    assert!(!player.is_in_powder_snow());
+    assert!(!player.was_in_powder_snow());
+    assert!(!player.has_visual_fire());
     assert_eq!(
         saved_health(&target_data).to_bits(),
         player.living().max_health().to_bits()
@@ -2070,8 +2073,8 @@ fn same_domain_world_selection_waits_for_safe_spawn_and_full_chunk_square() {
             .inventory
             .lock()
             .set_selected_item(ItemStack::with_count(&vanilla_items::SHIELD, 1));
-        player.start_using_item(InteractionHand::MainHand);
-        assert!(player.active_item_use_hand().is_some());
+        player.living().start_using_item(InteractionHand::MainHand);
+        assert!(player.living().active_item_use_hand().is_some());
         player.set_crouching(true);
         let player_generation = player.generation();
         assert!(server.online_players.insert(Arc::clone(&player)));
@@ -2121,15 +2124,15 @@ fn same_domain_world_selection_waits_for_safe_spawn_and_full_chunk_square() {
         assert!(target_world.contains_player(&player));
         assert!(player.session.is_current_player(&player));
         assert!(player.is_crouching());
-        assert!(player.active_item_use_hand().is_none());
+        assert!(player.living().active_item_use_hand().is_none());
         assert_eq!(player.generation(), player_generation);
         assert_eq!(player.position(), DVec3::new(0.5, 66.0, 0.5));
         assert_eq!(player.rotation(), (37.0, 0.0));
 
         target_world.remove_player_for_world_change(&player);
         assert!(server.online_players.remove_player_sync(&player).is_some());
-        source_world.chunk_map.stop_generation_refill_loop();
-        target_world.chunk_map.stop_generation_refill_loop();
+        source_world.chunk_map.stop_generation_scheduler();
+        target_world.chunk_map.stop_generation_scheduler();
         source_world.chunk_map.task_tracker.close();
         target_world.chunk_map.task_tracker.close();
         tokio::join!(
@@ -2248,8 +2251,8 @@ fn same_domain_world_selection_applies_a_world_entry() {
             assert!(server.online_players.remove_player_sync(&player).is_some());
         }
 
-        source_world.chunk_map.stop_generation_refill_loop();
-        target_world.chunk_map.stop_generation_refill_loop();
+        source_world.chunk_map.stop_generation_scheduler();
+        target_world.chunk_map.stop_generation_scheduler();
         source_world.chunk_map.task_tracker.close();
         target_world.chunk_map.task_tracker.close();
         tokio::join!(
@@ -2470,8 +2473,9 @@ fn cross_domain_world_selection_overrides_the_destination_or_only_the_rotation()
                 // The saved glide state is the opposite, so only the player's own state can win, and
                 // a saved ground state must not hold a glider down.
                 set_saved_fall_flying(&mut saved, !gliding);
-                saved.entity.on_ground = true;
-                saved.entity.motion = [0.4, 0.3, -0.2];
+                set_saved_entity_tag(&mut saved, "OnGround", 1_i8);
+                saved.entity.set_rotation([15.0, -25.0]);
+                saved.entity.set_motion([0.4, 0.3, -0.2]);
                 saved.root_vehicle = Some(PersistentRootVehicle {
                     attach: vehicle_uuid,
                     entity: test_persistent_entity(&vanilla_entities::CHICKEN, vehicle_uuid),
@@ -2603,7 +2607,7 @@ fn awkward_saved_data_does_not_break_an_exact_or_rotation_entry() {
                 "a saved ground and glide state that differ from the player",
                 WorldEntry::Exact(DESTINATION),
                 Box::new(|saved| {
-                    saved.entity.on_ground = true;
+                    set_saved_entity_tag(saved, "OnGround", 1_i8);
                     set_saved_fall_flying(saved, true);
                 }),
                 Box::new(|player, _| {
@@ -2822,6 +2826,91 @@ fn disconnect_before_the_vehicle_restore_keeps_the_vehicle() {
     });
 }
 
+#[test]
+fn initial_join_drops_overflow_pending_menu_items_only_once() {
+    TwoDomains::run("join_menu_overflow", async |domains| {
+        let server = &domains.server;
+        let target = domains.target;
+        let player_uuid = Uuid::from_u128(102);
+
+        let (player, _) = test_player_with_uuid_and_packets(
+            server,
+            Arc::clone(target),
+            player_uuid,
+            "OverflowJoiner",
+            next_entity_id(),
+        );
+        let mut saved = domains.saved_in_target(&player);
+        saved.inventory = (0..PlayerInventory::INVENTORY_SIZE)
+            .map(|slot| PersistentSlot {
+                slot: slot as i8,
+                item: ItemStack::with_count(&vanilla_items::STONE, 64),
+            })
+            .collect();
+        saved.pending_menu_items = vec![ItemStack::with_count(&vanilla_items::DIAMOND, 3)];
+
+        assert!(server.reserve_player_join(&player));
+        let state = DomainPlayerState {
+            world: Arc::clone(target),
+            spawn_chunk_request: target.request_player_spawn_chunks(DVec3::from_array(SAVED_POS)),
+            data: DomainPlayerData::SavedRestored {
+                data: Box::new(saved),
+            },
+        };
+        server.finish_prepared_player_join(PendingPlayerJoin {
+            player: Arc::clone(&player),
+            state: Ok(state),
+        });
+
+        let dropped_diamonds: Vec<i32> = target
+            .entity_manager()
+            .get_accessible_entities()
+            .into_iter()
+            .filter_map(|entity| {
+                let item = entity.cast::<ItemEntity>()?.item();
+                item.is(&vanilla_items::DIAMOND).then_some(item.count())
+            })
+            .collect();
+        assert_eq!(dropped_diamonds, vec![3]);
+    });
+}
+
+#[test]
+fn disconnect_before_the_menu_item_hand_back_keeps_the_items() {
+    TwoDomains::run("dc_menu_items", async |domains| {
+        let target = domains.target;
+        let (player, _) = test_player_with_uuid_and_packets(
+            &domains.server,
+            Arc::clone(target),
+            Uuid::from_u128(103),
+            "EarlyLeaver",
+            next_entity_id(),
+        );
+        let mut saved = domains.saved_in_target(&player);
+        saved.pending_menu_items = vec![ItemStack::with_count(&vanilla_items::DIAMOND, 3)];
+        let state = DomainPlayerState {
+            world: Arc::clone(target),
+            spawn_chunk_request: target.request_player_spawn_chunks(DVec3::from_array(SAVED_POS)),
+            data: DomainPlayerData::SavedRestored {
+                data: Box::new(saved),
+            },
+        };
+        Server::apply_domain_player_state(&player, &state);
+        let restores = domains
+            .server
+            .prepare_domain_restores(&player, &state, true);
+
+        player.connection.close();
+        domains
+            .server
+            .schedule_domain_restores(&player, player.domain_residence_token(), restores);
+
+        let saved = PersistentPlayerData::from_player(&player);
+        assert_eq!(saved.pending_menu_items.len(), 1);
+        assert_eq!(saved.pending_menu_items[0].count(), 3);
+    });
+}
+
 fn test_player(server: &Arc<Server>, world: Arc<World>) -> Arc<Player> {
     test_player_with_packets(server, world, "TestPlayer", 1).0
 }
@@ -2960,25 +3049,6 @@ fn test_persistent_entity(entity_type: EntityTypeRef, uuid: [u8; 16]) -> Persist
         entity_type: entity_type.key.clone(),
         uuid,
         pos: [4.0, 65.0, 6.0],
-        motion: [0.0, 0.0, 0.0],
-        rotation: [0.0, 0.0],
-        fall_distance: 0.0,
-        remaining_fire_ticks: 0,
-        ticks_frozen: 0,
-        is_in_powder_snow: false,
-        was_in_powder_snow: false,
-        has_visual_fire: false,
-        on_ground: true,
-        no_gravity: false,
-        invulnerable: false,
-        air_supply: DEFAULT_MAX_AIR_SUPPLY,
-        portal_cooldown: 0,
-        custom_name_nbt: Vec::new(),
-        custom_name_visible: false,
-        silent: false,
-        glowing: false,
-        tags: Vec::new(),
-        custom_data_nbt: Vec::new(),
         nbt_data: Vec::new(),
         passengers: Vec::new(),
     }
@@ -3752,7 +3822,7 @@ fn death_respawn_replaces_the_live_player_incarnation() {
 
         world.remove_player_for_world_change(&replacement);
         assert!(server.remove_online_player_sync(&replacement).is_some());
-        world.chunk_map.stop_generation_refill_loop();
+        world.chunk_map.stop_generation_scheduler();
         world.chunk_map.task_tracker.close();
         world.chunk_map.task_tracker.wait().await;
         drop((source, old_player, replacement, server));
@@ -4404,7 +4474,7 @@ default = true
     let mut config = RuntimeConfig::clone(&test_runtime_config());
     config.services_server = Some(services_server.to_owned());
 
-    Server::new(
+    Server::new_with_access_control(
         Arc::clone(runtime),
         CancellationToken::new(),
         config,
@@ -4413,6 +4483,8 @@ default = true
             PermissionGroupsConfig::default(),
             PermissionCollectionsConfig::default(),
         ),
+        AccessControl::in_dir(save_root.join("config")),
+        "test",
     )
     .await
 }
@@ -4565,6 +4637,8 @@ fn save_and_shutdown_disconnects_players_and_claims_their_removal() {
 mod damage_history;
 mod game_time;
 mod projectile_owners;
+mod save_all;
+mod scoreboard_sync;
 
 #[test]
 #[expect(
@@ -4718,8 +4792,8 @@ fn end_credits_respawn_replaces_the_detached_player_incarnation() {
         target_world.remove_player_for_world_change(&replacement);
         assert!(server.remove_online_player_sync(&replacement).is_some());
         pearl.set_removed(RemovalReason::Discarded);
-        source_world.chunk_map.stop_generation_refill_loop();
-        target_world.chunk_map.stop_generation_refill_loop();
+        source_world.chunk_map.stop_generation_scheduler();
+        target_world.chunk_map.stop_generation_scheduler();
         source_world.chunk_map.task_tracker.close();
         target_world.chunk_map.task_tracker.close();
         tokio::join!(
@@ -4830,7 +4904,7 @@ fn domain_restore_jobs_follow_same_session_player_replacement() {
 
         world.remove_player_for_world_change(&replacement);
         assert!(server.remove_online_player_sync(&replacement).is_some());
-        world.chunk_map.stop_generation_refill_loop();
+        world.chunk_map.stop_generation_scheduler();
         world.chunk_map.task_tracker.close();
         world.chunk_map.task_tracker.wait().await;
         drop((old_player, replacement, server));

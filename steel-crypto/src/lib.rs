@@ -1,9 +1,5 @@
-//! Cryptographic utilities for `SteelMC`, focused on RSA signing and verification
-//! for secure chat message validation.
-//!
-//! This module implements the cryptographic primitives needed for Minecraft's
-//! signed chat system, including RSA key pair generation, `SHA256withRSA` signing,
-//! and signature verification.
+//! Cryptographic utilities for `SteelMC`: RSA signing and verification for secure chat, and
+//! the key exchange for encrypted connections.
 #![expect(
     missing_docs,
     reason = "crypto has a small public surface pending API documentation"
@@ -11,7 +7,6 @@
 #![expect(
     clippy::absolute_paths,
     clippy::manual_let_else,
-    clippy::missing_panics_doc,
     reason = "crypto code keeps direct error-path tests and small explicit RSA type paths"
 )]
 #![cfg_attr(
@@ -22,8 +17,8 @@
     )
 )]
 
-pub mod key_store;
 pub mod rsa_utils;
+pub mod session;
 pub mod signature;
 
 pub use rsa_utils::{CryptError, generate_key_pair, public_key_from_bytes, public_key_to_bytes};

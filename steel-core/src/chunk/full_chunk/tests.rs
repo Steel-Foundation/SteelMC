@@ -655,9 +655,9 @@ fn stale_no_entity_promotion_cannot_consume_a_replacement_marker() {
     );
     chunk.set_pending_block_entity(pos);
 
-    let chest = vanilla_blocks::COPPER_CHEST.default_state();
+    let unimplemented = vanilla_blocks::STRUCTURE_BLOCK.default_state();
     assert_eq!(
-        chunk.set_block_state(pos, chest, UpdateFlags::UPDATE_NONE),
+        chunk.set_block_state(pos, unimplemented, UpdateFlags::UPDATE_NONE),
         Some(moving_piston)
     );
     assert_eq!(chunk.pending_block_entity_positions(), [pos]);

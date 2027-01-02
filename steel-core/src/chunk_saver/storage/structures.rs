@@ -958,6 +958,7 @@ impl ChunkStorage {
                 chunk_x: start.chunk_pos.0.x,
                 chunk_z: start.chunk_pos.0.y,
                 references: start.references,
+                exploration_claim: start.exploration_claim,
                 pieces: start
                     .pieces
                     .iter()
@@ -1064,6 +1065,8 @@ impl ChunkStorage {
                     terrain_adjustment,
                 );
                 start.references = ps.references;
+                start.exploration_claim = ps.exploration_claim;
+
                 (ps.structure.clone(), start)
             })
             .collect()

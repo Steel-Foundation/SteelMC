@@ -55,7 +55,7 @@ pub fn float_to_string(value: f32) -> String {
         value.is_nan(),
         value.is_infinite(),
         value == 0.0,
-        &format!("{:.8e}", value.abs()),
+        value.to_bits().trailing_zeros() >= f32::MANTISSA_DIGITS - 1,
         9,
         |precision| format!("{:.*e}", precision, value.abs()),
         |candidate| candidate.parse::<f32>().ok().map(f32::to_bits) == Some(value.abs().to_bits()),
@@ -68,7 +68,7 @@ pub(crate) fn double_to_string(value: f64) -> String {
         value.is_nan(),
         value.is_infinite(),
         value == 0.0,
-        &format!("{:.16e}", value.abs()),
+        value.to_bits().trailing_zeros() >= f64::MANTISSA_DIGITS - 1,
         17,
         |precision| format!("{:.*e}", precision, value.abs()),
         |candidate| candidate.parse::<f64>().ok().map(f64::to_bits) == Some(value.abs().to_bits()),
@@ -85,7 +85,7 @@ fn floating_to_string(
     nan: bool,
     infinite: bool,
     zero: bool,
-    precise: &str,
+    normal_power_of_two: bool,
     max_digits: usize,
     scientific: impl Fn(usize) -> String,
     rounds_to_value: impl Fn(&str) -> bool,
@@ -100,36 +100,52 @@ fn floating_to_string(
         return if negative { "-0.0" } else { "0.0" }.to_owned();
     }
 
-    let Some((precise_mantissa, _)) = precise.split_once('e') else {
-        panic!("Rust scientific formatting omitted its exponent");
-    };
-    let precise_digits = precise_mantissa.replace('.', "");
-    let one_digit_is_exact = precise_digits[1..].bytes().all(|digit| digit == b'0');
     let mut selected = None;
-    for length in 1..=max_digits {
+
+    for length in 2..=max_digits {
         let formatted = scientific(length - 1);
+        let round_trips = rounds_to_value(&formatted);
+        if !round_trips && !normal_power_of_two {
+            continue;
+        }
+
         let Some((mantissa, exponent)) = formatted.split_once('e') else {
             panic!("Rust scientific formatting omitted its exponent");
         };
-        if !rounds_to_value(&formatted) {
-            continue;
-        }
         let Ok(exponent) = exponent.parse::<i32>() else {
             panic!("Rust scientific formatting emitted a non-decimal exponent");
         };
-        let digits = mantissa.replace('.', "");
-        selected = Some((digits, exponent - length as i32 + 1));
-        if length >= 2 || one_digit_is_exact {
-            break;
+
+        let decimal_exponent = exponent - length as i32 + 1;
+        let mut digits = mantissa.replace('.', "");
+
+        if !round_trips {
+            // A power of two can be farther from the next float than from the previous one.
+            let Ok(significand) = digits.parse::<u64>() else {
+                panic!("Rust scientific formatting emitted a non-decimal significand");
+            };
+
+            let upper = (significand + 1).to_string();
+            if !rounds_to_value(&format!("{upper}e{decimal_exponent}")) {
+                continue;
+            }
+
+            digits = upper;
         }
+
+        selected = Some((digits, decimal_exponent));
+        break;
     }
+
     let Some((mut digits, decimal_exponent)) = selected else {
         panic!("full-precision Rust decimal did not round-trip");
     };
+
+    let scientific_exponent = digits.len() as i32 + decimal_exponent - 1;
+
     while digits.ends_with('0') {
         digits.pop();
     }
-    let scientific_exponent = digits.len() as i32 + decimal_exponent - 1;
     let mut output = if (-3..0).contains(&scientific_exponent) {
         format!(
             "0.{}{}",

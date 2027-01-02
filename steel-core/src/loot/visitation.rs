@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use steel_utils::{Identifier, locks::SyncMutex};
 
-/// Owned recursion bookkeeping permits a suspended Rust frame to clean up when
-/// its future is dropped, without borrowing the rest of its loot context.
+/// Tables being evaluated. Shared, so that a visit can end itself without
+/// borrowing the rest of its loot context.
 #[derive(Default)]
 pub(super) struct LootVisitation {
     tables: Arc<SyncMutex<Vec<Identifier>>>,

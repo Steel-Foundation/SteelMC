@@ -18,7 +18,7 @@ use crate::loot::OperationResult;
 use crate::world::World;
 
 /// Behavior for beehive and bee nest blocks.
-// TODO: Implement full vanilla beehive interactions, bee release, smoke/fire handling, loot/data components, and ticking.
+// TODO: Implement vanilla beehive interactions, bee release, smoke/fire handling, and ticking.
 #[block_behavior]
 pub struct BeehiveBlock {
     block: BlockRef,

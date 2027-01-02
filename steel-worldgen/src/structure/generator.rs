@@ -373,17 +373,8 @@ impl StructureLocateCandidate {
     /// Distance pre-check used by vanilla's ring-placement search.
     #[must_use]
     pub fn ring_distance_squared(&self, origin: BlockPos) -> i64 {
-        squared_distance(self.ring_distance_pos, origin)
+        self.ring_distance_pos.squared_distance(origin)
     }
-}
-
-/// Squared block distance using vanilla's three-dimensional `BlockPos.distSqr`.
-#[must_use]
-pub fn squared_distance(a: BlockPos, b: BlockPos) -> i64 {
-    let dx = i64::from(a.0.x) - i64::from(b.0.x);
-    let dy = i64::from(a.0.y) - i64::from(b.0.y);
-    let dz = i64::from(a.0.z) - i64::from(b.0.z);
-    dx * dx + dy * dy + dz * dz
 }
 
 fn validate_structure_sets(structure_sets: &[(Identifier, StructureSet)]) {

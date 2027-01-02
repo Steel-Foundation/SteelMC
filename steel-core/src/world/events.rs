@@ -90,7 +90,7 @@ impl World {
     ///
     /// Mirrors vanilla's `Containers.dropItemStack`. Splits large stacks into
     /// multiple item entities (10-30 items each) and scatters them with random
-    /// positions and velocities.
+    /// positions and velocities. The dropped items have no pickup delay.
     ///
     /// # Arguments
     /// * `pos` - The block position to drop the item at
@@ -145,7 +145,6 @@ impl World {
                 DVec3::new(vx, vy, vz),
                 Arc::downgrade(self),
             );
-            entity.set_default_pickup_delay();
             if let Err(error) = self.try_add_entity(entity) {
                 log::warn!("Failed to drop item stack entity: {error}");
             }

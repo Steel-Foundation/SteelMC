@@ -12,7 +12,6 @@ use std::ops::{Deref, RangeInclusive};
 use std::sync::Arc;
 
 use glam::DVec3;
-use rand::Rng;
 use uuid::Uuid;
 
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
@@ -24,6 +23,7 @@ use steel_registry::{vanilla_blocks, vanilla_entities};
 use steel_utils::BlockPos;
 use steel_utils::axis::Axis;
 use steel_utils::entity_events::EntityStatus;
+use steel_utils::random::RandomSource;
 use steel_utils::types::InteractionHand;
 
 use crate::behavior::InteractionResult;
@@ -426,7 +426,7 @@ pub fn check_animal_spawn_rules(
     level: &(impl LevelReader + ?Sized),
     spawn_reason: EntitySpawnReason,
     pos: BlockPos,
-    _random: &mut dyn Rng,
+    _random: &mut RandomSource,
 ) -> bool {
     check_animal_spawn_placement(level, spawn_reason, pos)
 }

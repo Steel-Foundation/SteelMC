@@ -135,21 +135,37 @@ impl CompileModifier for CopyComponents {
             exclude,
             ..
         } = self;
-        let only_name = include
-            .as_ref()
-            .is_some_and(|values| values.iter().all(|value| value == "minecraft:custom_name"));
-        if source != "block_entity" || !only_name {
-            // TODO: Collect and copy all supported source components with vanilla
-            // include/exclude filtering, including decorated-pot decorations.
-            Compiler::unsupported_modifier("minecraft:copy_components")
-        } else if include.as_ref().is_some_and(Vec::is_empty)
-            || exclude
-                .as_ref()
-                .is_some_and(|values| values.iter().any(|value| value == "minecraft:custom_name"))
-        {
-            quote! {}
-        } else {
-            quote! { crate::loot::modifiers::copy_block_entity_name(ctx, item)?; }
+        if source != "block_entity" {
+            return Compiler::unsupported_modifier("minecraft:copy_components");
+        }
+        let include = include.as_ref().map_or_else(
+            || quote! { None },
+            |keys| {
+                let keys = keys.iter().map(|key| identifier(key));
+                quote! { Some(&[#(#keys),*]) }
+            },
+        );
+        let exclude = exclude.iter().flatten().map(|key| identifier(key));
+        quote! {
+            crate::loot::block_data::copy_components(ctx, item, #include, &[#(#exclude),*]);
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CopyState {
+    block: String,
+    properties: Vec<String>,
+    pub condition: Option<Holder<Condition>>,
+}
+
+impl CompileModifier for CopyState {
+    fn compile(&self, _compiler: &mut Compiler) -> TokenStream {
+        let block = ident(&self.block);
+        let properties = &self.properties;
+        quote! {
+            crate::loot::block_data::copy_state(ctx, item, &steel_registry::vanilla_blocks::#block, &[#(#properties),*]);
         }
     }
 }

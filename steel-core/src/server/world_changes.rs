@@ -490,12 +490,6 @@ impl Server {
         let switches = mem::take(&mut *self.pending_domain_switches.lock());
 
         for request in switches {
-            let world = request.player.get_world();
-            let lifecycle = Arc::clone(&world.loot_lifecycle.read());
-            let Some(_barrier) = lifecycle.try_save_barrier() else {
-                self.pending_domain_switches.lock().push(request);
-                continue;
-            };
             let player = Arc::clone(&request.player);
             let player_name = player.gameprofile.name().to_owned();
             let pending_token = request.pending_token;
@@ -572,6 +566,11 @@ impl Server {
             );
             return Err("player is not present in the current world".to_owned());
         };
+        // The client keeps its scoreboard across respawns. Clear the source teams while
+        // the player is detached, so later source changes cannot leave stale teams behind.
+        if let Some(scoreboard) = self.scoreboard(&current_domain) {
+            scoreboard.send_team_removals_to(&player);
+        }
         self.jobs.spawn(DomainSwitchJob::new(
             self,
             player,

@@ -3,6 +3,7 @@ use rustc_hash::FxHashMap;
 use steel_utils::Identifier;
 
 use crate::blocks::BlockRef;
+use crate::vanilla_block_entity_types;
 
 /// Represents a block entity type in Minecraft.
 /// Block entities are used for blocks that need to store additional data
@@ -20,6 +21,23 @@ impl BlockEntityType {
         self.valid_blocks
             .iter()
             .any(|valid_block| std::ptr::eq(*valid_block, block))
+    }
+
+    /// Returns whether only operators may set this type's data from a placed item.
+    ///
+    /// Mirrors the hardcoded `BlockEntityTypes.OP_ONLY_CUSTOM_DATA` set.
+    #[must_use]
+    pub fn only_op_can_set_nbt(&self) -> bool {
+        [
+            &vanilla_block_entity_types::COMMAND_BLOCK,
+            &vanilla_block_entity_types::LECTERN,
+            &vanilla_block_entity_types::SIGN,
+            &vanilla_block_entity_types::HANGING_SIGN,
+            &vanilla_block_entity_types::MOB_SPAWNER,
+            &vanilla_block_entity_types::TRIAL_SPAWNER,
+        ]
+        .into_iter()
+        .any(|op_only| op_only.key == self.key)
     }
 }
 
@@ -107,7 +125,7 @@ crate::impl_registry!(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{init_vanilla_registry, vanilla_block_entity_types, vanilla_blocks};
+    use crate::{init_vanilla_registry, vanilla_blocks};
 
     #[test]
     fn overlapping_type_memberships_preserve_structural_presence() {

@@ -13,15 +13,18 @@ use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
 use steel_registry::block_entity_type::BlockEntityTypeRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::{BlockStateProperties, BoolProperty, Direction};
+use steel_registry::data_components::vanilla_components::{COOKING_FUEL, CookingFuel};
 use steel_registry::item_stack::ItemStack;
 use steel_registry::recipe::{
     CachedRecipeCheck, CookingRecipe, RecipeType, SingleItemRecipeInput, TypedRecipeRef,
     vanilla_recipe_types,
 };
+use steel_registry::vanilla_item_tags::ItemTag;
 use steel_registry::{REGISTRY, vanilla_block_entity_types, vanilla_items};
 use steel_utils::locks::IntoShared;
 use steel_utils::nbt::NbtNumeric as _;
 use steel_utils::nbt::NbtValueInput as _;
+use steel_utils::random::legacy_random::LegacyRandom;
 use steel_utils::{
     BlockPos, BlockStateId, DowncastType, DowncastTypeKey, Identifier, locks::SyncMutex,
     types::UpdateFlags,
@@ -31,8 +34,8 @@ use crate::block_entity::{BlockEntity, BlockEntityBase};
 use crate::entity::entities::ExperienceOrbEntity;
 use crate::inventory::container::Container;
 use crate::inventory::container::load_all_items;
-use crate::inventory::fuel_values::VANILLA_FUEL_VALUES;
 use crate::inventory::lock::{ContainerRef, SharedContainer};
+use crate::loot::{ContextNumberProvider, LootContext};
 use crate::world::World;
 
 pub const FURNACE_SLOTS: usize = 3;
@@ -44,6 +47,8 @@ const SLOTS_FOR_UP: &[usize] = &[SLOT_INPUT];
 const SLOTS_FOR_DOWN: &[usize] = &[SLOT_RESULT, SLOT_FUEL];
 const SLOTS_FOR_SIDES: &[usize] = &[SLOT_FUEL];
 const DEFAULT_COOKING_TIME: i32 = 200;
+const DEFAULT_BURN_DURATION: i32 = 0;
+const DEFAULT_SPEED_MULTIPLIER: f32 = 1.0;
 const BURN_COOL_SPEED: i32 = 2;
 const LIT: &BoolProperty = &BlockStateProperties::LIT;
 
@@ -68,32 +73,16 @@ impl FurnaceKind {
             Self::Smoker => &vanilla_recipe_types::SMOKING,
         }
     }
-
-    #[must_use]
-    const fn fuel_duration(self, vanilla_duration: i32) -> i32 {
-        match self {
-            Self::Furnace => vanilla_duration,
-            Self::BlastFurnace | Self::Smoker => vanilla_duration / 2,
-        }
-    }
-
-    #[must_use]
-    const fn cooking_time(self, recipe_time: i32) -> i32 {
-        match self {
-            Self::Furnace => recipe_time,
-            Self::BlastFurnace | Self::Smoker => recipe_time / 2,
-        }
-    }
 }
 
 /// Independently lockable furnace inventory and progress data.
 pub struct FurnaceContainer {
-    kind: FurnaceKind,
     items: [ItemStack; FURNACE_SLOTS],
     lit_time_remaining: i32,
     lit_total_time: i32,
     cooking_timer: i32,
     cooking_total_time: i32,
+    speed_multiplier: f32,
     recipes_used: FxHashMap<Identifier, i32>,
     quick_check: CachedRecipeCheck<CookingRecipe, SingleItemRecipeInput>,
 }
@@ -102,6 +91,7 @@ struct FurnaceTickResult {
     changed: bool,
     lit_changed: bool,
     is_lit: bool,
+    dropped_fuel_remainder: Option<ItemStack>,
 }
 
 // SAFETY: This Steel-owned key uniquely identifies furnace inventory/progress storage.
@@ -112,12 +102,12 @@ unsafe impl DowncastType for FurnaceContainer {
 impl FurnaceContainer {
     fn new(kind: FurnaceKind) -> Self {
         Self {
-            kind,
             items: from_fn(|_| ItemStack::empty()),
             lit_time_remaining: 0,
             lit_total_time: 0,
             cooking_timer: 0,
             cooking_total_time: 0,
+            speed_multiplier: DEFAULT_SPEED_MULTIPLIER,
             recipes_used: FxHashMap::default(),
             quick_check: CachedRecipeCheck::new(kind.recipe_type()),
         }
@@ -139,11 +129,29 @@ impl FurnaceContainer {
     }
 
     fn reset_cooking_for_input(&mut self) {
-        let recipe_time = self
+        self.cooking_total_time = self
             .recipe_for_input()
-            .map_or(DEFAULT_COOKING_TIME, |recipe| recipe.data().cooking_time);
-        self.cooking_total_time = self.kind.cooking_time(recipe_time);
+            .map_or(DEFAULT_COOKING_TIME, |recipe| {
+                self.total_cook_time(recipe.data().cooking_time)
+            });
         self.cooking_timer = 0;
+    }
+
+    fn total_cook_time(&self, recipe_time: i32) -> i32 {
+        if self.speed_multiplier > 0.0 {
+            (recipe_time as f32 / self.speed_multiplier).ceil() as i32
+        } else {
+            recipe_time
+        }
+    }
+
+    fn fuel_values(fuel: &CookingFuel, context: &mut LootContext<'_>) -> (i32, f32) {
+        (
+            ContextNumberProvider::for_int(&fuel.burn_time, DEFAULT_BURN_DURATION)
+                .evaluate(context),
+            ContextNumberProvider::for_float(&fuel.speed_multiplier, DEFAULT_SPEED_MULTIPLIER)
+                .evaluate(context),
+        )
     }
 
     fn can_burn(&self, result: &ItemStack) -> bool {
@@ -160,16 +168,25 @@ impl FurnaceContainer {
         current.count() + result.count() <= self.get_max_stack_size_for_item(result)
     }
 
-    fn consume_fuel(&mut self) {
-        let fuel_item = self.items[SLOT_FUEL].item();
-        self.items[SLOT_FUEL].shrink(1);
-        if self.items[SLOT_FUEL].is_empty() {
-            self.items[SLOT_FUEL] = fuel_item.get_crafting_remainder();
+    fn consume_fuel(&mut self) -> Option<ItemStack> {
+        let fuel = &mut self.items[SLOT_FUEL];
+        let remainder = fuel.item().get_crafting_remainder();
+        fuel.shrink_one();
+        if remainder.is_empty() {
+            return None;
         }
+        if fuel.is_empty() {
+            *fuel = remainder;
+            return None;
+        }
+        Some(remainder)
     }
 
-    fn burn(&mut self, recipe: TypedRecipeRef<CookingRecipe, SingleItemRecipeInput>) {
-        let result = recipe.data().result.create();
+    fn burn(
+        &mut self,
+        recipe: TypedRecipeRef<CookingRecipe, SingleItemRecipeInput>,
+        result: ItemStack,
+    ) {
         if self.items[SLOT_RESULT].is_empty() {
             self.items[SLOT_RESULT] = result;
         } else {
@@ -185,40 +202,55 @@ impl FurnaceContainer {
         *self.recipes_used.entry(recipe.key().clone()).or_default() += 1;
     }
 
-    fn tick(&mut self) -> FurnaceTickResult {
+    fn tick(&mut self, resolve_fuel: impl FnOnce(&CookingFuel) -> (i32, f32)) -> FurnaceTickResult {
         let was_lit = self.lit_time_remaining > 0;
         if was_lit {
             self.lit_time_remaining -= 1;
         }
         let mut is_lit = self.lit_time_remaining > 0;
         let mut changed = false;
+        let mut dropped_fuel_remainder = None;
         let has_ingredient = !self.items[SLOT_INPUT].is_empty();
         let has_fuel = !self.items[SLOT_FUEL].is_empty();
 
         if is_lit || (has_fuel && has_ingredient) {
-            if let Some(recipe) = self.recipe_for_input() {
+            if !has_ingredient {
+                self.cooking_timer = 0;
+            } else if let Some(recipe) = self.recipe_for_input() {
                 let result = recipe.data().result.create();
+                let recipe_time = recipe.data().cooking_time;
                 if self.can_burn(&result) {
                     if !is_lit {
-                        let vanilla_duration =
-                            VANILLA_FUEL_VALUES.burn_duration(self.items[SLOT_FUEL].item());
-                        let duration = self.kind.fuel_duration(vanilla_duration);
+                        let (duration, speed_multiplier) =
+                            self.items[SLOT_FUEL].get(COOKING_FUEL).map_or(
+                                (DEFAULT_BURN_DURATION, DEFAULT_SPEED_MULTIPLIER),
+                                resolve_fuel,
+                            );
                         self.lit_time_remaining = duration;
                         self.lit_total_time = duration;
+                        self.speed_multiplier = speed_multiplier;
+                        if self.cooking_total_time > 0
+                            && self.cooking_timer < self.cooking_total_time
+                        {
+                            let completion_ratio =
+                                self.cooking_timer as f32 / self.cooking_total_time as f32;
+                            self.cooking_total_time = self.total_cook_time(recipe_time);
+                            self.cooking_timer =
+                                (completion_ratio * self.cooking_total_time as f32).ceil() as i32;
+                        }
                         if duration > 0 {
-                            self.consume_fuel();
+                            dropped_fuel_remainder = self.consume_fuel();
                             is_lit = true;
                             changed = true;
                         }
                     }
 
                     if is_lit {
-                        self.cooking_timer += 1;
-                        if self.cooking_timer == self.cooking_total_time {
+                        self.cooking_timer = self.cooking_timer.wrapping_add(1);
+                        if self.cooking_timer >= self.cooking_total_time {
                             self.cooking_timer = 0;
-                            self.cooking_total_time =
-                                self.kind.cooking_time(recipe.data().cooking_time);
-                            self.burn(recipe);
+                            self.cooking_total_time = self.total_cook_time(recipe_time);
+                            self.burn(recipe, result);
                             changed = true;
                         }
                     } else {
@@ -227,18 +259,18 @@ impl FurnaceContainer {
                 } else {
                     self.cooking_timer = 0;
                 }
-            } else {
-                self.cooking_timer = 0;
             }
         } else if self.cooking_timer > 0 {
-            self.cooking_timer =
-                (self.cooking_timer - BURN_COOL_SPEED).clamp(0, self.cooking_total_time);
+            self.cooking_timer = (self.cooking_timer - BURN_COOL_SPEED)
+                .max(0)
+                .min(self.cooking_total_time);
         }
 
         FurnaceTickResult {
             changed,
             lit_changed: was_lit != is_lit,
             is_lit,
+            dropped_fuel_remainder,
         }
     }
 
@@ -283,7 +315,7 @@ impl Container for FurnaceContainer {
         match slot {
             SLOT_RESULT => false,
             SLOT_FUEL => {
-                VANILLA_FUEL_VALUES.is_fuel(stack.item())
+                stack.has(COOKING_FUEL)
                     || (stack.is(&vanilla_items::BUCKET)
                         && !self.items[SLOT_FUEL].is(&vanilla_items::BUCKET))
             }
@@ -307,8 +339,7 @@ impl Container for FurnaceContainer {
     ) -> bool {
         direction != Direction::Down
             || slot != SLOT_FUEL
-            || stack.is(&vanilla_items::WATER_BUCKET)
-            || stack.is(&vanilla_items::BUCKET)
+            || stack.item().has_tag(ItemTag::FURNACE_FUEL_BOTTOM_TAKEABLE)
     }
 }
 
@@ -342,12 +373,29 @@ impl AbstractFurnaceBlockEntity {
         self.container_ref.clone()
     }
 
-    fn server_tick(&self, world: &Arc<World>) {
-        let result = self.container.lock().tick();
+    fn server_tick(&self, world: &Arc<World>, block_entity: &dyn BlockEntity) {
+        let pos = self.base.pos();
+        let state = self.base.block_state();
+        let result = self.container.lock().tick(|fuel| {
+            // A local legacy RNG keeps fuel rolls synchronous while loot jobs reserve the world stream.
+            let mut random = LegacyRandom::from_seed(rand::random());
+            let mut context = LootContext::new(&mut random)
+                .with_world(world)
+                .with_block_state(state)
+                .with_block_entity(block_entity)
+                .with_origin(pos.get_center());
+            FurnaceContainer::fuel_values(fuel, &mut context)
+        });
 
+        if let Some(remainder) = result.dropped_fuel_remainder {
+            world.drop_item_stack(pos, remainder);
+        }
         if result.lit_changed {
-            let state = self.base.block_state().set_value(LIT, result.is_lit);
-            world.set_block(self.base.pos(), state, UpdateFlags::UPDATE_ALL);
+            world.set_block(
+                pos,
+                state.set_value(LIT, result.is_lit),
+                UpdateFlags::UPDATE_ALL,
+            );
         }
         if result.changed || result.lit_changed {
             self.base.set_changed();
@@ -363,6 +411,9 @@ impl AbstractFurnaceBlockEntity {
         furnace.cooking_total_time = nbt.int_value("cooking_total_time").unwrap_or(0);
         furnace.lit_time_remaining = nbt.int_value("lit_time_remaining").unwrap_or(0);
         furnace.lit_total_time = nbt.int_value("lit_total_time").unwrap_or(0);
+        furnace.speed_multiplier = nbt
+            .float_value("speed_multiplier")
+            .unwrap_or(DEFAULT_SPEED_MULTIPLIER);
         furnace.recipes_used.clear();
         if let Some(recipes) = nbt.compound("RecipesUsed") {
             for (key, value) in recipes.iter() {
@@ -382,6 +433,7 @@ impl AbstractFurnaceBlockEntity {
         nbt.insert("cooking_total_time", furnace.cooking_total_time);
         nbt.insert("lit_time_remaining", furnace.lit_time_remaining);
         nbt.insert("lit_total_time", furnace.lit_total_time);
+        nbt.insert("speed_multiplier", furnace.speed_multiplier);
 
         let mut items = Vec::new();
         for (slot, stack) in furnace.items.iter().enumerate() {
@@ -495,7 +547,7 @@ macro_rules! furnace_block_entity {
             }
 
             fn tick(&self, world: &Arc<World>) {
-                self.common.server_tick(world);
+                self.common.server_tick(world, self);
             }
 
             fn container_ref(&self) -> Option<ContainerRef> {
@@ -525,65 +577,5 @@ furnace_block_entity!(
 );
 
 #[cfg(test)]
-mod tests {
-    use steel_registry::{init_vanilla_registry, vanilla_items};
-
-    use super::*;
-
-    fn cook_iron(kind: FurnaceKind, expected_ticks: usize, expected_fuel_time: i32) {
-        init_vanilla_registry();
-        let mut furnace = FurnaceContainer::new(kind);
-        furnace.set_item(SLOT_INPUT, ItemStack::new(&vanilla_items::IRON_ORE));
-        furnace.set_item(SLOT_FUEL, ItemStack::new(&vanilla_items::COAL));
-
-        for _ in 0..expected_ticks {
-            furnace.tick();
-        }
-
-        assert!(furnace.items[SLOT_INPUT].is_empty());
-        assert!(furnace.items[SLOT_FUEL].is_empty());
-        assert!(furnace.items[SLOT_RESULT].is(&vanilla_items::IRON_INGOT));
-        assert_eq!(furnace.items[SLOT_RESULT].count(), 1);
-        assert_eq!(furnace.lit_total_time, expected_fuel_time);
-        assert_eq!(furnace.recipes_used.values().sum::<i32>(), 1);
-    }
-
-    #[test]
-    fn furnace_consumes_one_fuel_and_finishes_at_recipe_cooking_time() {
-        cook_iron(FurnaceKind::Furnace, 200, 1600);
-    }
-
-    #[test]
-    fn blast_furnace_uses_blasting_time_and_half_fuel_duration() {
-        cook_iron(FurnaceKind::BlastFurnace, 100, 800);
-    }
-
-    #[test]
-    fn furnace_sided_inventory_matches_vanilla_faces_and_bucket_rule() {
-        init_vanilla_registry();
-        let furnace = FurnaceContainer::new(FurnaceKind::Furnace);
-
-        assert_eq!(
-            furnace.slots_for_face(Direction::Up),
-            Some(&[SLOT_INPUT][..])
-        );
-        assert_eq!(
-            furnace.slots_for_face(Direction::Down),
-            Some(&[SLOT_RESULT, SLOT_FUEL][..])
-        );
-        assert_eq!(
-            furnace.slots_for_face(Direction::North),
-            Some(&[SLOT_FUEL][..])
-        );
-        assert!(!furnace.can_take_item_through_face(
-            SLOT_FUEL,
-            &ItemStack::new(&vanilla_items::COAL),
-            Direction::Down,
-        ));
-        assert!(furnace.can_take_item_through_face(
-            SLOT_FUEL,
-            &ItemStack::new(&vanilla_items::WATER_BUCKET),
-            Direction::Down,
-        ));
-    }
-}
+#[path = "abstract_furnace_tests.rs"]
+mod tests;

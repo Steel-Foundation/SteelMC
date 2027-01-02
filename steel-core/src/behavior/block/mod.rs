@@ -43,7 +43,7 @@ use crate::entity::{
 };
 use crate::fluid::is_water_fluid;
 use crate::loot::OperationResult;
-use crate::loot::{LootContext, LootTableRef};
+use crate::loot::{DynamicDrops, LootContext, LootTableRef};
 use crate::physics::collide;
 use crate::player::Player;
 use crate::world::game_event::SharedGameEventListener;
@@ -383,7 +383,7 @@ pub trait BlockBehavior: Send + Sync {
         // Default: no-op
     }
 
-    /// Overrides the loot generated for this block state.
+    /// Supplies dynamic drops or overrides the loot generated for this block state.
     ///
     /// Returning `None` evaluates the state's normal loot table. Returning
     /// `Some` uses the provided items, including an empty list. This mirrors
@@ -392,10 +392,11 @@ pub trait BlockBehavior: Send + Sync {
         unused_variables,
         reason = "default trait implementation ignores all params"
     )]
-    fn get_drops(
+    fn get_drops<'a>(
         &self,
         state: BlockStateId,
-        context: &BlockLootContext<'_>,
+        context: &BlockLootContext<'a>,
+        dynamic_drops: &mut DynamicDrops<'a>,
     ) -> Option<Vec<ItemStack>> {
         None
     }
@@ -466,7 +467,7 @@ pub trait BlockBehavior: Send + Sync {
                 .indirect_source_entity()
                 .is_some_and(EntityCast::is_type::<Player>);
             self.spawn_after_break(state, world, pos, &empty_tool, drop_experience);
-            for stack in World::block_drops(state, &context) {
+            for stack in context.get_drops(state) {
                 on_hit(stack, pos);
             }
         }
@@ -615,6 +616,11 @@ pub trait BlockBehavior: Send + Sync {
 
     /// Returns whether this behavior implements vanilla `PistonBaseBlock` semantics.
     fn is_piston_base(&self) -> bool {
+        false
+    }
+
+    /// returns whether this block belongs to the speleothem class hierarchy
+    fn is_speleothem(&self) -> bool {
         false
     }
 
@@ -1329,21 +1335,18 @@ pub trait BlockBehavior: Send + Sync {
 
     /// Vanilla parity: `LiquidBlockContainer.canPlaceLiquid()`.
     ///
-    /// Returns `true` if the given fluid type may be placed into this block at the
+    /// Returns `true` if the given fluid may be placed into this block at the
     /// given state.  Called by the fluid-spread logic; there is no player context
     /// here (fluid spreading has no associated player).
     ///
     /// Default (`SimpleWaterloggedBlock`): accepts source water for blocks with
     /// a `WATERLOGGED` property. Override for blocks that need different
     /// restrictions (e.g. double-slabs, barriers).
-    ///
-    /// Vanilla signature: `canPlaceLiquid(@Nullable LivingEntity, BlockGetter, BlockPos, BlockState, Fluid)`
-    /// — the Fluid parameter is a type, not a state.
-    fn can_place_liquid(&self, state: BlockStateId, fluid: FluidRef) -> bool {
+    fn can_place_liquid(&self, state: BlockStateId, fluid_state: FluidState) -> bool {
         state
             .try_get_value(&BlockStateProperties::WATERLOGGED)
             .is_some()
-            && fluid == &vanilla_fluids::WATER
+            && fluid_state.is_source_of_type(&vanilla_fluids::WATER)
     }
 
     /// Vanilla parity: `LiquidBlockContainer.canPlaceLiquid()` with a user.
@@ -1355,10 +1358,10 @@ pub trait BlockBehavior: Send + Sync {
     fn can_place_liquid_with_player(
         &self,
         state: BlockStateId,
-        fluid: FluidRef,
+        fluid_state: FluidState,
         _player: Option<&Player>,
     ) -> bool {
-        self.can_place_liquid(state, fluid)
+        self.can_place_liquid(state, fluid_state)
     }
 
     /// Vanilla parity: `BlockBehaviour.BlockStateBase.canBeReplaced(Fluid)`.

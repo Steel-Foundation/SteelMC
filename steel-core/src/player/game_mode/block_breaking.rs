@@ -11,7 +11,7 @@ use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::equipment::EquipmentSlot;
 use steel_registry::stat::vanilla_stat_types;
 use steel_registry::{
-    REGISTRY, blocks::properties::Direction, item_stack::ItemStack, level_events, vanilla_blocks,
+    REGISTRY, blocks::properties::Direction, item_stack::ItemStack, level_events,
     vanilla_game_events,
 };
 use steel_registry::{vanilla_attributes, vanilla_mob_effects};
@@ -443,15 +443,8 @@ impl BlockBreakingManager {
         if removed_by_player_break {
             behavior.destroy(adjusted_state, world, pos);
 
-            // Play block destruction particles and sound (skip for fire blocks like vanilla)
-            // Exclude the breaking player as they see the effect client-side
-            let block = REGISTRY.blocks.by_state_id(adjusted_state);
-            let is_fire = block.is_some_and(|b| {
-                b.key == vanilla_blocks::FIRE.key || b.key == vanilla_blocks::SOUL_FIRE.key
-            });
-            if !is_fire {
-                world.destroy_block_effect(pos, u32::from(adjusted_state.0), Some(player.id()));
-            }
+            // The breaking player already sees and hears this client-side.
+            world.destroy_block_effect(pos, u32::from(adjusted_state.0), Some(player.id()));
         }
 
         if player.prevents_block_drops() {

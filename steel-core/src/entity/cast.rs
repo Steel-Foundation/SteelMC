@@ -5,11 +5,13 @@ use std::any::try_as_dyn;
 use steel_utils::{Downcast as _, DowncastType};
 
 use crate::entity::layer::abstract_minecart::AbstractMinecart;
+use crate::entity::layer::projectile::thrown_potion::ThrownPotionMethods;
 use crate::entity::layer::{AbstractArrowLayer, PathfinderLayer};
 use crate::entity::{
     AbstractMinecartMethods, AbstractWindCharge, Ageable, AgeableMethods, Animal, AnimalMethods,
     ContainerUser, Enemy, Entity, HangingEntity, ItemFrame, ItemSteerable, Leashable, Living,
-    LivingMethods, Mob, MobMethods, PartEntity, Projectile, ProjectileMethods, Shearable,
+    LivingMethods, Mob, MobMethods, NeutralMob, PartEntity, Projectile, ProjectileMethods,
+    Shearable,
 };
 
 /// Type and capability queries for any entity, including `dyn Entity`.
@@ -91,9 +93,11 @@ capabilities! {
     Leashable,
     LivingMethods,
     MobMethods,
+    NeutralMob,
     PartEntity,
     ProjectileMethods,
     Shearable,
+    ThrownPotionMethods,
 }
 
 macro_rules! layer_views {

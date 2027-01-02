@@ -2,6 +2,7 @@
 
 use std::sync::atomic::{AtomicI32, Ordering};
 
+use steel_registry::data_components::vanilla_components::COOKING_FUEL;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::stat::vanilla_stat_types;
 use steel_registry::vanilla_items;
@@ -9,7 +10,6 @@ use steel_utils::{DowncastType, DowncastTypeKey};
 
 use crate::block_entity::entities::{FurnaceContainer, pop_furnace_experience};
 use crate::entity::Entity as _;
-use crate::inventory::fuel_values::VANILLA_FUEL_VALUES;
 use crate::inventory::lock::{ContainerLockGuard, ContainerRef};
 use crate::inventory::slots::{NormalSlot, Slot, SlotStorage};
 use crate::player::Player;
@@ -52,7 +52,7 @@ impl Slot for FurnaceFuelSlot {
     }
 
     fn may_place(&self, stack: &ItemStack) -> bool {
-        VANILLA_FUEL_VALUES.is_fuel(stack.item()) || stack.is(&vanilla_items::BUCKET)
+        stack.has(COOKING_FUEL) || stack.is(&vanilla_items::BUCKET)
     }
 
     fn get_max_stack_size(&self, guard: &ContainerLockGuard) -> i32 {

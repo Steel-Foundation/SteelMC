@@ -97,7 +97,7 @@ fn assert_pearl_impact(owner_in_nether: bool, pearl_in_nether: bool, cached: boo
         player.get_world().remove_player_for_world_change(&player);
         assert!(server.remove_online_player_sync(&player).is_some());
         for world in [overworld, nether] {
-            world.chunk_map.stop_generation_refill_loop();
+            world.chunk_map.stop_generation_scheduler();
             world.chunk_map.task_tracker.close();
             world.chunk_map.task_tracker.wait().await;
         }
