@@ -13,7 +13,7 @@ use super::*;
 use crate::entity::EntityTable;
 use crate::entity::WeakSelf;
 use crate::entity::entity;
-use crate::entity::{Entity, EntityBase, EntityLevelCallback, InactiveEntityCallback};
+use crate::entity::{Entity, EntityBase, EntityLevelCallback};
 use crate::entity::{EntityMethods, EntityProps};
 
 struct ManagerTestEntity {
@@ -315,21 +315,15 @@ fn assert_empty_lifecycle(changes: EntityLifecycleChanges) {
 }
 
 fn load_chunk(manager: &WorldEntityManager, chunk: ChunkPos) {
-    let result = manager.on_chunk_loaded(chunk);
-    assert!(result.restored.is_empty());
-    assert!(result.tracking_started.is_empty());
-    assert!(result.ticking_started.is_empty());
-    assert!(!result.needs_save);
-    assert_empty_lifecycle(manager.update_chunk_visibility(chunk, EntityVisibility::Ticking));
+    let update = manager.update_chunk_visibility(chunk, EntityVisibility::Ticking);
+    assert_empty_lifecycle(update.lifecycle);
+    manager.mark_chunk_loaded(chunk);
 }
 
 fn track_chunk(manager: &WorldEntityManager, chunk: ChunkPos) {
-    let result = manager.on_chunk_loaded(chunk);
-    assert!(result.restored.is_empty());
-    assert!(result.tracking_started.is_empty());
-    assert!(result.ticking_started.is_empty());
-    assert!(!result.needs_save);
-    assert_empty_lifecycle(manager.update_chunk_visibility(chunk, EntityVisibility::Tracked));
+    let update = manager.update_chunk_visibility(chunk, EntityVisibility::Tracked);
+    assert_empty_lifecycle(update.lifecycle);
+    manager.mark_chunk_loaded(chunk);
 }
 
 mod lifecycle;

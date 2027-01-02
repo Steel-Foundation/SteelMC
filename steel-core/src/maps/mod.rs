@@ -4,6 +4,8 @@ mod banners;
 mod carrying;
 mod chunk_io;
 mod data;
+mod exploration;
+mod job;
 mod preview;
 mod storage;
 mod structures;
@@ -11,6 +13,8 @@ mod terrain;
 mod world;
 
 pub use data::{MapBanner, MapFrame, MapItemSavedData};
+pub(crate) use exploration::ExplorationFailureNotice;
+pub use exploration::ExplorationSearch;
 pub(crate) use storage::{DomainMaps, MapStorage};
 
 /// Width and height of a vanilla map image.

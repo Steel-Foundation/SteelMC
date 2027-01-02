@@ -114,7 +114,11 @@ impl ItemBehavior for HangingSignItem {
             Some,
             SurvivalCheck::Skipped,
             BlockItem::place_block,
-            self.ceiling_block.config.sound_type.place_sound,
+            self.ceiling_block
+                .config
+                .block_sound_set
+                .place_sound
+                .as_ref(),
             |context| {
                 self.base
                     .get_placement_state(context, can_place_hanging_sign)

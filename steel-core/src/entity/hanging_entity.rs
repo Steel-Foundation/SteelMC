@@ -14,17 +14,25 @@ pub trait HangingEntity: Entity {
     /// Bounds used for support and coexistence, independently of map hit bounds.
     fn pop_box(&self) -> WorldAabb;
 
-    /// Checks blocks and the world border using this entity's collision context.
-    fn has_level_collision(&self) -> bool {
+    /// Checks the world border, which only matters while placing: an attachment
+    /// the border moves across stays up.
+    fn crosses_world_border(&self) -> bool {
+        self.level().is_some_and(|world| {
+            WorldCollisionProvider::for_entity(&world, self.as_entity())
+                .has_world_border_collision(&self.pop_box())
+        })
+    }
+
+    /// Checks blocks using this entity's collision context.
+    fn collides_with_blocks(&self) -> bool {
         let Some(world) = self.level() else {
             return false;
         };
         let collisions = WorldCollisionProvider::for_entity(&world, self.as_entity());
-        let bounds = self.pop_box();
         collisions.has_block_collision_with_context(
-            &bounds,
+            &self.pop_box(),
             physics_state_for_move(self.as_entity()).block_collision_context(),
-        ) || collisions.has_world_border_collision(&bounds)
+        )
     }
 
     /// Allows perpendicular frames to share attachment space, as in vanilla.

@@ -63,14 +63,16 @@ fn teleport_randomly(effect: TeleportRandomlyConsumeEffect, world: &Arc<World>, 
         );
         // TODO: Play `FOX_TELEPORT` on `SoundSource::Neutral` instead once Fox
         // is implemented, mirroring vanilla `TeleportRandomlyConsumeEffect.apply`.
-        world.play_sound_at(
-            &sound_events::ITEM_CHORUS_FRUIT_TELEPORT,
-            SoundSource::Players,
-            user.position(),
-            1.0,
-            1.0,
-            None,
-        );
+        if !user.is_silent() {
+            world.play_sound_at(
+                &sound_events::ITEM_CHORUS_FRUIT_TELEPORT,
+                SoundSource::Players,
+                user.position(),
+                1.0,
+                1.0,
+                None,
+            );
+        }
         user.reset_fall_distance();
         user.reset_current_impulse_context();
         return;
