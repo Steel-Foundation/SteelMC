@@ -355,6 +355,8 @@ mod tests {
 
     use super::*;
 
+    const TEST_SHARED_SECRET: [u8; 16] = [0x42; 16];
+
     fn encoded_keep_alive(id: i64) -> EncodedPacket {
         EncodedPacket::from_bare(CKeepAlive::new(id), None, ConnectionProtocol::Play)
             .expect("keep alive should encode")
@@ -399,7 +401,7 @@ mod tests {
             .await
             .as_mut()
             .expect("encoder present")
-            .set_encryption(&[0x42; 16]);
+            .set_encryption(&TEST_SHARED_SECRET, &TEST_SHARED_SECRET);
 
         let mut batch = vec![
             OutboundPacket::Packet(encoded_keep_alive(1)),
@@ -459,7 +461,7 @@ mod tests {
             .await
             .as_mut()
             .expect("encoder present")
-            .set_encryption(&[0x42; 16]);
+            .set_encryption(&TEST_SHARED_SECRET, &TEST_SHARED_SECRET);
 
         let mut batch = vec![OutboundPacket::Packet(encoded_keep_alive(1))];
         let result =
