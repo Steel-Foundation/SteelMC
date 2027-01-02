@@ -45,7 +45,7 @@ pub(crate) use brewing_stand::{
 pub use brewing_stand::{BREWING_STAND_SLOTS, BrewingStandBlockEntity};
 pub use brushable::BrushableBlockEntity;
 pub use campfire::{CAMPFIRE_SLOTS, CampfireBlockEntity};
-pub use chest::{CHEST_SLOTS, ChestBlockEntity, TrappedChestBlockEntity};
+pub use chest::{CHEST_SLOTS, ChestBlockEntity};
 pub use chiseled_bookshelf::{CHISELED_BOOKSHELF_SLOTS, ChiseledBookShelfBlockEntity};
 pub use comparator::ComparatorBlockEntity;
 pub use conduit::ConduitBlockEntity;

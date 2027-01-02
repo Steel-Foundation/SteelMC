@@ -3,6 +3,7 @@ mod barrel_block;
 mod beacon_block;
 mod beehive_block;
 mod brewing_stand_block;
+pub mod chest;
 mod chiseled_bookshelf_block;
 mod crafting_table_block;
 mod enchanting_table_block;
@@ -10,7 +11,6 @@ mod ender_chest_block;
 mod furnace_block;
 mod grindstone_block;
 mod shulker_box_block;
-pub mod chest;
 
 pub use anvil_block::*;
 pub use barrel_block::*;
