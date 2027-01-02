@@ -138,7 +138,9 @@ For an easy entry into SteelMC as a new contributor, you can check out issues wi
 which is always a good first start.
 
 > [!IMPORTANT]
-> We started to use an AI review bot, but in the PR template there is an option to deactivate it in the PR template
+> Pull requests are reviewed by an AI bot, [Greptile](https://www.greptile.com/), as soon as they are opened.
+> This does not replace human review: every pull request is still reviewed by two humans.
+> If you would rather not have an AI review, tick **Skip Greptile review** in the pull request template before opening yours.
 
 ## Community
 
