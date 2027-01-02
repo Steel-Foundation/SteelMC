@@ -4,11 +4,14 @@
 //! allowing the Flint testing framework to create test worlds using the real steel-core
 //! World implementation.
 
+use std::any::type_name;
 use std::env::var;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
+use anyhow::{Context, Result};
 use dotenvy::dotenv;
 use flint_core::results::TestSummary;
 use flint_core::test_spec::MinimalTestSpec;
@@ -18,8 +21,12 @@ use serde::Deserialize;
 use toml::from_str;
 
 use steel_core::behavior::block_behaviors::PLAIN_BLOCKS;
-use steel_core::behavior::{BLOCK_BEHAVIORS, ITEM_BEHAVIORS};
+use steel_core::behavior::item_behaviors::PLAIN_ITEMS;
+use steel_core::behavior::{
+    BLOCK_BEHAVIORS, DefaultBlockBehavior, DefaultItemBehavior, ITEM_BEHAVIORS,
+};
 use steel_core::entity::ENTITIES;
+use steel_registry::blocks::BlockRef;
 use steel_registry::{REGISTRY, RegistryExt};
 
 use crate::world::SteelTestWorld;
@@ -31,8 +38,8 @@ use crate::world::SteelTestWorld;
 pub struct SteelAdapter;
 
 impl FlintAdapter for SteelAdapter {
-    fn create_test_world(&self) -> Result<Box<dyn FlintWorld + 'static>, anyhow::Error> {
-        Ok(Box::new(SteelTestWorld::new()))
+    fn create_test_world(&self) -> Result<Box<dyn FlintWorld + 'static>> {
+        Ok(Box::new(SteelTestWorld::new()?))
     }
 
     fn server_info(&self) -> ServerInfo {
@@ -42,30 +49,42 @@ impl FlintAdapter for SteelAdapter {
     }
 }
 
-/// Returns IDs of blocks with a non-default behavior or a plain vanilla `Block` class.
-pub fn get_implemented_blocks() -> Vec<String> {
+fn implemented_blocks() -> impl Iterator<Item = BlockRef> {
     BLOCK_BEHAVIORS
         .get_behaviors()
         .iter()
         .enumerate()
-        .filter(|(_, behavior)| !behavior.type_name().ends_with("DefaultBlockBehavior"))
+        .filter(|(_, behavior)| behavior.type_name() != type_name::<DefaultBlockBehavior>())
         .filter_map(|(id, _)| REGISTRY.blocks.by_id(id))
         .chain(PLAIN_BLOCKS.iter().copied())
+}
+
+/// Returns IDs of blocks with a non-default behavior or a plain vanilla `Block` class.
+#[must_use]
+pub fn get_implemented_blocks() -> Vec<String> {
+    implemented_blocks()
         .map(|block| block.key.to_string())
         .collect()
 }
 
-/// Returns IDs of items with a non-default, non-block-item behavior.
+/// Returns IDs of items whose item behavior and any placed target block are implemented.
+#[must_use]
 pub fn get_implemented_items() -> Vec<String> {
+    let blocks: FxHashSet<_> = implemented_blocks().map(|block| &block.key).collect();
     ITEM_BEHAVIORS
         .get_behaviors()
         .iter()
         .enumerate()
-        .filter(|(_, behavior)| {
-            let name = behavior.type_name();
-            !name.ends_with("DefaultItemBehavior") && !name.ends_with("BlockItem")
+        .filter_map(|(id, behavior)| {
+            let item = REGISTRY.items.by_id(id)?;
+            if behavior.type_name() == type_name::<DefaultItemBehavior>() {
+                return None;
+            }
+            item.block
+                .is_none_or(|block| blocks.contains(&block.key))
+                .then_some(item)
         })
-        .filter_map(|(id, _)| REGISTRY.items.by_id(id))
+        .chain(PLAIN_ITEMS.iter().copied().map(LazyLock::force))
         .map(|item| item.key.to_string())
         .collect()
 }
@@ -110,24 +129,27 @@ struct FilterConfig {
     pattern: Option<String>,
 }
 
-/// Loads `flint.toml` from the working directory, falling back to defaults if it is missing or invalid.
-#[must_use]
-pub fn load_config() -> FlintConfig {
-    fs::read_to_string("flint.toml")
-        .ok()
-        .and_then(|s| from_str(&s).ok())
-        .unwrap_or_default()
+/// Loads `flint.toml` from the working directory, using defaults when the file is absent.
+pub fn load_config() -> Result<FlintConfig> {
+    match fs::read_to_string("flint.toml") {
+        Ok(contents) => from_str(&contents).context("Invalid flint.toml"),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(FlintConfig::default()),
+        Err(error) => Err(error).context("Could not read flint.toml"),
+    }
 }
 
 /// Loads environment variables from `.env`, if present.
-pub fn init_env() {
-    dotenv().ok();
+pub fn init_env() -> Result<()> {
+    match dotenv() {
+        Ok(_) => Ok(()),
+        Err(error) if error.not_found() => Ok(()),
+        Err(error) => Err(error).context("Could not load .env"),
+    }
 }
 
 /// Collects test file paths based on environment variables and `flint.toml`.
 /// Priority: `FLINT_TEST` > `FLINT_TAGS` > `implemented_only` (`FLINT_IMPLEMENTED_ONLY` env > toml) > `filter.tags` > `FLINT_PATTERN` > all
-#[must_use]
-pub fn collect_filtered_paths(loader: &TestLoader, cfg: &FlintConfig) -> Vec<PathBuf> {
+pub fn collect_filtered_paths(loader: &TestLoader, cfg: &FlintConfig) -> Result<Vec<PathBuf>> {
     let filter = cfg.filter.as_ref();
 
     // Single test by name: env > toml
@@ -136,16 +158,15 @@ pub fn collect_filtered_paths(loader: &TestLoader, cfg: &FlintConfig) -> Vec<Pat
         .or_else(|| filter.and_then(|f| f.test.clone()));
     if let Some(name) = test_name {
         println!("Running single test: {name}");
-        return loader
-            .collect_all_test_files()
-            .unwrap_or_default()
+        return Ok(loader
+            .collect_all_test_files()?
             .into_iter()
             .filter(|p| {
                 p.file_stem()
                     .and_then(|s| s.to_str())
                     .is_some_and(|n| n == name)
             })
-            .collect();
+            .collect());
     }
 
     // Tag filtering: env > implemented_only > toml tags
@@ -162,17 +183,18 @@ pub fn collect_filtered_paths(loader: &TestLoader, cfg: &FlintConfig) -> Vec<Pat
         let mut ids = get_implemented_items();
         ids.extend(get_implemented_blocks());
         ids.extend(get_implemented_entities());
-        let implemented: FxHashSet<String> = ids.iter().cloned().collect();
-        let paths: Vec<PathBuf> = loader
-            .collect_by_tags(&ids)
-            .into_iter()
-            .filter(|path| all_ids_implemented(path, &implemented))
-            .collect();
+        let implemented: FxHashSet<_> = ids.into_iter().collect();
+        let mut paths = Vec::new();
+        for path in loader.collect_all_test_files()? {
+            if all_ids_implemented(&path, &implemented)? {
+                paths.push(path);
+            }
+        }
         println!(
             "Running {} test(s) whose minecraftIds are all implemented",
             paths.len()
         );
-        return paths;
+        return Ok(paths);
     }
     let tags = env_tags.or_else(|| {
         filter.and_then(|f| {
@@ -186,7 +208,7 @@ pub fn collect_filtered_paths(loader: &TestLoader, cfg: &FlintConfig) -> Vec<Pat
     });
     if let Some(tags) = tags {
         println!("Running tests with tags: {}", tags.join(", "));
-        return loader.collect_by_tags(&tags);
+        return Ok(loader.collect_by_tags(&tags));
     }
 
     // Pattern matching: env > toml
@@ -195,33 +217,30 @@ pub fn collect_filtered_paths(loader: &TestLoader, cfg: &FlintConfig) -> Vec<Pat
         .or_else(|| filter.and_then(|f| f.pattern.clone()));
     if let Some(p) = pattern {
         println!("Running tests matching pattern: {p}");
-        return loader
-            .collect_all_test_files()
-            .unwrap_or_default()
+        return Ok(loader
+            .collect_all_test_files()?
             .into_iter()
             .filter(|path| {
                 path.file_stem()
                     .and_then(|s| s.to_str())
                     .is_some_and(|name| matches_pattern(name, &p))
             })
-            .collect();
+            .collect());
     }
 
     // Default: all tests
     println!("Running all flint tests");
-    loader.collect_all_test_files().unwrap_or_default()
+    loader.collect_all_test_files()
 }
 
 /// Whether every `minecraftIds` entry of the test at `path` is implemented.
-/// Unreadable specs are kept so `load_specs` reports the real error.
-fn all_ids_implemented(path: &Path, implemented: &FxHashSet<String>) -> bool {
-    let Some(spec) = fs::read_to_string(path)
-        .ok()
-        .and_then(|json| serde_json::from_str::<MinimalTestSpec>(&json).ok())
-    else {
-        return true;
-    };
-    !spec.minecraft_ids.is_empty() && spec.minecraft_ids.iter().all(|id| implemented.contains(id))
+fn all_ids_implemented(path: &Path, implemented: &FxHashSet<String>) -> Result<bool> {
+    let json =
+        fs::read_to_string(path).with_context(|| format!("Could not read {}", path.display()))?;
+    let spec: MinimalTestSpec = serde_json::from_str(&json)
+        .with_context(|| format!("Invalid Flint test header in {}", path.display()))?;
+    Ok(!spec.minecraft_ids.is_empty()
+        && spec.minecraft_ids.iter().all(|id| implemented.contains(id)))
 }
 
 /// Simple glob pattern matching (supports * wildcard)
@@ -268,7 +287,7 @@ pub fn print_failure_urls(
 
     let base = resolve_viz_base_url(cfg);
     let mut emitted = false;
-    // specs/paths/results run in lockstep — `run_tests` preserves order.
+    // Results follow spec order, including skips and any partial run that panicked.
     for ((load_result, path), result) in specs.iter().zip(paths.iter()).zip(summary.results.iter())
     {
         if result.success || result.skipped {
@@ -314,69 +333,4 @@ pub fn print_failure_urls(
 }
 
 #[cfg(test)]
-mod tests {
-    use std::sync::Arc;
-
-    use super::*;
-    use crate::{TestLoader, TestRunner};
-
-    #[test]
-    #[ignore = "needs FlintBenchmark tests (TEST_PATH); run with --ignored"]
-    fn test_run_flint_selected() {
-        crate::init();
-        init_env();
-
-        let cfg = load_config();
-        let loader = TestLoader::new(&cfg.test_path(), true)
-            .unwrap_or_else(|e| panic!("error while loading test files: {e}"));
-        let paths = collect_filtered_paths(&loader, &cfg);
-        let specs = loader
-            .load_specs(&paths, false)
-            .unwrap_or_else(|e| panic!("error while loading test specs: {e}"));
-
-        let runner = TestRunner::new(Arc::new(SteelAdapter));
-        let summary = runner.run_tests(&specs);
-        summary.print_concise_summary();
-        save_summary(&summary).unwrap_or_else(|e| panic!("failed to save flint summary: {e}"));
-        print_failure_urls(&specs, &paths, &summary, &cfg);
-        assert_eq!(summary.failed_tests, 0, "Not all flint tests passed!");
-    }
-
-    #[test]
-    #[ignore = "needs FlintBenchmark tests (TEST_PATH); run with --ignored"]
-    fn test_run_all_flint_benchmarks() {
-        crate::init();
-        init_env();
-
-        let cfg = load_config();
-        let test_dir = cfg.test_path();
-        assert!(
-            test_dir.exists(),
-            "FlintBenchmark tests directory not found, skipping"
-        );
-
-        let loader = TestLoader::new(&test_dir, true)
-            .unwrap_or_else(|e| panic!("error while loading test files: {e}"));
-        let paths = loader
-            .collect_all_test_files()
-            .unwrap_or_else(|e| panic!("error while loading test files: {e}"));
-        assert!(
-            !paths.is_empty(),
-            "No test files matched the filter criteria in {}",
-            test_dir.to_str().unwrap_or("NONE")
-        );
-
-        println!("Found {} test(s) to run", paths.len());
-
-        let specs = loader
-            .load_specs(&paths, false)
-            .unwrap_or_else(|e| panic!("error while loading test specs: {e}"));
-
-        let runner = TestRunner::new(Arc::new(SteelAdapter));
-        let summary = runner.run_tests(&specs);
-        summary.print_concise_summary();
-        save_summary(&summary).unwrap_or_else(|e| panic!("failed to save flint summary: {e}"));
-        print_failure_urls(&specs, &paths, &summary, &cfg);
-        assert_eq!(summary.failed_tests, 0, "No tests were run");
-    }
-}
+mod tests;
