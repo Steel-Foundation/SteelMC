@@ -8,7 +8,7 @@ use steel_worldgen::noise::Beardifier;
 use steel_worldgen::structure::StructureStart;
 
 use crate::chunk::{
-    chunk_generation_task::ChunkHolderCache, chunk_holder::ChunkHolder, chunk_pyramid::ChunkStep,
+    chunk_holder::ChunkHolder, chunk_holder_cache::ChunkHolderCache, chunk_pyramid::ChunkStep,
     status::ChunkStatus,
 };
 use crate::worldgen::generator::context::WorldGenContext;
@@ -17,14 +17,14 @@ use crate::worldgen::generator::{ChunkGenerator, GenerationChunk, TerrainPhase};
 type StructureReferencesForTerrain = Vec<(Identifier, Vec<ChunkPos>)>;
 
 pub(crate) fn generate(
-    context: Arc<WorldGenContext>,
+    context: &WorldGenContext,
     _step: &ChunkStep,
     cache: &Arc<ChunkHolderCache>,
-    holder: Arc<ChunkHolder>,
+    holder: &Arc<ChunkHolder>,
 ) {
     let (chunk_x, chunk_z, references) = collect_structure_references(holder.as_ref());
     let beardifier = build_beardifier(cache, &references, chunk_x, chunk_z);
-    let chunk = GenerationChunk::<TerrainPhase>::acquire(&holder);
+    let chunk = GenerationChunk::<TerrainPhase>::acquire(holder);
 
     context.generator.build_terrain(chunk, beardifier.as_ref());
     chunk.prime_heightmaps();

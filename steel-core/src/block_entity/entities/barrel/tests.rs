@@ -452,7 +452,7 @@ fn barrel_tracks_viewers_and_rechecks_open_state() {
     world.remove_player_for_world_change(&first);
     world.remove_player_for_world_change(&second);
     let chunk_map = &world.chunk_map;
-    chunk_map.stop_generation_refill_loop();
+    chunk_map.stop_generation_scheduler();
     chunk_map.task_tracker.close();
     chunk_map
         .chunk_runtime

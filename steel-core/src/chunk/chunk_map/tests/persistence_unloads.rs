@@ -31,7 +31,11 @@ fn unloading_holder_with_save_preparation(
 fn revive_at_full(world: &Arc<World>, pos: ChunkPos) -> Arc<ChunkHolder> {
     world
         .chunk_map
-        .update_chunk_level(pos, Some(ChunkTicketLevel::FULL_CHUNK))
+        .update_chunk_level(pos, Some(ChunkTicketLevel::FULL_CHUNK));
+    world
+        .chunk_map
+        .chunks
+        .read_sync(&pos, |_, holder| Arc::clone(holder))
         .expect("revival must win the race against an in-flight save preparation")
 }
 
@@ -56,7 +60,7 @@ fn unload_saves_loot_completed_after_the_chunk_leaves_the_active_map() {
             let jobs = Arc::new(ServerJobQueue::new());
             *world.loot_jobs.write() = Arc::downgrade(&jobs);
             let map = &world.chunk_map;
-            map.stop_generation_refill_loop();
+            map.stop_generation_scheduler();
             let pos = ChunkPos::from_block_pos(BARREL_POS);
             let holder = insert_ready_full_chunk(world, pos);
             assert!(world.set_block(
@@ -253,15 +257,19 @@ fn revival_during_save_preparation_keeps_the_generation_neighborhood_complete() 
     let revived = revive_at_full(world, pinned);
     assert!(Arc::ptr_eq(&holder, &revived));
 
-    // Before the fix the pinned position was a hole in `chunks` and this panicked.
-    let task = world.chunk_map.schedule_generation_task_b(
-        target_status,
-        neighbor,
-        &mut GenerationTaskBatch::new(&world.chunk_map),
-    );
-    assert!(Arc::ptr_eq(task.cache.get(pinned.0.x, pinned.0.y), &holder));
+    let neighbor_holder = world
+        .chunk_map
+        .chunks
+        .read_sync(&neighbor, |_, holder| Arc::clone(holder))
+        .expect("neighbor holder must be active");
+    let cache = world
+        .chunk_map
+        .generation_scheduler
+        .build_cache(neighbor, ChunkStatus::StructureReferences, &neighbor_holder)
+        .expect("revived holder must keep the generation neighborhood complete");
+    assert!(Arc::ptr_eq(cache.get(pinned.0.x, pinned.0.y), &holder));
 
-    task.cancel();
+    drop(cache);
     assert_snapshot_discarded(preparation);
 }
 
@@ -327,9 +335,13 @@ fn unloading_full_chunk_revival_keeps_chunk_owned_tick_queues() {
 
     world.chunk_map.update_chunk_level(chunk_pos, None);
     assert!(world.has_registered_full_chunk_ticks(chunk_pos));
+    world
+        .chunk_map
+        .update_chunk_level(chunk_pos, Some(ChunkTicketLevel::BLOCK_TICKING_CHUNK));
     let Some(revived) = world
         .chunk_map
-        .update_chunk_level(chunk_pos, Some(ChunkTicketLevel::BLOCK_TICKING_CHUNK))
+        .chunks
+        .read_sync(&chunk_pos, |_, holder| Arc::clone(holder))
     else {
         panic!("restored ticket level must revive the unloading holder");
     };
@@ -359,9 +371,13 @@ fn weak_revival_stays_dormant_until_the_same_holder_returns_to_full() {
     let original = insert_ready_full_chunk(world, chunk_pos);
 
     world.chunk_map.update_chunk_level(chunk_pos, None);
+    world
+        .chunk_map
+        .update_chunk_level(chunk_pos, Some(ChunkTicketLevel::MAX));
     let Some(revived) = world
         .chunk_map
-        .update_chunk_level(chunk_pos, Some(ChunkTicketLevel::MAX))
+        .chunks
+        .read_sync(&chunk_pos, |_, holder| Arc::clone(holder))
     else {
         panic!("a weak load level should revive the unloading holder");
     };
