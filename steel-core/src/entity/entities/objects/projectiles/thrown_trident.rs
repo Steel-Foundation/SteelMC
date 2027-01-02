@@ -213,7 +213,9 @@ impl ThrownTridentEntity {
         self.state.lock().dealt_damage = nbt
             .byte_value("DealtDamage")
             .is_some_and(|value| value != 0);
-        self.apply_item_data(&self.arrow_base().pickup_item_stack());
+
+        let loyalty = self.get_loyalty_from_item(&self.arrow_base().pickup_item_stack());
+        self.entity_data.lock().id_loyalty.set(loyalty);
     }
 
     fn on_hit_entity(&self, entity: &SharedEntity, _location: DVec3) {
