@@ -1,11 +1,14 @@
 use std::f32::consts::PI;
-use std::ops::RangeInclusive;
+use std::ops::{Deref, RangeInclusive};
+use std::ptr;
+use std::sync::OnceLock;
 use std::time::Instant;
 
 use glam::DVec3;
 use smallvec::SmallVec;
 
 use steel_math::{round_f32, trig};
+use steel_registry::REGISTRY;
 use steel_utils::PackedSectionBlockPos;
 use steel_worldgen::state_resolver::WorldgenStateResolver;
 
@@ -17,6 +20,11 @@ use crate::worldgen::feature::runner::FeatureDecorationRunner;
 const INLINE_ORE_COLUMNS: usize = 32 * 32;
 /// Sentinel empty Y range in [`OreColumns`].
 const EMPTY_ORE_Y_RANGE: (i16, i16) = (i16::MAX, i16::MIN);
+/// Maximum flattened state entries for direct state-id matching without `state_to_block_id`.
+const MAX_FLAT_ORE_STATES: usize = 16;
+
+/// Pre-resolved ore target matchers indexed by `ConfiguredFeature` ID for the global [`REGISTRY`].
+static GLOBAL_ORE_TARGETS: OnceLock<Vec<Option<ResolvedOreTargets>>> = OnceLock::new();
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_ore_feature(
@@ -24,6 +32,7 @@ impl FeatureDecorationRunner {
         registry: &Registry,
         random: &mut WorldgenRandom,
         config: &OreConfiguration,
+        feature_id: Option<usize>,
         origin: BlockPos,
     ) -> bool {
         if config.size <= 0 {
@@ -56,7 +65,8 @@ impl FeatureDecorationRunner {
         }
 
         Self::do_place_ore(
-            region, registry, random, config, x0, x1, z0, z1, y0, y1, x_start, z_start, size_xz,
+            region, registry, random, config, feature_id, x0, x1, z0, z1, y0, y1, x_start, z_start,
+            size_xz,
         )
     }
 
@@ -70,6 +80,7 @@ impl FeatureDecorationRunner {
         registry: &Registry,
         random: &mut WorldgenRandom,
         config: &OreConfiguration,
+        feature_id: Option<usize>,
         x0: f64,
         x1: f64,
         z0: f64,
@@ -109,7 +120,7 @@ impl FeatureDecorationRunner {
         );
         let profile = OreFeatureProfile::new(config.size);
         let mut placed = 0_u64;
-        let targets = ResolvedOreTargets::from_config(registry, config);
+        let targets = ResolvedOreTargets::for_feature(registry, feature_id, config);
         let batch_no_air_exposure = config.discard_chance_on_air_exposure <= 0.0;
         let min_y = region.min_y();
         let mut pending_no_air_sections = SmallVec::<[PendingOreSection; 8]>::new();
@@ -153,17 +164,19 @@ impl FeatureDecorationRunner {
 
             if batch_no_air_exposure {
                 let batch_apply_started_at = profile.stats().map(|_| Instant::now());
-                let height_dependent = targets.is_height_dependent();
-                let mut last_lookup: Option<(BlockStateId, Option<BlockStateId>)> = None;
                 for pending_section in &pending_no_air_sections {
+                    let section_base_y = min_y + (pending_section.key.section_index as i32) * 16;
+                    let section_height_dependent =
+                        targets.is_height_dependent_in_y_range(section_base_y, section_base_y + 15);
+                    let mut last_lookup: Option<(BlockStateId, Option<BlockStateId>)> = None;
                     placed += sections.replace_ore_target_block_states_in_section(
                         pending_section.key.chunk_x,
                         pending_section.key.chunk_z,
                         pending_section.key.section_index,
                         &pending_section.positions,
-                        height_dependent,
+                        section_height_dependent,
                         |block_state, y| {
-                            if !height_dependent
+                            if !section_height_dependent
                                 && let Some((cached_state, cached_replacement)) = last_lookup
                                 && cached_state == block_state
                             {
@@ -171,7 +184,7 @@ impl FeatureDecorationRunner {
                             }
                             let replacement =
                                 targets.matching_replacement(registry, block_state, y);
-                            if !height_dependent {
+                            if !section_height_dependent {
                                 last_lookup = Some((block_state, replacement));
                             }
                             replacement
@@ -212,24 +225,41 @@ impl FeatureDecorationRunner {
         for column in columns.iter() {
             let OreColumn { x, z, y_range } = column;
             if batch_no_air_exposure {
-                for y in y_range {
-                    if PROFILE {
-                        sections.record_ore_candidate_position();
-                    }
-                    let section_key = PendingOreSectionKey::from_in_height_coords(min_y, x, y, z);
-                    let Some(pos) = PackedSectionBlockPos::from_local_xyz(
-                        (x & 15) as u8,
-                        (y & 15) as u8,
-                        (z & 15) as u8,
-                    ) else {
-                        panic!("masked ore section-local position escaped section");
+                let chunk_x = SectionPos::block_to_section_coord(x);
+                let chunk_z = SectionPos::block_to_section_coord(z);
+                let local_x = (x & 15) as u8;
+                let local_z = (z & 15) as u8;
+                let mut y = *y_range.start();
+                let y_end = *y_range.end();
+                while y <= y_end {
+                    let rel_y = y - min_y;
+                    let section_index = (rel_y >> 4) as usize;
+                    let local_y_start = (rel_y & 15) as u8;
+                    let section_top_y = min_y + ((section_index as i32) << 4) + 15;
+                    let span_end_y = y_end.min(section_top_y);
+                    let local_y_end = ((span_end_y - min_y) & 15) as u8;
+                    let section_key = PendingOreSectionKey {
+                        chunk_x,
+                        chunk_z,
+                        section_index,
                     };
-                    push_pending_ore_position_cached(
+                    let positions = pending_ore_section_positions(
                         pending_no_air_sections,
                         &mut active_section,
                         section_key,
-                        pos,
                     );
+                    for local_y in local_y_start..=local_y_end {
+                        if PROFILE {
+                            sections.record_ore_candidate_position();
+                        }
+                        let Some(pos) =
+                            PackedSectionBlockPos::from_local_xyz(local_x, local_y, local_z)
+                        else {
+                            panic!("masked ore section-local position escaped section");
+                        };
+                        positions.push(pos);
+                    }
+                    y = span_end_y + 1;
                 }
                 continue;
             }
@@ -297,6 +327,7 @@ impl FeatureDecorationRunner {
         registry: &Registry,
         random: &mut WorldgenRandom,
         config: &OreConfiguration,
+        feature_id: Option<usize>,
         origin: BlockPos,
     ) -> bool {
         assert!(
@@ -305,7 +336,7 @@ impl FeatureDecorationRunner {
             config.size
         );
 
-        let targets = ResolvedOreTargets::from_config(registry, config);
+        let targets = ResolvedOreTargets::for_feature(registry, feature_id, config);
         let tries = random.next_i32_bounded(config.size + 1);
         for i in 0..tries {
             let max_distance = i.min(7);
@@ -337,13 +368,12 @@ impl FeatureDecorationRunner {
         pos: BlockPos,
     ) -> bool {
         let block_state = region.block_state(pos);
-        let block_id = ResolvedOreTargets::block_id_for_state(registry, block_state);
-        let Some(target) = targets.first_match(block_id, pos.y()) else {
+        let Some(replacement) = targets.matching_replacement(registry, block_state, pos.y()) else {
             return false;
         };
         let can_place = Self::should_skip_air_check(random, config.discard_chance_on_air_exposure)
             || !Self::is_adjacent_to_air(region, registry, pos);
-        can_place && region.set_block_state(pos, target.state, UpdateFlags::UPDATE_CLIENTS)
+        can_place && region.set_block_state(pos, replacement, UpdateFlags::UPDATE_CLIENTS)
     }
 
     fn try_place_ore_block_in_bulk(
@@ -361,13 +391,12 @@ impl FeatureDecorationRunner {
         }
 
         let block_state = sections.ore_target_block_state(pos);
-        let block_id = ResolvedOreTargets::block_id_for_state(registry, block_state);
-        let Some(target) = targets.first_match(block_id, pos.y()) else {
+        let Some(replacement) = targets.matching_replacement(registry, block_state, pos.y()) else {
             return false;
         };
         let can_place = Self::should_skip_air_check(random, config.discard_chance_on_air_exposure)
             || !Self::is_adjacent_to_air_in_bulk(sections, registry, pos);
-        can_place && sections.set_block_state(pos, target.state)
+        can_place && sections.set_block_state(pos, replacement)
     }
 
     pub(in crate::worldgen::feature) fn should_skip_air_check(
@@ -447,8 +476,36 @@ struct PendingOreSection {
     positions: SmallVec<[PackedSectionBlockPos; 256]>,
 }
 
+#[derive(Clone, Copy)]
+struct FlatOreStateMatch {
+    input: BlockStateId,
+    min_y: i32,
+    max_y: i32,
+    replacement: BlockStateId,
+}
+
 struct ResolvedOreTargets {
     targets: SmallVec<[ResolvedOreTarget; 2]>,
+    /// Pre-flattened `(input_state, y_range, replacement_state)` table when all targets reduce to
+    /// `Block`/`Tag`/`AnyOf` with optional `HeightRange` constraints (at most [`MAX_FLAT_ORE_STATES`] entries).
+    flat_state_matches: Option<SmallVec<[FlatOreStateMatch; MAX_FLAT_ORE_STATES]>>,
+}
+
+enum ResolvedOreTargetsRef<'a> {
+    Borrowed(&'a ResolvedOreTargets),
+    Owned(Box<ResolvedOreTargets>),
+}
+
+impl Deref for ResolvedOreTargetsRef<'_> {
+    type Target = ResolvedOreTargets;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Borrowed(targets) => targets,
+            Self::Owned(targets) => targets,
+        }
+    }
 }
 
 struct ResolvedOreTarget {
@@ -573,6 +630,38 @@ impl OreColumns {
 }
 
 impl ResolvedOreTargets {
+    fn for_feature(
+        registry: &Registry,
+        feature_id: Option<usize>,
+        config: &OreConfiguration,
+    ) -> ResolvedOreTargetsRef<'static> {
+        if let Some(id) = feature_id
+            && REGISTRY
+                .get()
+                .is_some_and(|global| ptr::eq(registry, global))
+        {
+            let table = GLOBAL_ORE_TARGETS.get_or_init(|| {
+                let mut entries = Vec::with_capacity(registry.configured_features.len());
+                for (_, entry) in registry.configured_features.iter() {
+                    let resolved = match &entry.kind {
+                        ConfiguredFeatureKind::Ore(cfg)
+                        | ConfiguredFeatureKind::ScatteredOre(cfg) => {
+                            Some(Self::from_config(registry, cfg))
+                        }
+                        _ => None,
+                    };
+                    entries.push(resolved);
+                }
+                entries
+            });
+            if let Some(Some(cached)) = table.get(id) {
+                return ResolvedOreTargetsRef::Borrowed(cached);
+            }
+        }
+
+        ResolvedOreTargetsRef::Owned(Box::new(Self::from_config(registry, config)))
+    }
+
     fn from_config(registry: &Registry, config: &OreConfiguration) -> Self {
         let mut targets = SmallVec::with_capacity(config.targets.len());
         for target in &config.targets {
@@ -585,7 +674,108 @@ impl ResolvedOreTargets {
             targets.push(ResolvedOreTarget { matcher, state });
         }
 
-        Self { targets }
+        let flat_state_matches = Self::flatten_state_matches(registry, &targets);
+        Self {
+            targets,
+            flat_state_matches,
+        }
+    }
+
+    fn flatten_state_matches(
+        registry: &Registry,
+        targets: &[ResolvedOreTarget],
+    ) -> Option<SmallVec<[FlatOreStateMatch; MAX_FLAT_ORE_STATES]>> {
+        fn collect_rule(
+            registry: &Registry,
+            rule: &ResolvedOreRuleTest,
+            min_y: i32,
+            max_y: i32,
+            replacement: BlockStateId,
+            flat: &mut SmallVec<[FlatOreStateMatch; MAX_FLAT_ORE_STATES]>,
+        ) -> bool {
+            if min_y > max_y {
+                return true;
+            }
+            let mut push_block = |block_id: usize| -> bool {
+                let Some(&base_state) = registry.blocks.block_to_base_state.get(block_id) else {
+                    return false;
+                };
+                let Some(block) = registry.blocks.by_id(block_id) else {
+                    return false;
+                };
+                for offset in 0..block.state_count() {
+                    let state = BlockStateId(base_state + offset);
+                    if flat.iter().any(|existing| {
+                        existing.input == state
+                            && existing.min_y <= min_y
+                            && existing.max_y >= max_y
+                    }) {
+                        continue;
+                    }
+                    if flat.len() >= MAX_FLAT_ORE_STATES {
+                        return false;
+                    }
+                    flat.push(FlatOreStateMatch {
+                        input: state,
+                        min_y,
+                        max_y,
+                        replacement,
+                    });
+                }
+                true
+            };
+
+            match rule {
+                ResolvedOreRuleTest::Block(block_id) => push_block(*block_id),
+                ResolvedOreRuleTest::Tag(block_ids) => block_ids.iter().copied().all(push_block),
+                ResolvedOreRuleTest::AnyOf(rules) => rules
+                    .iter()
+                    .all(|sub| collect_rule(registry, sub, min_y, max_y, replacement, flat)),
+                ResolvedOreRuleTest::AllOf(rules) => {
+                    let mut eff_min = min_y;
+                    let mut eff_max = max_y;
+                    let mut block_rule = None;
+                    for sub in rules {
+                        match sub {
+                            ResolvedOreRuleTest::HeightRange(lo, hi) => {
+                                eff_min = eff_min.max(*lo);
+                                eff_max = eff_max.min(*hi);
+                            }
+                            ResolvedOreRuleTest::AlwaysTrue => {}
+                            other => {
+                                if block_rule.is_some() {
+                                    return false;
+                                }
+                                block_rule = Some(other);
+                            }
+                        }
+                    }
+                    let Some(block_rule) = block_rule else {
+                        return false;
+                    };
+                    collect_rule(registry, block_rule, eff_min, eff_max, replacement, flat)
+                }
+                ResolvedOreRuleTest::AlwaysTrue
+                | ResolvedOreRuleTest::HeightRange(_, _)
+                | ResolvedOreRuleTest::Not(_) => false,
+            }
+        }
+
+        let mut flat = SmallVec::<[FlatOreStateMatch; MAX_FLAT_ORE_STATES]>::new();
+        for target in targets {
+            if !collect_rule(
+                registry,
+                &target.matcher,
+                i32::MIN,
+                i32::MAX,
+                target.state,
+                &mut flat,
+            ) {
+                return None;
+            }
+        }
+
+        Some(flat)
     }
 
     fn resolve_rule_test(registry: &Registry, test: &StructureRuleTestData) -> ResolvedOreRuleTest {
@@ -635,7 +825,15 @@ impl ResolvedOreTargets {
             .find(|target| target.matches(block_id, y))
     }
 
-    fn is_height_dependent(&self) -> bool {
+    #[inline]
+    fn is_height_dependent_in_y_range(&self, min_y: i32, max_y: i32) -> bool {
+        if let Some(flat) = &self.flat_state_matches {
+            return flat.iter().any(|entry| {
+                let always_true = entry.min_y <= min_y && entry.max_y >= max_y;
+                let always_false = entry.max_y < min_y || entry.min_y > max_y;
+                !(always_true || always_false)
+            });
+        }
         self.targets
             .iter()
             .any(|target| ResolvedOreTarget::rule_is_height_dependent(&target.matcher))
@@ -648,6 +846,14 @@ impl ResolvedOreTargets {
         state: BlockStateId,
         y: i32,
     ) -> Option<BlockStateId> {
+        if let Some(flat) = &self.flat_state_matches {
+            for entry in flat {
+                if entry.input == state && y >= entry.min_y && y <= entry.max_y {
+                    return Some(entry.replacement);
+                }
+            }
+            return None;
+        }
         let block_id = Self::block_id_for_state(registry, state);
         self.first_match(block_id, y).map(|target| target.state)
     }
@@ -700,61 +906,51 @@ impl ResolvedOreTarget {
     }
 }
 
-impl PendingOreSectionKey {
-    const fn from_in_height_coords(min_y: i32, x: i32, y: i32, z: i32) -> Self {
-        Self {
-            chunk_x: SectionPos::block_to_section_coord(x),
-            chunk_z: SectionPos::block_to_section_coord(z),
-            section_index: ((y - min_y) / 16) as usize,
-        }
-    }
-}
-
 #[inline]
-fn push_pending_ore_position_cached(
-    sections: &mut SmallVec<[PendingOreSection; 8]>,
+fn pending_ore_section_positions<'a>(
+    sections: &'a mut SmallVec<[PendingOreSection; 8]>,
     active: &mut Option<(PendingOreSectionKey, usize)>,
     key: PendingOreSectionKey,
-    pos: PackedSectionBlockPos,
-) {
+) -> &'a mut SmallVec<[PackedSectionBlockPos; 256]> {
     if let Some((active_key, active_idx)) = *active
         && active_key == key
     {
-        sections[active_idx].positions.push(pos);
-        return;
+        return &mut sections[active_idx].positions;
     }
 
-    push_pending_ore_position_slow(sections, active, key, pos);
+    pending_ore_section_positions_slow(sections, active, key)
 }
 
 #[cold]
-fn push_pending_ore_position_slow(
-    sections: &mut SmallVec<[PendingOreSection; 8]>,
+fn pending_ore_section_positions_slow<'a>(
+    sections: &'a mut SmallVec<[PendingOreSection; 8]>,
     active: &mut Option<(PendingOreSectionKey, usize)>,
     key: PendingOreSectionKey,
-    pos: PackedSectionBlockPos,
-) {
-    if let Some((idx, section)) = sections
-        .iter_mut()
-        .enumerate()
-        .find(|(_, section)| section.key == key)
-    {
-        section.positions.push(pos);
+) -> &'a mut SmallVec<[PackedSectionBlockPos; 256]> {
+    if let Some(idx) = sections.iter().position(|section| section.key == key) {
         *active = Some((key, idx));
-        return;
+        return &mut sections[idx].positions;
     }
 
     let idx = sections.len();
     sections.push(PendingOreSection {
         key,
-        positions: smallvec::smallvec![pos],
+        positions: SmallVec::new(),
     });
     *active = Some((key, idx));
+    &mut sections[idx].positions
 }
 
 #[cfg(test)]
 mod tests {
-    use super::OreColumns;
+    use steel_registry::feature::{
+        BlockStateData, ConfiguredFeatureKind, OreConfiguration, OreTarget,
+    };
+    use steel_registry::structure_processor::StructureRuleTestData;
+    use steel_registry::{REGISTRY, init_vanilla_registry, vanilla_blocks};
+    use steel_utils::BlockStateId;
+
+    use super::{OreColumns, ResolvedOreTargets};
 
     #[test]
     fn ore_columns_fill_the_gap_between_overlapping_nodes() {
@@ -775,5 +971,102 @@ mod tests {
                 (3, 2, 0..=6),
             ]
         );
+    }
+
+    #[test]
+    fn flat_ore_state_matches_preserve_first_match_precedence_and_vanilla_parity() {
+        let _ = init_vanilla_registry();
+        let registry = &*REGISTRY;
+
+        // Overlapping targets: stone appears in both rules; first target must win.
+        let config = OreConfiguration {
+            targets: vec![
+                OreTarget {
+                    target: StructureRuleTestData::BlockMatch {
+                        block: vanilla_blocks::STONE.key.clone(),
+                    },
+                    state: BlockStateData {
+                        block: &vanilla_blocks::COAL_ORE,
+                        properties: &[],
+                    },
+                },
+                OreTarget {
+                    target: StructureRuleTestData::TagMatch {
+                        tag: steel_utils::Identifier::vanilla_static("base_stone_overworld"),
+                    },
+                    state: BlockStateData {
+                        block: &vanilla_blocks::IRON_ORE,
+                        properties: &[],
+                    },
+                },
+            ],
+            size: 8,
+            discard_chance_on_air_exposure: 0.0,
+        };
+        let resolved = ResolvedOreTargets::from_config(registry, &config);
+        assert!(resolved.flat_state_matches.is_some());
+
+        for state_id in 0..registry.blocks.state_to_block_id.len() {
+            let state = BlockStateId(state_id as u16);
+            let block_id = ResolvedOreTargets::block_id_for_state(registry, state);
+            let expected = resolved.first_match(block_id, 0).map(|t| t.state);
+            assert_eq!(
+                resolved.matching_replacement(registry, state, 0),
+                expected,
+                "state {state_id}"
+            );
+        }
+
+        // Every vanilla ore configured feature flattens cleanly and matches general rule eval
+        // across height boundaries (including y=3 vs y=4 for tuff height-specific rules).
+        let mut ore_count = 0usize;
+        for (_, entry) in registry.configured_features.iter() {
+            let (ConfiguredFeatureKind::Ore(cfg) | ConfiguredFeatureKind::ScatteredOre(cfg)) =
+                &entry.kind
+            else {
+                continue;
+            };
+            ore_count += 1;
+            let resolved = ResolvedOreTargets::from_config(registry, cfg);
+            assert!(
+                resolved.flat_state_matches.is_some(),
+                "expected vanilla ore {} to flatten",
+                entry.key
+            );
+            assert!(
+                !resolved.is_height_dependent_in_y_range(-64, -49),
+                "feature {} should be height-independent below y=0",
+                entry.key
+            );
+            assert!(
+                !resolved.is_height_dependent_in_y_range(16, 31),
+                "feature {} should be height-independent above y=15",
+                entry.key
+            );
+            for y in [-32, 0, 3, 4, 16, 64] {
+                for block in [
+                    &vanilla_blocks::STONE,
+                    &vanilla_blocks::GRANITE,
+                    &vanilla_blocks::DEEPSLATE,
+                    &vanilla_blocks::TUFF,
+                    &vanilla_blocks::CALCITE,
+                    &vanilla_blocks::PACKED_ICE,
+                    &vanilla_blocks::NETHERRACK,
+                    &vanilla_blocks::BLACKSTONE,
+                    &vanilla_blocks::AIR,
+                ] {
+                    let state = block.default_state();
+                    let block_id = ResolvedOreTargets::block_id_for_state(registry, state);
+                    assert_eq!(
+                        resolved.matching_replacement(registry, state, y),
+                        resolved.first_match(block_id, y).map(|t| t.state),
+                        "feature {} block {} y={y}",
+                        entry.key,
+                        block.key
+                    );
+                }
+            }
+        }
+        assert!(ore_count > 20, "expected vanilla ore features");
     }
 }

@@ -15,6 +15,7 @@ struct ConfiguredFeaturePlaceContext<'a, 'region> {
     registry: &'a Registry,
     random: &'a mut WorldgenRandom,
     origin: BlockPos,
+    feature_id: Option<usize>,
 }
 
 type ConfiguredFeaturePlacer = for<'a, 'region> fn(
@@ -30,8 +31,15 @@ impl FeatureDecorationRunner {
         feature: &ConfiguredFeatureRef,
         origin: BlockPos,
     ) -> bool {
-        let kind = Self::configured_feature_kind(feature);
-        Self::place_configured_feature_kind(region, registry, random, kind, origin)
+        let (kind, feature_id) = match feature {
+            ConfiguredFeatureRef::Reference(configured_feature) => {
+                (&configured_feature.kind, configured_feature.try_id())
+            }
+            ConfiguredFeatureRef::Inline(configured_feature) => (configured_feature.as_ref(), None),
+        };
+        Self::place_configured_feature_kind_with_id(
+            region, registry, random, kind, feature_id, origin,
+        )
     }
 
     pub(super) fn place_configured_feature_kind(
@@ -39,6 +47,17 @@ impl FeatureDecorationRunner {
         registry: &Registry,
         random: &mut WorldgenRandom,
         kind: &ConfiguredFeatureKind,
+        origin: BlockPos,
+    ) -> bool {
+        Self::place_configured_feature_kind_with_id(region, registry, random, kind, None, origin)
+    }
+
+    fn place_configured_feature_kind_with_id(
+        region: &mut WorldGenRegion<'_>,
+        registry: &Registry,
+        random: &mut WorldgenRandom,
+        kind: &ConfiguredFeatureKind,
+        feature_id: Option<usize>,
         origin: BlockPos,
     ) -> bool {
         if !region.can_write_to_chunk(
@@ -54,17 +73,9 @@ impl FeatureDecorationRunner {
             registry,
             random,
             origin,
+            feature_id,
         };
         placer(&mut context, kind)
-    }
-
-    pub(super) fn configured_feature_kind(
-        feature: &ConfiguredFeatureRef,
-    ) -> &ConfiguredFeatureKind {
-        match feature {
-            ConfiguredFeatureRef::Reference(configured_feature) => &configured_feature.kind,
-            ConfiguredFeatureRef::Inline(configured_feature) => configured_feature,
-        }
     }
 
     fn configured_feature_placer(kind: &ConfiguredFeatureKind) -> ConfiguredFeaturePlacer {
@@ -1161,6 +1172,7 @@ fn place_ore(
         context.registry,
         context.random,
         config,
+        context.feature_id,
         context.origin,
     )
 }
@@ -1177,6 +1189,7 @@ fn place_scattered_ore(
         context.registry,
         context.random,
         config,
+        context.feature_id,
         context.origin,
     )
 }

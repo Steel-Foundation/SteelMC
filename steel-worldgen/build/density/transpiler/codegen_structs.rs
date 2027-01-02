@@ -483,6 +483,30 @@ impl TranspileContext {
             collect_reachable_cache_subsets(self, input, |name| {
                 !BIOME_ROUTER_NAMES.contains(&name)
             });
+        let (prelim_flat_set, _prelim_router_set, prelim_inline_set) =
+            collect_reachable_cache_subsets(self, input, |name| {
+                name == "preliminary_surface_level"
+            });
+
+        let filter_flat_stmts =
+            |stmts: &[TokenStream], pred: &dyn Fn(&str) -> bool| -> Vec<TokenStream> {
+                flat_names
+                    .iter()
+                    .zip(stmts.iter())
+                    .filter(|(name, _)| pred(name.as_str()))
+                    .map(|(_, stmt)| stmt.clone())
+                    .collect()
+            };
+
+        let filter_inline_stmts =
+            |stmts: &[TokenStream], pred: &dyn Fn(usize) -> bool| -> Vec<TokenStream> {
+                self.inline_flat_noises
+                    .values()
+                    .zip(stmts.iter())
+                    .filter(|((idx, _, _), _)| pred(*idx))
+                    .map(|(_, stmt)| stmt.clone())
+                    .collect()
+            };
 
         let filter_router_stmts =
             |stmts: &[TokenStream], pred: &dyn Fn(&str) -> bool| -> Vec<TokenStream> {
@@ -494,10 +518,204 @@ impl TranspileContext {
                     .collect()
             };
 
+        let biome_ensure_flat_stmts =
+            filter_flat_stmts(&ensure_stmts, &|n| biome_flat_set.contains(n));
+        let biome_grid_load_stmts =
+            filter_flat_stmts(&grid_load_stmts, &|n| biome_flat_set.contains(n));
         let biome_router_ensure_stmts =
             filter_router_stmts(&router_ensure_stmts, &|n| biome_router_set.contains(n));
+        let biome_router_load_stmts =
+            filter_router_stmts(&router_grid_load_stmts, &|n| biome_router_set.contains(n));
         let biome_router_store_stmts =
             filter_router_stmts(&router_grid_store_stmts, &|n| biome_router_set.contains(n));
+        let biome_inline_ensure_stmts = filter_inline_stmts(&inline_noise_ensure_stmts, &|idx| {
+            biome_inline_set.contains(&idx)
+        });
+        let biome_inline_load_stmts = filter_inline_stmts(&inline_noise_grid_load_stmts, &|idx| {
+            biome_inline_set.contains(&idx)
+        });
+
+        let noises = &self.noises_ident;
+        let prelim_ensure_flat_stmts =
+            filter_flat_stmts(&ensure_stmts, &|n| prelim_flat_set.contains(n));
+        let prelim_inline_ensure_stmts = filter_inline_stmts(&inline_noise_ensure_stmts, &|idx| {
+            prelim_inline_set.contains(&idx)
+        });
+        let (prelim_batch4_stmts, prelim_batch4_simd_flat) =
+            self.gen_simd_batch4_passes(input, &flat_names, &prelim_flat_set, &prelim_inline_set);
+        let prelim_batch4_lane_flat_stmts: Vec<TokenStream> = flat_names
+            .iter()
+            .enumerate()
+            .filter(|(_, name)| prelim_flat_set.contains(name.as_str()))
+            .map(|(i, name)| {
+                if prelim_batch4_simd_flat.contains(name.as_str()) {
+                    let active = named_fn_field_ident(name);
+                    let arr = format_ident!("__b4_{}", active);
+                    quote! { self.#active = #arr[__lane]; }
+                } else {
+                    ensure_stmts[i].clone()
+                }
+            })
+            .collect();
+        let prelim_batch4_lane_inline_stmts: Vec<TokenStream> = self
+            .inline_flat_noises
+            .values()
+            .filter(|(idx, _, _)| prelim_inline_set.contains(idx))
+            .map(|(idx, _, _)| {
+                let active = format_ident!("inline_noise_{}", idx);
+                let arr = format_ident!("__b4_inline_noise_{}", idx);
+                quote! { self.#active = #arr[__lane]; }
+            })
+            .collect();
+
+        let prelim_is_flat_router = self.flat_routers.contains("preliminary_surface_level");
+        let prelim_methods = if prelim_is_flat_router {
+            let batch4_body = if prelim_batch4_simd_flat.is_empty() && prelim_inline_set.is_empty()
+            {
+                quote! {
+                    [
+                        self.preliminary_surface_level(xs[0], zs[0], noises),
+                        self.preliminary_surface_level(xs[1], zs[1], noises),
+                        self.preliminary_surface_level(xs[2], zs[2], noises),
+                        self.preliminary_surface_level(xs[3], zs[3], noises),
+                    ]
+                }
+            } else {
+                quote! {
+                    let __b4_xs = [
+                        ((xs[0] >> 2) << 2) as f64,
+                        ((xs[1] >> 2) << 2) as f64,
+                        ((xs[2] >> 2) << 2) as f64,
+                        ((xs[3] >> 2) << 2) as f64,
+                    ];
+                    let __b4_zs = [
+                        ((zs[0] >> 2) << 2) as f64,
+                        ((zs[1] >> 2) << 2) as f64,
+                        ((zs[2] >> 2) << 2) as f64,
+                        ((zs[3] >> 2) << 2) as f64,
+                    ];
+                    #prelim_batch4_stmts
+                    self.valid_mode = Self::VALID_NONE;
+                    let mut __out = [0_i32; 4];
+                    for __lane in 0..4 {
+                        let x = __b4_xs[__lane];
+                        let z = __b4_zs[__lane];
+                        let _ = (x, z, noises);
+                        #(#prelim_batch4_lane_flat_stmts)*
+                        #(#prelim_batch4_lane_inline_stmts)*
+                        __out[__lane] =
+                            compute_router_preliminary_surface_level(noises, &*self, x, z).floor()
+                                as i32;
+                    }
+                    __out
+                }
+            };
+            quote! {
+                /// Evaluates the quart-quantized preliminary surface level at `(x, z)`,
+                /// using the precomputed grid on hit and only preliminary-surface flat
+                /// dependencies on miss.
+                pub fn preliminary_surface_level(
+                    &mut self,
+                    x: i32,
+                    z: i32,
+                    noises: &#noises,
+                ) -> i32 {
+                    let quart_x = x >> 2;
+                    let quart_z = z >> 2;
+                    let qx = quart_x << 2;
+                    let qz = quart_z << 2;
+                    if self.grid_has_prelim && self.grid_limit > 0 {
+                        let rel_x = quart_x - self.grid_first_quart_x;
+                        let rel_z = quart_z - self.grid_first_quart_z;
+                        if rel_x >= 0
+                            && rel_z >= 0
+                            && rel_x < self.grid_limit
+                            && rel_z < self.grid_limit
+                        {
+                            let idx = (rel_z * Self::GRID_SIDE + rel_x) as usize;
+                            return self.grid_router_preliminary_surface_level[idx].floor() as i32;
+                        }
+                    }
+                    if self.valid_mode == Self::VALID_FULL && self.qx == qx && self.qz == qz {
+                        return self.router_preliminary_surface_level.floor() as i32;
+                    }
+                    self.valid_mode = Self::VALID_NONE;
+                    let x = qx as f64;
+                    let z = qz as f64;
+                    let _ = (x, z, noises);
+                    #(#prelim_ensure_flat_stmts)*
+                    #(#prelim_inline_ensure_stmts)*
+                    compute_router_preliminary_surface_level(noises, &*self, x, z).floor() as i32
+                }
+
+                /// Evaluates four quart-quantized preliminary surface levels in 4-wide SIMD.
+                pub fn preliminary_surface_levels_4(
+                    &mut self,
+                    xs: [i32; 4],
+                    zs: [i32; 4],
+                    noises: &#noises,
+                ) -> [i32; 4] {
+                    #batch4_body
+                }
+            }
+        } else if input
+            .router_entries
+            .contains_key("preliminary_surface_level")
+        {
+            let ensure_if_needed = if prelim_flat_set.is_empty() && prelim_inline_set.is_empty() {
+                TokenStream::new()
+            } else {
+                quote! { self.ensure(qx, qz, noises); }
+            };
+            quote! {
+                pub fn preliminary_surface_level(
+                    &mut self,
+                    x: i32,
+                    z: i32,
+                    noises: &#noises,
+                ) -> i32 {
+                    let qx = (x >> 2) << 2;
+                    let qz = (z >> 2) << 2;
+                    #ensure_if_needed
+                    router_preliminary_surface_level(noises, self, qx as f64, 0.0, qz as f64).floor()
+                        as i32
+                }
+
+                pub fn preliminary_surface_levels_4(
+                    &mut self,
+                    xs: [i32; 4],
+                    zs: [i32; 4],
+                    noises: &#noises,
+                ) -> [i32; 4] {
+                    [
+                        self.preliminary_surface_level(xs[0], zs[0], noises),
+                        self.preliminary_surface_level(xs[1], zs[1], noises),
+                        self.preliminary_surface_level(xs[2], zs[2], noises),
+                        self.preliminary_surface_level(xs[3], zs[3], noises),
+                    ]
+                }
+            }
+        } else {
+            quote! {
+                pub const fn preliminary_surface_level(
+                    &mut self,
+                    _x: i32,
+                    _z: i32,
+                    _noises: &#noises,
+                ) -> i32 {
+                    0
+                }
+
+                pub const fn preliminary_surface_levels_4(
+                    &mut self,
+                    _xs: [i32; 4],
+                    _zs: [i32; 4],
+                    _noises: &#noises,
+                ) -> [i32; 4] {
+                    [0; 4]
+                }
+            }
+        };
 
         let terrain_router_ensure_stmts =
             filter_router_stmts(&router_ensure_stmts, &|n| terrain_router_set.contains(n));
@@ -566,7 +784,6 @@ impl TranspileContext {
         let terrain_scalar_flat_stmts =
             build_scalar_flat_stmts(&grid_ensure_stmts, &terrain_flat_set, &terrain_simd_flat);
 
-        let noises = &self.noises_ident;
         let cache = &self.cache_ident;
         quote! {
             #end_grid_helpers
@@ -589,11 +806,12 @@ impl TranspileContext {
                 qx: i32,
                 /// Z coordinate used to evaluate the cached values.
                 qz: i32,
-                valid: bool,
+                valid_mode: u8,
                 // ── Grid backing store ──
                 grid_first_quart_x: i32,
                 grid_first_quart_z: i32,
                 grid_limit: i32,
+                grid_has_prelim: bool,
                 // Active value fields (read by compute functions)
                 #(#cache_fields,)*
                 #(#router_fields,)*
@@ -607,6 +825,9 @@ impl TranspileContext {
             impl #cache {
                 /// Grid side length (quart positions per axis).
                 const GRID_SIDE: i32 = #grid_side_lit;
+                const VALID_NONE: u8 = 0;
+                const VALID_BIOMES: u8 = 1;
+                const VALID_FULL: u8 = 2;
 
                 /// Create a new column cache without a pre-computed grid.
                 #[must_use]
@@ -616,10 +837,11 @@ impl TranspileContext {
                         z: 0,
                         qx: i32::MIN,
                         qz: i32::MIN,
-                        valid: false,
+                        valid_mode: Self::VALID_NONE,
                         grid_first_quart_x: 0,
                         grid_first_quart_z: 0,
                         grid_limit: 0,
+                        grid_has_prelim: false,
                         #(#default_fields,)*
                         #(#router_default_fields,)*
                         #(#inline_noise_default_fields,)*
@@ -639,7 +861,8 @@ impl TranspileContext {
                     self.grid_first_quart_x = chunk_block_x >> 2;
                     self.grid_first_quart_z = chunk_block_z >> 2;
                     self.grid_limit = Self::GRID_SIDE;
-                    self.valid = false;
+                    self.grid_has_prelim = true;
+                    self.valid_mode = Self::VALID_NONE;
 
                     #end_grid_setup
                     #full_simd_stmts
@@ -665,7 +888,8 @@ impl TranspileContext {
                     self.grid_first_quart_x = chunk_block_x >> 2;
                     self.grid_first_quart_z = chunk_block_z >> 2;
                     self.grid_limit = #biome_grid_side_lit;
-                    self.valid = false;
+                    self.grid_has_prelim = false;
+                    self.valid_mode = Self::VALID_NONE;
 
                     #biome_simd_stmts
 
@@ -689,7 +913,8 @@ impl TranspileContext {
                     self.grid_first_quart_x = chunk_block_x >> 2;
                     self.grid_first_quart_z = chunk_block_z >> 2;
                     self.grid_limit = Self::GRID_SIDE;
-                    self.valid = false;
+                    self.grid_has_prelim = true;
+                    self.valid_mode = Self::VALID_NONE;
 
                     #end_grid_setup
                     #terrain_simd_stmts
@@ -730,7 +955,10 @@ impl TranspileContext {
                             // In-bounds: load from grid
                             let eval_x = quart_x << 2;
                             let eval_z = quart_z << 2;
-                            if self.valid && self.qx == eval_x && self.qz == eval_z {
+                            if self.valid_mode == Self::VALID_FULL
+                                && self.qx == eval_x
+                                && self.qz == eval_z
+                            {
                                 return;
                             }
                             let idx = (rel_z * Self::GRID_SIDE + rel_x) as usize;
@@ -739,26 +967,13 @@ impl TranspileContext {
                             #(#inline_noise_grid_load_stmts)*
                             self.qx = eval_x;
                             self.qz = eval_z;
-                            self.valid = true;
+                            self.valid_mode = Self::VALID_FULL;
                             return;
                         }
-                        // Non-grid position: compute on the fly at exact coordinates.
-                        if self.valid && self.qx == x && self.qz == z {
-                            return;
-                        }
-                        self.qx = x;
-                        self.qz = z;
-                        let x = x as f64;
-                        let z = z as f64;
-                        #(#ensure_stmts)*
-                        #(#router_ensure_stmts)*
-                        #(#inline_noise_ensure_stmts)*
-                        self.valid = true;
-                        return;
                     }
 
-                    // No grid: compute lazily at exact coordinates.
-                    if self.valid && self.qx == x && self.qz == z {
+                    // Non-grid position or no grid: compute lazily at exact coordinates.
+                    if self.valid_mode == Self::VALID_FULL && self.qx == x && self.qz == z {
                         return;
                     }
                     self.qx = x;
@@ -768,10 +983,247 @@ impl TranspileContext {
                     #(#ensure_stmts)*
                     #(#router_ensure_stmts)*
                     #(#inline_noise_ensure_stmts)*
-                    self.valid = true;
+                    self.valid_mode = Self::VALID_FULL;
                 }
+
+                /// Ensure only biome-router flat values are populated for `(x, z)`.
+                pub fn ensure_biomes(&mut self, x: i32, z: i32, noises: &#noises) {
+                    self.x = x;
+                    self.z = z;
+
+                    let quart_x = x >> 2;
+                    let quart_z = z >> 2;
+
+                    if self.grid_limit > 0 {
+                        let rel_x = quart_x - self.grid_first_quart_x;
+                        let rel_z = quart_z - self.grid_first_quart_z;
+                        if x & 3 == 0 && z & 3 == 0
+                            && rel_x >= 0 && rel_z >= 0
+                            && rel_x < self.grid_limit
+                            && rel_z < self.grid_limit
+                        {
+                            let eval_x = quart_x << 2;
+                            let eval_z = quart_z << 2;
+                            if self.valid_mode >= Self::VALID_BIOMES
+                                && self.qx == eval_x
+                                && self.qz == eval_z
+                            {
+                                return;
+                            }
+                            let idx = (rel_z * Self::GRID_SIDE + rel_x) as usize;
+                            #(#biome_grid_load_stmts)*
+                            #(#biome_router_load_stmts)*
+                            #(#biome_inline_load_stmts)*
+                            self.qx = eval_x;
+                            self.qz = eval_z;
+                            self.valid_mode = Self::VALID_BIOMES;
+                            return;
+                        }
+                    }
+
+                    if self.valid_mode >= Self::VALID_BIOMES && self.qx == x && self.qz == z {
+                        return;
+                    }
+                    self.qx = x;
+                    self.qz = z;
+                    let x = x as f64;
+                    let z = z as f64;
+                    let _ = (x, z, noises);
+                    #(#biome_ensure_flat_stmts)*
+                    #(#biome_router_ensure_stmts)*
+                    #(#biome_inline_ensure_stmts)*
+                    self.valid_mode = Self::VALID_BIOMES;
+                }
+
+                #prelim_methods
             }
         }
+    }
+
+    /// Generates 4-wide SIMD passes into local `[f32; 4]` arrays (`__b4_<field>`)
+    /// for 4 arbitrary `(x, z)` points stored in `__b4_xs` and `__b4_zs`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "emits 4-wide SIMD passes across shift, shifted-noise, and inline noise shapes"
+    )]
+    fn gen_simd_batch4_passes(
+        &self,
+        input: &TranspilerInput,
+        flat_names: &[&String],
+        flat_set: &BTreeSet<String>,
+        inline_set: &BTreeSet<usize>,
+    ) -> (TokenStream, BTreeSet<String>) {
+        enum ShiftOperand {
+            Batch(proc_macro2::Ident),
+            Const(f32),
+        }
+
+        let mut simd_done = BTreeSet::new();
+        let mut passes = Vec::new();
+
+        let classify_shift =
+            |df: &DensityFunction, done: &BTreeSet<String>| -> Option<ShiftOperand> {
+                match unwrap_markers(df) {
+                    DensityFunction::Reference(r) if done.contains(&r.id) => Some(
+                        ShiftOperand::Batch(format_ident!("__b4_{}", named_fn_field_ident(&r.id))),
+                    ),
+                    DensityFunction::Constant(c) => Some(ShiftOperand::Const(c.value as f32)),
+                    _ => None,
+                }
+            };
+
+        for &name in flat_names {
+            if !flat_set.contains(name.as_str()) {
+                continue;
+            }
+            let Some(df) = input.registry.get(name.as_str()) else {
+                continue;
+            };
+            let arr_ident = format_ident!("__b4_{}", named_fn_field_ident(name));
+            let pass = match unwrap_markers(df) {
+                DensityFunction::ShiftA(ShiftA { noise_id, .. })
+                | DensityFunction::Shift(Shift { noise_id, .. }) => {
+                    let noise_field = noise_field_ident(noise_id);
+                    Some(quote! {
+                        let #arr_ident = {
+                            let __xs = std::simd::Simd::<f64, 4>::from_array([
+                                __b4_xs[0] * 0.25,
+                                __b4_xs[1] * 0.25,
+                                __b4_xs[2] * 0.25,
+                                __b4_xs[3] * 0.25,
+                            ]);
+                            let __zs = std::simd::Simd::<f64, 4>::from_array([
+                                __b4_zs[0] * 0.25,
+                                __b4_zs[1] * 0.25,
+                                __b4_zs[2] * 0.25,
+                                __b4_zs[3] * 0.25,
+                            ]);
+                            (noises.#noise_field.get_value_xz_simd(__xs, __zs)
+                                * std::simd::Simd::<f32, 4>::splat(4.0))
+                            .to_array()
+                        };
+                    })
+                }
+                DensityFunction::ShiftB(s) => {
+                    let noise_field = noise_field_ident(&s.noise_id);
+                    Some(quote! {
+                        let #arr_ident = {
+                            let __xs = std::simd::Simd::<f64, 4>::from_array([
+                                __b4_zs[0] * 0.25,
+                                __b4_zs[1] * 0.25,
+                                __b4_zs[2] * 0.25,
+                                __b4_zs[3] * 0.25,
+                            ]);
+                            let __ys = std::simd::Simd::<f64, 4>::from_array([
+                                __b4_xs[0] * 0.25,
+                                __b4_xs[1] * 0.25,
+                                __b4_xs[2] * 0.25,
+                                __b4_xs[3] * 0.25,
+                            ]);
+                            (noises.#noise_field.get_value_xy_simd(__xs, __ys)
+                                * std::simd::Simd::<f32, 4>::splat(4.0))
+                            .to_array()
+                        };
+                    })
+                }
+                DensityFunction::Noise(n) => {
+                    let noise_field = noise_field_ident(&n.noise_id);
+                    let xz_scale = Literal::f64_unsuffixed(n.xz_scale);
+                    Some(quote! {
+                        let #arr_ident = {
+                            let __xs = std::simd::Simd::<f64, 4>::from_array([
+                                __b4_xs[0] * #xz_scale,
+                                __b4_xs[1] * #xz_scale,
+                                __b4_xs[2] * #xz_scale,
+                                __b4_xs[3] * #xz_scale,
+                            ]);
+                            let __zs = std::simd::Simd::<f64, 4>::from_array([
+                                __b4_zs[0] * #xz_scale,
+                                __b4_zs[1] * #xz_scale,
+                                __b4_zs[2] * #xz_scale,
+                                __b4_zs[3] * #xz_scale,
+                            ]);
+                            noises.#noise_field.get_value_xz_simd(__xs, __zs).to_array()
+                        };
+                    })
+                }
+                DensityFunction::ShiftedNoise(sn) => {
+                    let sx = classify_shift(&sn.shift_x, &simd_done);
+                    let sz = classify_shift(&sn.shift_z, &simd_done);
+                    if let (Some(sx), Some(sz)) = (sx, sz) {
+                        let noise_field = noise_field_ident(&sn.noise_id);
+                        let xz_scale = Literal::f64_unsuffixed(sn.xz_scale);
+                        let shift_lane = |op: &ShiftOperand, lane: usize| match op {
+                            ShiftOperand::Batch(arr) => quote! { f64::from(#arr[#lane]) },
+                            ShiftOperand::Const(c) => {
+                                let lit = Literal::f32_suffixed(*c);
+                                quote! { f64::from(#lit) }
+                            }
+                        };
+                        let dx0 = shift_lane(&sx, 0);
+                        let dx1 = shift_lane(&sx, 1);
+                        let dx2 = shift_lane(&sx, 2);
+                        let dx3 = shift_lane(&sx, 3);
+                        let dz0 = shift_lane(&sz, 0);
+                        let dz1 = shift_lane(&sz, 1);
+                        let dz2 = shift_lane(&sz, 2);
+                        let dz3 = shift_lane(&sz, 3);
+                        Some(quote! {
+                            let #arr_ident = {
+                                let __xs = std::simd::Simd::<f64, 4>::from_array([
+                                    __b4_xs[0] * #xz_scale + #dx0,
+                                    __b4_xs[1] * #xz_scale + #dx1,
+                                    __b4_xs[2] * #xz_scale + #dx2,
+                                    __b4_xs[3] * #xz_scale + #dx3,
+                                ]);
+                                let __zs = std::simd::Simd::<f64, 4>::from_array([
+                                    __b4_zs[0] * #xz_scale + #dz0,
+                                    __b4_zs[1] * #xz_scale + #dz1,
+                                    __b4_zs[2] * #xz_scale + #dz2,
+                                    __b4_zs[3] * #xz_scale + #dz3,
+                                ]);
+                                noises.#noise_field.get_value_xz_simd(__xs, __zs).to_array()
+                            };
+                        })
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+            if let Some(tokens) = pass {
+                simd_done.insert(name.clone());
+                passes.push(tokens);
+            }
+        }
+
+        for (idx, noise_id, xz_scale) in self.inline_flat_noises.values() {
+            if !inline_set.contains(idx) {
+                continue;
+            }
+            let arr_ident = format_ident!("__b4_inline_noise_{}", idx);
+            let noise_field = noise_field_ident(noise_id);
+            let scale = Literal::f64_unsuffixed(*xz_scale);
+            passes.push(quote! {
+                let #arr_ident = {
+                    let __xs = std::simd::Simd::<f64, 4>::from_array([
+                        __b4_xs[0] * #scale,
+                        __b4_xs[1] * #scale,
+                        __b4_xs[2] * #scale,
+                        __b4_xs[3] * #scale,
+                    ]);
+                    let __zs = std::simd::Simd::<f64, 4>::from_array([
+                        __b4_zs[0] * #scale,
+                        __b4_zs[1] * #scale,
+                        __b4_zs[2] * #scale,
+                        __b4_zs[3] * #scale,
+                    ]);
+                    noises.#noise_field.get_value_xz_simd(__xs, __zs).to_array()
+                };
+            });
+        }
+
+        (quote! { #(#passes)* }, simd_done)
     }
 
     /// Generates 4-wide SIMD passes for pure 2D flat noises and shifted noises

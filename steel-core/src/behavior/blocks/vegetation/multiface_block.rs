@@ -3,7 +3,7 @@ use rand::{Rng, RngExt};
 use steel_macros::block_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{BlockStateProperties, BoolProperty, Direction};
-use steel_registry::blocks::shapes::{self, SupportType, is_block_local_face_sturdy};
+use steel_registry::blocks::shapes::{SupportType, is_block_local_face_sturdy};
 use steel_registry::fluid::FluidStateExt;
 use steel_registry::{REGISTRY, vanilla_blocks, vanilla_fluids};
 use steel_utils::{BlockPos, BlockStateId, types::UpdateFlags};
@@ -153,13 +153,8 @@ impl MultifaceBlock {
             );
         }
 
-        shapes::is_offset_face_full(
-            neighbor_state.get_support_shape_at(neighbor_pos),
-            support_direction,
-        ) || shapes::is_offset_face_full(
-            neighbor_state.get_collision_shape_at(neighbor_pos),
-            support_direction,
-        )
+        neighbor_state.is_face_sturdy_at(neighbor_pos, support_direction)
+            || neighbor_state.is_collision_face_full_at(neighbor_pos, support_direction)
     }
 
     const fn is_face_supported(_face_direction: Direction) -> bool {

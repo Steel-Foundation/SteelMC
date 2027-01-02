@@ -16,7 +16,7 @@ use std::{slice, sync::OnceLock};
 use glam::DVec3;
 use rustc_hash::FxHashMap;
 
-use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey};
+use steel_utils::{BlockPos, BlockStateId, Direction, DowncastType, DowncastTypeKey};
 
 use crate::blocks::behavior::BlockConfig;
 use crate::blocks::properties::Property;
@@ -512,6 +512,81 @@ impl Block {
 pub type BlockRef = &'static Block;
 
 // The central registry for all blocks.
+const SHAPE_FLAG_SUPPORT_FULL_SHIFT: u32 = 0;
+const SHAPE_FLAG_SUPPORT_CENTER_SHIFT: u32 = 6;
+const SHAPE_FLAG_SUPPORT_RIGID_SHIFT: u32 = 12;
+const SHAPE_FLAG_COLLISION_FULL_SHIFT: u32 = 18;
+const SHAPE_FLAG_ALL_FACES_MASK: u32 = 0b11_1111;
+const SHAPE_FLAG_IS_SOLID: u32 = 1 << 24;
+const SHAPE_FLAG_SUPPORT_OFFSET: u32 = 1 << 25;
+const SHAPE_FLAG_COLLISION_OFFSET: u32 = 1 << 26;
+
+const fn direction_bit(direction: Direction) -> u32 {
+    match direction {
+        Direction::Down => 0,
+        Direction::Up => 1,
+        Direction::North => 2,
+        Direction::South => 3,
+        Direction::West => 4,
+        Direction::East => 5,
+    }
+}
+
+fn compute_state_shape_flags(block: &Block, offset: u16) -> u32 {
+    let support = block.get_support_shape(offset);
+    let collision = block.get_collision_shape(offset);
+    let mut flags = 0_u32;
+
+    if block.shape_offsets.uses_offset(ShapeChannel::Support) {
+        flags |= SHAPE_FLAG_SUPPORT_OFFSET;
+    } else if shapes::is_shape_full_block(support) {
+        flags |= (SHAPE_FLAG_ALL_FACES_MASK << SHAPE_FLAG_SUPPORT_FULL_SHIFT)
+            | (SHAPE_FLAG_ALL_FACES_MASK << SHAPE_FLAG_SUPPORT_CENTER_SHIFT)
+            | (SHAPE_FLAG_ALL_FACES_MASK << SHAPE_FLAG_SUPPORT_RIGID_SHIFT);
+    } else if !support.is_empty() {
+        for direction in Direction::ALL {
+            let bit = direction_bit(direction);
+            if shapes::is_face_full(support, direction) {
+                flags |= 1 << (SHAPE_FLAG_SUPPORT_FULL_SHIFT + bit);
+            }
+            if shapes::is_face_center_supported(support, direction) {
+                flags |= 1 << (SHAPE_FLAG_SUPPORT_CENTER_SHIFT + bit);
+            }
+            if shapes::is_face_rigid_supported(support, direction) {
+                flags |= 1 << (SHAPE_FLAG_SUPPORT_RIGID_SHIFT + bit);
+            }
+        }
+    }
+
+    if block.shape_offsets.uses_offset(ShapeChannel::Collision) {
+        flags |= SHAPE_FLAG_COLLISION_OFFSET;
+    } else if shapes::is_shape_full_block(collision) {
+        flags |= SHAPE_FLAG_ALL_FACES_MASK << SHAPE_FLAG_COLLISION_FULL_SHIFT;
+    } else if !collision.is_empty() {
+        for direction in Direction::ALL {
+            if shapes::is_face_full(collision, direction) {
+                flags |= 1 << (SHAPE_FLAG_COLLISION_FULL_SHIFT + direction_bit(direction));
+            }
+        }
+    }
+
+    let is_solid = if block.config.force_solid_on {
+        true
+    } else if block.config.force_solid_off || collision.is_empty() {
+        false
+    } else if shapes::is_shape_full_block(collision) {
+        true
+    } else {
+        let bounds = shapes::bounding_box(collision);
+        bounds.size() >= 0.729_166_7 || bounds.height() >= 1.0
+    };
+    if is_solid {
+        flags |= SHAPE_FLAG_IS_SOLID;
+    }
+
+    flags
+}
+
 pub struct BlockRegistry {
     blocks_by_id: Vec<BlockRef>,
     blocks_by_key: FxHashMap<Identifier, usize>,
@@ -522,6 +597,8 @@ pub struct BlockRegistry {
     pub state_to_block_id: Vec<usize>,
     /// Behavior-independent metadata indexed directly by global block-state ID.
     state_ticking_metadata: Vec<BlockStateTickingMetadata>,
+    /// Precomputed per-state solid and face-support flags for O(1) lookups.
+    state_shape_flags: Vec<u32>,
     /// Maps block IDs to their base state ID
     pub block_to_base_state: Vec<u16>,
     /// The next state ID to be allocated
@@ -578,6 +655,7 @@ impl BlockRegistry {
             state_to_block_lookup: Vec::new(),
             state_to_block_id: Vec::new(),
             state_ticking_metadata: Vec::new(),
+            state_shape_flags: Vec::new(),
             block_to_base_state: Vec::new(),
             next_state_id: 0,
         }
@@ -604,6 +682,8 @@ impl BlockRegistry {
             self.state_to_block_id.push(id);
             self.state_ticking_metadata
                 .push(block.get_ticking_metadata(offset));
+            self.state_shape_flags
+                .push(compute_state_shape_flags(block, offset));
         }
 
         self.next_state_id += state_count;
@@ -1226,6 +1306,63 @@ impl BlockRegistry {
             return BlockLightProperties::OPAQUE_FULL_BLOCK;
         };
         block.get_light_properties(offset)
+    }
+
+    /// Returns whether `state_id` is solid (cached per state at registration).
+    #[inline]
+    #[must_use]
+    pub fn is_solid(&self, state_id: BlockStateId) -> bool {
+        self.state_shape_flags
+            .get(state_id.0 as usize)
+            .copied()
+            .is_some_and(|flags| flags & SHAPE_FLAG_IS_SOLID != 0)
+    }
+
+    /// Returns whether `state_id`'s support shape provides `support_type` on `direction`.
+    #[inline]
+    #[must_use]
+    pub fn is_face_sturdy_for_at(
+        &self,
+        state_id: BlockStateId,
+        pos: BlockPos,
+        direction: Direction,
+        support_type: shapes::SupportType,
+    ) -> bool {
+        let Some(&flags) = self.state_shape_flags.get(state_id.0 as usize) else {
+            return true;
+        };
+        if flags & SHAPE_FLAG_SUPPORT_OFFSET == 0 {
+            let shift = match support_type {
+                shapes::SupportType::Full => SHAPE_FLAG_SUPPORT_FULL_SHIFT,
+                shapes::SupportType::Center => SHAPE_FLAG_SUPPORT_CENTER_SHIFT,
+                shapes::SupportType::Rigid => SHAPE_FLAG_SUPPORT_RIGID_SHIFT,
+            };
+            return flags & (1 << (shift + direction_bit(direction))) != 0;
+        }
+        shapes::is_offset_face_sturdy(
+            self.get_support_shape_at(state_id, pos),
+            direction,
+            support_type,
+        )
+    }
+
+    /// Returns whether `state_id`'s collision shape fully covers `direction`.
+    #[inline]
+    #[must_use]
+    pub fn is_collision_face_full_at(
+        &self,
+        state_id: BlockStateId,
+        pos: BlockPos,
+        direction: Direction,
+    ) -> bool {
+        let Some(&flags) = self.state_shape_flags.get(state_id.0 as usize) else {
+            return true;
+        };
+        if flags & SHAPE_FLAG_COLLISION_OFFSET == 0 {
+            return flags & (1 << (SHAPE_FLAG_COLLISION_FULL_SHIFT + direction_bit(direction)))
+                != 0;
+        }
+        shapes::is_offset_face_full(self.get_collision_shape_at(state_id, pos), direction)
     }
 
     /// Returns the cached map color using a block-local state offset.

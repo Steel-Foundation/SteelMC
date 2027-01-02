@@ -69,6 +69,8 @@ pub trait BlockStateExt {
         direction: Direction,
         support_type: SupportType,
     ) -> bool;
+    /// Checks if this block's collision shape fully covers the given face.
+    fn is_collision_face_full_at(&self, pos: BlockPos, direction: Direction) -> bool;
     /// Checks if this block state is solid (has a full cube collision shape).
     ///
     /// This matches vanilla's `BlockState.isSolid()` which is used by standing signs
@@ -219,40 +221,33 @@ impl BlockStateExt for BlockStateId {
         self.get_block().offset_at(pos)
     }
 
+    #[inline]
     fn is_face_sturdy_at(&self, pos: BlockPos, direction: Direction) -> bool {
         self.is_face_sturdy_for_at(pos, direction, SupportType::Full)
     }
 
+    #[inline]
     fn is_face_sturdy_for_at(
         &self,
         pos: BlockPos,
         direction: Direction,
         support_type: SupportType,
     ) -> bool {
-        let shape = self.get_support_shape_at(pos);
-        blocks::shapes::is_offset_face_sturdy(shape, direction, support_type)
+        REGISTRY
+            .blocks
+            .is_face_sturdy_for_at(*self, pos, direction, support_type)
     }
 
+    #[inline]
+    fn is_collision_face_full_at(&self, pos: BlockPos, direction: Direction) -> bool {
+        REGISTRY
+            .blocks
+            .is_collision_face_full_at(*self, pos, direction)
+    }
+
+    #[inline]
     fn is_solid(&self) -> bool {
-        let block = self.get_block();
-
-        // Check force flags first (matches vanilla's calculateSolid)
-        if block.config.force_solid_on {
-            return true;
-        }
-        if block.config.force_solid_off {
-            return false;
-        }
-
-        // Vanilla's calculateSolid: check collision shape bounding box.
-        // A block is solid if its average dimension size >= 35/48 (~0.7292)
-        // or its Y size >= 1.0. This catches partial blocks like cactus
-        let shape = self.get_static_collision_shape();
-        if shape.is_empty() {
-            return false;
-        }
-        let bounds = blocks::shapes::bounding_box(shape);
-        bounds.size() >= 0.729_166_7 || bounds.height() >= 1.0
+        REGISTRY.blocks.is_solid(*self)
     }
 
     fn blocks_motion(&self) -> bool {
@@ -541,5 +536,44 @@ mod tests {
         let water = vanilla_blocks::WATER.default_state().get_ticking_metadata();
         assert!(!water.randomly_ticking_block());
         assert!(!water.randomly_ticking_fluid());
+    }
+
+    #[test]
+    fn cached_shape_flags_match_geometric_checks_for_all_states() {
+        init_vanilla_registry();
+
+        let pos = BlockPos::new(7, 64, -13);
+        let state_count = REGISTRY.blocks.state_to_block_lookup.len();
+        for raw in 0..state_count {
+            let state = BlockStateId(raw as u16);
+            let block = state.get_block();
+            let collision = state.get_static_collision_shape();
+            let expected_solid = if block.config.force_solid_on {
+                true
+            } else if block.config.force_solid_off || collision.is_empty() {
+                false
+            } else {
+                let bounds = blocks::shapes::bounding_box(collision);
+                bounds.size() >= 0.729_166_7 || bounds.height() >= 1.0
+            };
+            assert_eq!(state.is_solid(), expected_solid, "is_solid for {state:?}");
+
+            let support_at = state.get_support_shape_at(pos);
+            let collision_at = state.get_collision_shape_at(pos);
+            for direction in Direction::ALL {
+                for support_type in [SupportType::Full, SupportType::Center, SupportType::Rigid] {
+                    assert_eq!(
+                        state.is_face_sturdy_for_at(pos, direction, support_type),
+                        blocks::shapes::is_offset_face_sturdy(support_at, direction, support_type),
+                        "is_face_sturdy for {state:?} {direction:?} {support_type:?}"
+                    );
+                }
+                assert_eq!(
+                    state.is_collision_face_full_at(pos, direction),
+                    blocks::shapes::is_offset_face_full(collision_at, direction),
+                    "is_collision_face_full for {state:?} {direction:?}"
+                );
+            }
+        }
     }
 }

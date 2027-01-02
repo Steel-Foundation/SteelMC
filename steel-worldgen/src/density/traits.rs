@@ -54,6 +54,37 @@ pub trait ColumnCache: Clone + Default + Send + Sync {
     /// If the cache already holds values for this column, this is a no-op.
     fn ensure(&mut self, x: i32, z: i32, noises: &Self::Noises);
 
+    /// Ensure only biome-router flat values are populated for `(x, z)`.
+    fn ensure_biomes(&mut self, x: i32, z: i32, noises: &Self::Noises) {
+        self.ensure(x, z, noises);
+    }
+
+    /// Evaluates the quart-quantized preliminary surface level at `(x, z)`,
+    /// reusing the precomputed grid when present and skipping unrelated flat noises.
+    fn preliminary_surface_level(&mut self, x: i32, z: i32, noises: &Self::Noises) -> i32 {
+        let qx = (x >> 2) << 2;
+        let qz = (z >> 2) << 2;
+        self.ensure(qx, qz, noises);
+        noises
+            .router_preliminary_surface_level(self, qx, 0, qz)
+            .floor() as i32
+    }
+
+    /// Evaluates four quart-quantized preliminary surface levels in a single batch.
+    fn preliminary_surface_levels_4(
+        &mut self,
+        xs: [i32; 4],
+        zs: [i32; 4],
+        noises: &Self::Noises,
+    ) -> [i32; 4] {
+        [
+            self.preliminary_surface_level(xs[0], zs[0], noises),
+            self.preliminary_surface_level(xs[1], zs[1], noises),
+            self.preliminary_surface_level(xs[2], zs[2], noises),
+            self.preliminary_surface_level(xs[3], zs[3], noises),
+        ]
+    }
+
     /// Pre-compute flat-cached values for all quart positions in a chunk.
     ///
     /// Matches vanilla's `NoiseChunk.FlatCache`: eagerly fills a 2D grid of

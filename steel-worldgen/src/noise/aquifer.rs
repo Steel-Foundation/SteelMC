@@ -489,21 +489,7 @@ impl<N: DimensionNoises> Aquifer<N> {
         max_x: i32,
         max_z: i32,
     ) -> i32 {
-        let mut max_level = i32::MIN;
-        // Sample at 4-block intervals (quart-block resolution) across the chunk area
-        let mut z = min_z;
-        while z <= max_z {
-            let mut x = min_x;
-            while x <= max_x {
-                let level = preliminary_surface.level(noises, cache, x, z);
-                if level > max_level {
-                    max_level = level;
-                }
-                x += 4;
-            }
-            z += 4;
-        }
-        max_level
+        preliminary_surface.max_level_in_rect(noises, cache, min_x, min_z, max_x, max_z)
     }
 
     #[inline]
@@ -1187,14 +1173,7 @@ pub fn preliminary_surface_level<N: DimensionNoises>(
     x: i32,
     z: i32,
 ) -> i32 {
-    // Quantize to quart positions: (x >> 2) << 2
-    let qx = (x >> 2) << 2;
-    let qz = (z >> 2) << 2;
-    cache.ensure(qx, qz, noises);
-    // Vanilla uses Mth.floor(), not truncation
-    noises
-        .router_preliminary_surface_level(cache, qx, 0, qz)
-        .floor() as i32
+    cache.preliminary_surface_level(x, z, noises)
 }
 
 #[cfg(test)]

@@ -118,6 +118,11 @@ impl RegistryLock {
     pub fn init(&self, value: Registry) -> Result<(), Registry> {
         self.0.set(value)
     }
+
+    #[must_use]
+    pub fn get(&self) -> Option<&Registry> {
+        self.0.get()
+    }
 }
 
 /// Returns `false` if the registry was already published.

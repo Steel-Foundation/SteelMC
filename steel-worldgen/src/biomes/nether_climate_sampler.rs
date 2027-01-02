@@ -87,7 +87,7 @@ impl NetherClimateSampler {
         let block_y = quart_y << 2;
         let block_z = quart_z << 2;
 
-        cache.ensure(block_x, block_z, &self.noises);
+        cache.ensure_biomes(block_x, block_z, &self.noises);
 
         let block_x = f64::from(block_x);
         let block_y = f64::from(block_y);

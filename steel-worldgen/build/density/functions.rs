@@ -1398,6 +1398,26 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
             }
 
             #[inline]
+            fn ensure_biomes(&mut self, x: i32, z: i32, noises: &Self::Noises) {
+                #cache_struct::ensure_biomes(self, x, z, noises)
+            }
+
+            #[inline]
+            fn preliminary_surface_level(&mut self, x: i32, z: i32, noises: &Self::Noises) -> i32 {
+                #cache_struct::preliminary_surface_level(self, x, z, noises)
+            }
+
+            #[inline]
+            fn preliminary_surface_levels_4(
+                &mut self,
+                xs: [i32; 4],
+                zs: [i32; 4],
+                noises: &Self::Noises,
+            ) -> [i32; 4] {
+                #cache_struct::preliminary_surface_levels_4(self, xs, zs, noises)
+            }
+
+            #[inline]
             fn init_grid(&mut self, chunk_block_x: i32, chunk_block_z: i32, noises: &Self::Noises) {
                 #cache_struct::init_grid(self, chunk_block_x, chunk_block_z, noises)
             }

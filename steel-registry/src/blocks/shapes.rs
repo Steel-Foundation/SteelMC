@@ -764,11 +764,23 @@ const RIGID_BORDER: f64 = 0.125; // 2/16
 /// completely covers the 1x1 face area.
 #[must_use]
 pub fn is_face_full(shape: VoxelShape, direction: Direction) -> bool {
+    if shape.is_empty() {
+        return false;
+    }
+    if is_shape_full_block(shape) {
+        return true;
+    }
     face_rectangles_cover(shape, direction, 0.0, 1.0, 0.0, 1.0)
 }
 
 #[must_use]
 pub fn is_offset_face_full(shape: OffsetVoxelShape, direction: Direction) -> bool {
+    if shape.is_empty() {
+        return false;
+    }
+    if shape.offset == DVec3::ZERO && is_shape_full_block(shape.shape) {
+        return true;
+    }
     offset_face_rectangles_cover(shape, direction, 0.0, 1.0, 0.0, 1.0)
 }
 
