@@ -641,6 +641,15 @@ impl Default for LivingSwingState {
 }
 
 #[derive(Debug)]
+struct AutoSpinAttackState {
+    ticks: i32,
+    damage: f32,
+    item_stack: ItemStack,
+    /// Attack hand; vanilla relies on stack identity.
+    hand: InteractionHand,
+}
+
+#[derive(Debug)]
 struct LivingEntityState {
     death_processed: bool,
     invulnerable_time: i32,
@@ -673,6 +682,7 @@ struct LivingEntityState {
     swing: LivingSwingState,
     use_item: ItemStack,
     use_item_remaining: i32,
+    auto_spin_attack: Option<AutoSpinAttackState>,
     recent_kinetic_enemies: Option<FxHashMap<i32, i64>>,
     no_jump_delay: i32,
     no_action_time: i32,
@@ -713,6 +723,7 @@ impl LivingEntityState {
             swing: LivingSwingState::new(),
             use_item: ItemStack::empty(),
             use_item_remaining: 0,
+            auto_spin_attack: None,
             recent_kinetic_enemies: None,
             no_jump_delay: 0,
             no_action_time: 0,
@@ -1019,6 +1030,74 @@ impl LivingEntityBase {
         let mut state = self.state.lock();
         state.use_item_remaining -= 1;
         state.use_item_remaining
+    }
+
+    /// Remaining spin attack ticks.
+    #[must_use]
+    pub fn auto_spin_attack_ticks(&self) -> i32 {
+        self.state
+            .lock()
+            .auto_spin_attack
+            .as_ref()
+            .map_or(0, |attack| attack.ticks)
+    }
+
+    /// Sets remaining spin attack ticks.
+    pub fn set_auto_spin_attack_ticks(&self, ticks: i32) {
+        if let Some(attack) = self.state.lock().auto_spin_attack.as_mut() {
+            attack.ticks = ticks;
+        }
+    }
+
+    /// Spin attack damage.
+    #[must_use]
+    pub fn auto_spin_attack_dmg(&self) -> f32 {
+        self.state
+            .lock()
+            .auto_spin_attack
+            .as_ref()
+            .map_or(0.0, |attack| attack.damage)
+    }
+
+    /// Item stack that started the attack.
+    #[must_use]
+    pub fn auto_spin_attack_item_stack(&self) -> Option<ItemStack> {
+        self.state
+            .lock()
+            .auto_spin_attack
+            .as_ref()
+            .map(|attack| attack.item_stack.clone())
+    }
+
+    /// Hand that started the attack.
+    #[must_use]
+    pub fn auto_spin_attack_hand(&self) -> Option<InteractionHand> {
+        self.state
+            .lock()
+            .auto_spin_attack
+            .as_ref()
+            .map(|attack| attack.hand)
+    }
+
+    /// Starts a spin attack.
+    pub fn start_auto_spin_attack(
+        &self,
+        ticks: i32,
+        dmg: f32,
+        item_stack: &ItemStack,
+        hand: InteractionHand,
+    ) {
+        self.state.lock().auto_spin_attack = Some(AutoSpinAttackState {
+            ticks,
+            damage: dmg,
+            item_stack: item_stack.clone(),
+            hand,
+        });
+    }
+
+    /// Clears the spin attack state.
+    pub fn clear_auto_spin_attack(&self) {
+        self.state.lock().auto_spin_attack = None;
     }
 
     /// Returns the entity's body yaw, used for turning smoothing separate from head yaw.
