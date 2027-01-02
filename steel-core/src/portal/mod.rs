@@ -31,6 +31,8 @@ pub(crate) mod end_portal;
 pub(crate) mod nether_portal;
 pub mod portal_shape;
 
+const INLINE_TELEPORT_POST_ACTIONS: usize = 2;
+
 /// Vanilla portal behavior kind tracked by an entity while it is inside a portal.
 ///
 /// Java stores a reference to the `Portal` block behavior object. Steel keeps a
@@ -233,7 +235,7 @@ pub struct TeleportTransition {
 /// Vanilla post-teleport side effects, composed in transition order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TeleportPostTransition {
-    actions: SmallVec<TeleportPostAction, 2>,
+    actions: SmallVec<TeleportPostAction, INLINE_TELEPORT_POST_ACTIONS>,
 }
 
 impl TeleportPostTransition {

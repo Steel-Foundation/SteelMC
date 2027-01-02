@@ -14,6 +14,8 @@ use crate::chunk::{
 
 /// Maximum combined chunk-holder and section slots acquired by one bulk region read.
 pub(crate) const MAX_BLOCK_REGION_WORKSET_SLOTS: usize = 64;
+const INLINE_BLOCK_REGION_CHUNKS: usize = 4;
+const INLINE_BLOCK_REGION_SECTIONS: usize = 8;
 const SECTION_EDGE_BLOCKS: i32 = BlockPalette::SIZE as i32;
 const SECTION_LOCAL_COORDINATE_MASK: i32 = SECTION_EDGE_BLOCKS - 1;
 
@@ -57,7 +59,7 @@ impl BlockRegionBounds {
 
 struct BlockRegionWorkset {
     bounds: BlockRegionBounds,
-    chunks: SmallVec<Option<Arc<ChunkHolder>>, 4>,
+    chunks: SmallVec<Option<Arc<ChunkHolder>>, INLINE_BLOCK_REGION_CHUNKS>,
     min_chunk_x: i32,
     min_chunk_z: i32,
     chunk_z_count: usize,
@@ -199,7 +201,7 @@ impl BlockSectionRead<'_> {
 /// Scoped block-state reads over a rectangular set of prelocked sections.
 pub(crate) struct BlockRegionRead<'a> {
     bounds: BlockRegionBounds,
-    sections: SmallVec<Option<RwLockReadGuard<'a, ChunkSection>>, 8>,
+    sections: SmallVec<Option<RwLockReadGuard<'a, ChunkSection>>, INLINE_BLOCK_REGION_SECTIONS>,
     min_chunk_x: i32,
     min_chunk_z: i32,
     chunk_z_count: usize,

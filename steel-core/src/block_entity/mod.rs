@@ -140,9 +140,11 @@ impl BlockEntityTicker {
     }
 }
 
+const INLINE_LIFECYCLE_EVENTS: usize = 2;
+
 struct BlockEntityLifecycle {
     block_state: BlockStateId,
-    events: SmallVec<BlockEntityLifecycleEvent, 2>,
+    events: SmallVec<BlockEntityLifecycleEvent, INLINE_LIFECYCLE_EVENTS>,
     dispatching_events: bool,
 }
 

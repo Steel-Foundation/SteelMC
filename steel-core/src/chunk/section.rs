@@ -279,6 +279,7 @@ pub(crate) struct BlockStateSectionCounts {
 }
 
 const BLOCKS_PER_SECTION: u16 = BlockPalette::VOLUME as u16;
+const INLINE_STABLE_AIR_STATES: usize = 3;
 const STABLE_AIR_OCCUPANCY_ROW_COUNT: usize = BlockPalette::SIZE * BlockPalette::SIZE;
 
 /// Section-local occupancy of every state except Vanilla's three immutable air blocks.
@@ -309,7 +310,7 @@ impl StableAirOccupancy {
         };
 
         // Classify each palette entry once instead of every block position.
-        let mut air_states = SmallVec::<BlockStateId, 3>::new();
+        let mut air_states = SmallVec::<BlockStateId, INLINE_STABLE_AIR_STATES>::new();
         let mut occupied_count = 0_u16;
 
         for &(state, count) in data.palette() {

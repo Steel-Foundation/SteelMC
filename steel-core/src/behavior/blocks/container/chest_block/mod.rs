@@ -51,11 +51,13 @@ pub struct ChestBlock {
     pub(crate) close_sound: SoundEventRef,
 }
 
+pub(crate) const DOUBLE_CHEST_HALVES: usize = 2;
+
 /// A chest's inventories in vanilla slot order, retaining their real owners.
 pub struct ChestContainer {
-    pub(crate) owners: SmallVec<SharedBlockEntity, 2>,
+    pub(crate) owners: SmallVec<SharedBlockEntity, DOUBLE_CHEST_HALVES>,
     /// Right half first for doubles; each half remains independently lockable.
-    pub containers: SmallVec<ContainerRef, 2>,
+    pub containers: SmallVec<ContainerRef, DOUBLE_CHEST_HALVES>,
 }
 
 const FACING: &EnumProperty<Direction> = &BlockStateProperties::HORIZONTAL_FACING;
@@ -109,7 +111,7 @@ impl ChestBlock {
         }
 
         let chest_type = state.get_value(TYPE);
-        let mut owners: SmallVec<SharedBlockEntity, 2> = SmallVec::from([first]);
+        let mut owners: SmallVec<SharedBlockEntity, DOUBLE_CHEST_HALVES> = SmallVec::from([first]);
 
         if chest_type != ChestType::Single {
             let neighbor_pos = pos.relative(Self::connected_direction(state));

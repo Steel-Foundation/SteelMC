@@ -48,6 +48,7 @@ use relationships::{EntityLifecycleState, EntityRelationshipState};
 const BOARDING_COOLDOWN: i32 = 60;
 const EXTINGUISH_SOUND_COOLDOWN_TICKS: i32 = 20;
 const STUCK_SPEED_MULTIPLIER_EPSILON: f64 = 1.0e-7;
+const INLINE_ENTITY_MOVEMENTS: usize = 1;
 
 mod piston {
     pub const MOVEMENT_LIMIT: f64 = 0.51;
@@ -105,8 +106,8 @@ struct EntityMovementTrace {
     // One segment is the common per-tick case. `EntityMovement` is large and both buffers live on
     // every entity, so larger inline capacities would optimize uncommon multi-movement ticks at a
     // persistent per-entity memory cost.
-    movement_this_tick: SmallVec<EntityMovement, 1>,
-    final_movements_this_tick: SmallVec<EntityMovement, 1>,
+    movement_this_tick: SmallVec<EntityMovement, INLINE_ENTITY_MOVEMENTS>,
+    final_movements_this_tick: SmallVec<EntityMovement, INLINE_ENTITY_MOVEMENTS>,
 }
 
 impl EntityMovementTrace {
@@ -134,7 +135,7 @@ impl EntityMovementTrace {
         &mut self,
         old_position: DVec3,
         position: DVec3,
-    ) -> SmallVec<EntityMovement, 1> {
+    ) -> SmallVec<EntityMovement, INLINE_ENTITY_MOVEMENTS> {
         self.final_movements_this_tick.clear();
         self.final_movements_this_tick
             .extend(self.movement_this_tick.drain(..));
@@ -154,7 +155,7 @@ impl EntityMovementTrace {
         self.final_movements_this_tick.clone()
     }
 
-    fn last_for_block_effects(&self) -> SmallVec<EntityMovement, 1> {
+    fn last_for_block_effects(&self) -> SmallVec<EntityMovement, INLINE_ENTITY_MOVEMENTS> {
         self.final_movements_this_tick.clone()
     }
 }
@@ -1388,7 +1389,9 @@ impl EntityBase {
     }
 
     /// Takes and finalizes this tick's movement segments for block-contact effects.
-    pub fn take_movements_for_block_effects(&self) -> SmallVec<EntityMovement, 1> {
+    pub fn take_movements_for_block_effects(
+        &self,
+    ) -> SmallVec<EntityMovement, INLINE_ENTITY_MOVEMENTS> {
         let (old_position, position) = {
             let state = self.state.lock();
             (state.old_position, state.position)
@@ -1400,7 +1403,9 @@ impl EntityBase {
     }
 
     /// Returns the last finalized movement segments for vanilla block-contact effects.
-    pub fn last_movements_for_block_effects(&self) -> SmallVec<EntityMovement, 1> {
+    pub fn last_movements_for_block_effects(
+        &self,
+    ) -> SmallVec<EntityMovement, INLINE_ENTITY_MOVEMENTS> {
         self.movement_trace.lock().last_for_block_effects()
     }
 

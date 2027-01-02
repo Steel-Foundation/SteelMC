@@ -1008,9 +1008,11 @@ struct FaceRect {
 }
 
 const FACE_EPSILON: f64 = 1.0e-6;
+const INLINE_FACE_RECTS: usize = 8;
+const INLINE_FACE_EDGES_PER_AXIS: usize = 2 * (INLINE_FACE_RECTS + 1);
 
-type FaceRectList = SmallVec<FaceRect, 8>;
-type EdgeList = SmallVec<f64, 18>;
+type FaceRectList = SmallVec<FaceRect, INLINE_FACE_RECTS>;
+type EdgeList = SmallVec<f64, INLINE_FACE_EDGES_PER_AXIS>;
 
 #[must_use]
 pub fn face_rectangles_cover(

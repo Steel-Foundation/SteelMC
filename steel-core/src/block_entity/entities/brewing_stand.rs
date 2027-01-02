@@ -68,6 +68,7 @@ const DEFAULT_TOTAL_BREW_TIME: i32 = BREW_TICKS;
 const DEFAULT_FUEL: i32 = 0;
 const DEFAULT_FUEL_USES: i32 = 20;
 const DEFAULT_SPEED_MULTIPLIER: f32 = 1.0;
+const INLINE_BREWING_REMAINDERS: usize = 1;
 
 const HAS_BOTTLE: [&BoolProperty; POTION_SLOTS.len()] = [
     &BlockStateProperties::HAS_BOTTLE_0,
@@ -79,7 +80,7 @@ const HAS_BOTTLE: [&BoolProperty; POTION_SLOTS.len()] = [
 struct BrewingStandTick {
     changed: bool,
     brewed: bool,
-    dropped: SmallVec<ItemStack, 1>,
+    dropped: SmallVec<ItemStack, INLINE_BREWING_REMAINDERS>,
     potion_bits: [bool; POTION_SLOTS.len()],
     potion_bits_changed: bool,
 }
@@ -156,7 +157,7 @@ impl BrewingStandContainer {
         false
     }
 
-    fn do_brew(&mut self, dropped: &mut SmallVec<ItemStack, 1>) {
+    fn do_brew(&mut self, dropped: &mut SmallVec<ItemStack, INLINE_BREWING_REMAINDERS>) {
         let ingredient = self.items[SLOT_INGREDIENT].clone();
 
         for slot in POTION_SLOTS {
@@ -190,7 +191,7 @@ impl BrewingStandContainer {
     fn consume_fuel(
         &mut self,
         resolve_fuel: impl FnOnce(&BrewingFuel) -> (i32, f32),
-        dropped: &mut SmallVec<ItemStack, 1>,
+        dropped: &mut SmallVec<ItemStack, INLINE_BREWING_REMAINDERS>,
     ) {
         let Some(brewing_fuel) = self.items[SLOT_FUEL].get(BREWING_FUEL) else {
             return;

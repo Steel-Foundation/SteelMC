@@ -12,6 +12,7 @@ use crate::entity::SharedEntity;
 use crate::entity::entities::FallingBlockEntity;
 use crate::loot::DynamicDrops;
 
+const INLINE_BLOCK_COLLISION_BOXES: usize = 4;
 const NON_LIVING_BLOCK_RESTITUTION_MULTIPLIER: f32 = 0.8;
 
 pub struct PickupResult {
@@ -101,7 +102,7 @@ pub trait Fallable: Send + Sync {
 /// Most blocks materialize their extracted static voxel shape here. Dynamic
 /// blocks such as moving pistons can instead return boxes computed from live
 /// world data without forcing runtime shapes into the static registry.
-pub type BlockCollisionBoxes = SmallVec<BlockLocalAabb, 4>;
+pub type BlockCollisionBoxes = SmallVec<BlockLocalAabb, INLINE_BLOCK_COLLISION_BOXES>;
 
 /// Live parameters used to resolve a block's loot.
 ///

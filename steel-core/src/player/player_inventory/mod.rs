@@ -2,11 +2,10 @@
 
 use std::sync::Arc;
 
-use smallvec::SmallVec;
 use text_components::TextComponent;
 
 use crate::{
-    inventory::{lock::ContainerId, menu::Menu},
+    inventory::menu::{Menu, OpenedContainers},
     player::Player,
     world::World,
 };
@@ -114,7 +113,7 @@ impl PlayerInventorySyncState {
 struct OpenMenuDispatch {
     container_id: u8,
     overrides_player_slots: bool,
-    opened_containers: SmallVec<ContainerId, 2>,
+    opened_containers: OpenedContainers,
     actions: Vec<DeferredMenuAction>,
 }
 

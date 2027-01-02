@@ -11,6 +11,8 @@ use steel_utils::{BlockPos, BlockStateId, locks::SyncRwLock};
 use super::BlockEntityLifecycleExt as _;
 use super::{BlockEntity, SharedBlockEntity};
 
+const INLINE_LIFECYCLE_DISPATCHERS: usize = 2;
+
 /// Storage for block entities in a chunk.
 ///
 /// Ticker iteration is world-owned. This storage only owns chunk-persistent
@@ -59,7 +61,7 @@ pub(crate) struct ClearedBlockEntities {
     pub(crate) positions: Vec<BlockPos>,
 }
 
-pub(crate) type LifecycleDispatchers = SmallVec<SharedBlockEntity, 2>;
+pub(crate) type LifecycleDispatchers = SmallVec<SharedBlockEntity, INLINE_LIFECYCLE_DISPATCHERS>;
 
 impl BlockEntityStorage {
     /// Creates a new empty block entity storage.
