@@ -38,6 +38,7 @@ use steel_core::player::{
     },
 };
 use steel_core::{config::ProxyConfig, server::Server};
+use steel_crypto::session::StreamKey;
 use steel_protocol::{
     packet_reader::TCPNetworkDecoder,
     packet_traits::{
@@ -135,7 +136,7 @@ where
 #[derive(Clone)]
 pub enum ConnectionUpdate {
     /// Enable encryption on the connection.
-    EnableEncryption([u8; 16]),
+    EnableEncryption(StreamKey),
     /// Upgrade the connection to the play state.
     Upgrade(Arc<PlayerConnection>),
 }
@@ -184,7 +185,7 @@ impl ServerConnectionSession {
 
 #[derive(Default)]
 pub(crate) struct ConnectionAction {
-    reader_encryption: Option<[u8; 16]>,
+    reader_encryption: Option<StreamKey>,
     reader_compression: Option<CompressionInfo>,
     upgrade: Option<Arc<PlayerConnection>>,
 }
@@ -214,7 +215,7 @@ impl ConnectionAction {
         }
     }
 
-    pub(crate) const fn with_reader_encryption(mut self, key: [u8; 16]) -> Self {
+    pub(crate) const fn with_reader_encryption(mut self, key: StreamKey) -> Self {
         self.reader_encryption = Some(key);
         self
     }
@@ -247,12 +248,14 @@ pub struct JavaTcpClient {
     pub server: Arc<Server>,
     /// The session id state for the active server connection listener
     pub connection_session: Arc<ServerConnectionSession>,
-    /// The challenge sent to the client during login.
-    pub challenge: AtomicCell<[u8; 4]>,
 
     /// Channel for broadcasting connection state updates.
     pub connection_updates: Sender<ConnectionUpdate>,
     /// Notification for when connection updates are processed.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "single-producer permit ack without a shared state predicate"
+    )]
     pub connection_updated: Arc<Notify>,
 
     pub(crate) pre_play_state: SyncMutex<PrePlayState>,
@@ -326,8 +329,11 @@ impl JavaTcpClient {
             compression: Arc::new(AtomicCell::new(None)),
             server,
             connection_session,
-            challenge: AtomicCell::new([0; 4]),
             connection_updates,
+            #[expect(
+                clippy::disallowed_types,
+                reason = "single-producer permit ack without a shared state predicate"
+            )]
             connection_updated: Arc::new(Notify::new()),
             pre_play_state: SyncMutex::new(PrePlayState::new()),
             login_deadline: AtomicCell::new(None),
@@ -488,7 +494,7 @@ impl JavaTcpClient {
                                             cancel_token.cancel();
                                             continue;
                                         };
-                                        writer.set_encryption(&key);
+                                        writer.set_encryption(&key.key, &key.iv);
                                         connection_updated.notify_one();
                                     },
                                     ConnectionUpdate::Upgrade(upgrade) => {
@@ -573,7 +579,7 @@ impl JavaTcpClient {
                                     break;
                                 }
                                 if let Some(key) = action.reader_encryption {
-                                    reader.set_encryption(&key);
+                                    reader.set_encryption(&key.key, &key.iv);
                                 }
                                 if let Some(compression) = action.reader_compression {
                                     reader.set_compression(compression.threshold);
@@ -629,6 +635,8 @@ impl JavaTcpClient {
             drop(connection_updates_recv);
 
             if let Some(connection) = connection {
+                self_clone.last_read.stop_tracking();
+
                 let server = Arc::clone(&self_clone.server);
                 drop(self_clone);
 
@@ -914,6 +922,18 @@ impl JavaTcpClient {
                     return Ok(self.reject_unexpected_query_answer().await);
                 }
                 Ok(self.handle_custom_query_answer(packet).await)
+            }
+            login_packets::S_OPTIONS_APPLIED => {
+                if !packet.payload().is_empty() {
+                    return Err(PacketError::MalformedValue(
+                        "OptionsApplied requires an empty payload".to_owned(),
+                    ));
+                }
+
+                if let Err(error) = self.expect_pre_play_packet(PrePlayPacket::OptionsApplied) {
+                    return Ok(self.reject_unexpected_packet(error).await);
+                }
+                Ok(self.handle_options_applied().await)
             }
             login_packets::S_LOGIN_ACKNOWLEDGED => {
                 // The packet has no fields; validating it rejects stray bytes.

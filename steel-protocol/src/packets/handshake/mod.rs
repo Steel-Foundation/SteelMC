@@ -7,7 +7,7 @@ use steel_utils::{
 };
 
 /// Longest handshake hostname accepted, in UTF-16 code units.
-pub const MAX_HOST_LENGTH: usize = 255;
+pub const MAX_HOST_LENGTH: usize = 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq, ReadFrom, Debug)]
 #[read(as = VarInt)]

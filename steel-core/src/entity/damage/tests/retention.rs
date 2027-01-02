@@ -3,8 +3,7 @@ use std::ptr;
 use steel_registry::vanilla_damage_type_tags::DamageTypeTag;
 
 use super::*;
-use crate::entity::EntityCast as _;
-use crate::entity::Living;
+use crate::entity::{EntityCast as _, EntityVisibility, Living};
 use crate::player::Player;
 
 fn live_chicken(world: &Arc<World>, id: i32) -> Arc<ChickenEntity> {
@@ -215,7 +214,7 @@ fn world_teardown_releases_self_history_on_the_frozen_ownership_sweep() {
 }
 
 #[test]
-fn chunk_recovery_preserves_history_until_final_unload() {
+fn chunk_unload_preserves_history_until_entity_unload_processes() {
     let history = Arc::new(DamageHistory::default());
     let world = history_world(&history, "history_chunk_recovery");
     let victim = live_chicken(&world, 1);
@@ -228,15 +227,14 @@ fn chunk_recovery_preserves_history_until_final_unload() {
             attacker,
         ));
     let chunk = steel_utils::ChunkPos::new(0, 0);
-    let manager = world.entity_manager();
-    drop(manager.begin_chunk_unload(chunk));
+    world.update_entity_chunk_visibility(chunk, EntityVisibility::Hidden);
     history.expire();
     assert!(weak.upgrade().is_some());
-    drop(manager.on_chunk_loaded(chunk));
+    world.update_entity_chunk_visibility(chunk, EntityVisibility::Ticking);
     history.expire();
     assert!(weak.upgrade().is_some());
-    drop(manager.begin_chunk_unload(chunk));
-    manager.finalize_chunk_unload(chunk);
+    world.update_entity_chunk_visibility(chunk, EntityVisibility::Hidden);
+    world.process_entity_unloads();
     assert_eq!(
         victim.removal_reason(),
         Some(RemovalReason::UnloadedToChunk)

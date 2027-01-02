@@ -1,12 +1,11 @@
 use std::{
     cmp::Ordering as CmpOrdering,
     io::{self, Cursor},
-    sync::{Arc, Weak, atomic::Ordering},
-    time::{SystemTime, UNIX_EPOCH},
+    sync::{Weak, atomic::Ordering},
 };
 
 use glam::{DVec3, IVec3};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use simdnbt::borrow::read_compound as read_borrowed_compound;
 use simdnbt::owned::NbtCompound;
 use text_components::TextComponent;
@@ -22,6 +21,7 @@ use steel_registry::{
 };
 use steel_utils::{
     BlockPos, BlockStateId, ChunkPos, Direction, Identifier, PackedChunkPos, Rotation,
+    version::DATA_VERSION,
 };
 use steel_worldgen::structure::desert_pyramid::DesertPyramidPieceData;
 use steel_worldgen::structure::fortress::FortressPieceData;
@@ -43,20 +43,39 @@ use steel_worldgen::structure::{
     TemplatePlacementClip, TemplatePostProcess, TemplateProcessorList,
 };
 
+use super::ram_only::RamOnlyStorage;
+use super::region_manager::RegionManager;
+use super::{
+    PersistentBiomeData, PersistentBlockEntity, PersistentBlockState, PersistentBoundingBox,
+    PersistentChunk, PersistentDesertPyramidPieceData, PersistentEntity, PersistentHeightmap,
+    PersistentJigsawJunction, PersistentJigsawPieceData, PersistentJungleTemplePieceData,
+    PersistentLightData, PersistentLightSection, PersistentMineshaftPieceData,
+    PersistentMineshaftPieceKind, PersistentNetherFortressPieceData,
+    PersistentOceanMonumentChildPiece, PersistentOceanMonumentChildPieceKind,
+    PersistentOceanMonumentPieceData, PersistentOceanMonumentRoomData, PersistentPoolElement,
+    PersistentProceduralPieceData, PersistentProcessorList, PersistentSection,
+    PersistentStrongholdPieceData, PersistentStrongholdSmallDoorType, PersistentStructurePiece,
+    PersistentStructurePiecePayload, PersistentStructureReference, PersistentStructureStart,
+    PersistentSwampHutPieceData, PersistentTemplatePieceData,
+    PersistentTemplatePlacementAdjustment, PersistentTemplateProcessorList, PersistentTick,
+    PreparedChunkSave,
+};
 use crate::block_entity::{BLOCK_ENTITIES, SharedBlockEntity};
 use crate::chunk::full_chunk::FullChunkRef;
 use crate::chunk::heightmap::{ChunkHeightmaps, Heightmap, HeightmapType};
 use crate::chunk::light::{
     ChunkLightData, ChunkLightLayerStorage, DATA_LAYER_SIZE, LightSection, LightSectionData,
 };
-use crate::chunk::paletted_container::PalettedContainer;
+use crate::chunk::noise_biomes::NoiseBiomeChunk;
+use crate::chunk::paletted_container::{BiomePalette, NoiseBiomePalette, PalettedContainer};
 use crate::chunk::section::{ChunkSection, SectionHolder, Sections};
 use crate::chunk::{Chunk, status::ChunkStatus};
-use crate::chunk_saver::bit_pack::{bits_for_palette_len, pack_indices_from_iter, unpack_indices};
+use crate::chunk_saver::bit_pack::{bits_for_palette_len, indices_below};
 use crate::entity::{
     ENTITIES, Entity, EntityBase, EntityBaseSaveData, EntityFireFreezeState, EntityLoadRequest,
     MAX_ENTITY_TAGS, RemovalReason, SharedEntity,
 };
+use crate::save::SaveDurability;
 use crate::world::World;
 use crate::world::tick_scheduler::{BlockTickList, FluidTickList, SavedTick, TickPriority};
 
@@ -361,83 +380,62 @@ enum EntityPersistenceMode {
     DimensionTransition,
 }
 
-use super::ram_only::RamOnlyStorage;
-use super::region_manager::RegionManager;
-use super::{
-    PersistentBiomeData, PersistentBlockEntity, PersistentBlockState, PersistentBoundingBox,
-    PersistentChunk, PersistentDesertPyramidPieceData, PersistentEntity, PersistentHeightmap,
-    PersistentJigsawJunction, PersistentJigsawPieceData, PersistentJungleTemplePieceData,
-    PersistentLightData, PersistentLightSection, PersistentMineshaftPieceData,
-    PersistentMineshaftPieceKind, PersistentNetherFortressPieceData,
-    PersistentOceanMonumentChildPiece, PersistentOceanMonumentChildPieceKind,
-    PersistentOceanMonumentPieceData, PersistentOceanMonumentRoomData, PersistentPoolElement,
-    PersistentProceduralPieceData, PersistentProcessorList, PersistentSection,
-    PersistentStrongholdPieceData, PersistentStrongholdSmallDoorType, PersistentStructurePiece,
-    PersistentStructurePiecePayload, PersistentStructureReference, PersistentStructureStart,
-    PersistentSwampHutPieceData, PersistentTemplatePieceData,
-    PersistentTemplatePlacementAdjustment, PersistentTemplateProcessorList, PersistentTick,
-    PreparedChunkSave,
-};
-
 /// Builder for creating a persistent chunk with its own palettes.
 struct ChunkBuilder<'a> {
     block_states: Vec<PersistentBlockState<'static>>,
+    block_state_indices: FxHashMap<BlockStateId, u16>,
     biomes: Vec<Identifier>,
+    biome_indices: FxHashMap<u16, u16>,
     registry: &'a Registry,
 }
 
 impl<'a> ChunkBuilder<'a> {
-    const fn new(registry: &'a Registry) -> Self {
+    fn new(registry: &'a Registry) -> Self {
         Self {
             block_states: Vec::new(),
+            block_state_indices: FxHashMap::default(),
             biomes: Vec::new(),
+            biome_indices: FxHashMap::default(),
             registry,
         }
     }
 
     /// Ensures a block state exists in the chunk's palette, returning its index.
     fn ensure_block_state(&mut self, block_id: BlockStateId) -> u16 {
-        // Get block and properties from registry
+        if let Some(&idx) = self.block_state_indices.get(&block_id) {
+            return idx;
+        }
+
         let block = self
             .registry
             .blocks
             .by_state_id(block_id)
             .expect("Invalid block state ID");
         let properties = self.registry.blocks.properties(block_id).collect();
-
-        let persistent = PersistentBlockState {
+        let idx = self.block_states.len() as u16;
+        self.block_states.push(PersistentBlockState {
             name: block.key.clone(),
             properties,
-        };
-
-        // Check if already exists
-        if let Some(idx) = self.block_states.iter().position(|s| s == &persistent) {
-            return idx as u16;
-        }
-
-        // Add new entry
-        let idx = self.block_states.len();
-        self.block_states.push(persistent);
-        idx as u16
+        });
+        self.block_state_indices.insert(block_id, idx);
+        idx
     }
 
     /// Ensures a biome exists in the chunk's palette, returning its index.
     fn ensure_biome(&mut self, biome_id: u16) -> u16 {
-        // Get biome identifier from registry
+        if let Some(&idx) = self.biome_indices.get(&biome_id) {
+            return idx;
+        }
+
         let biome = self
             .registry
             .biomes
             .by_id(biome_id as usize)
             .expect("Invalid biome ID");
-        let identifier = biome.key.clone();
-
-        if let Some(idx) = self.biomes.iter().position(|b| b == &identifier) {
-            return idx as u16;
-        }
-
-        let idx = self.biomes.len();
-        self.biomes.push(identifier);
-        idx as u16
+        let idx = self.biomes.len() as u16;
+        self.biomes.push(biome.key.clone());
+        self.biome_indices.insert(biome_id, idx);
+        idx
     }
 }
 
@@ -459,16 +457,24 @@ pub struct LoadedChunk {
     pub chunk: Chunk,
     /// The highest persisted status for the chunk.
     pub status: ChunkStatus,
-    /// Full-chunk entities waiting for lifecycle-approved world registration.
-    pub pending_entities: Vec<SharedEntity>,
 }
 
 impl ChunkStorage {
-    /// Loads a chunk from storage.
-    ///
-    /// Returns `Ok(None)` if the chunk doesn't exist in storage.
-    /// For `RamOnly` with `create_empty_on_miss=true`, this always
-    /// returns an empty chunk (never `None`).
+    /// Loads a chunk synchronously on the caller's thread.
+    pub fn load_chunk_sync(
+        &self,
+        pos: ChunkPos,
+        min_y: i32,
+        height: i32,
+        level: Weak<World>,
+    ) -> io::Result<Option<LoadedChunk>> {
+        match self {
+            Self::Disk(rm) => rm.load_chunk_sync(pos, min_y, height, level),
+            Self::RamOnly(ram) => ram.load_chunk_sync(pos, min_y, height, level),
+        }
+    }
+
+    /// Loads a chunk from storage, returning `Ok(None)` if absent.
     pub async fn load_chunk(
         &self,
         pos: ChunkPos,
@@ -479,29 +485,58 @@ impl ChunkStorage {
     ) -> io::Result<Option<LoadedChunk>> {
         match self {
             Self::Disk(rm) => rm.load_chunk(pos, min_y, height, level, thread_pool).await,
-            Self::RamOnly(ram) => ram.load_chunk(pos, min_y, height, level).await,
+            Self::RamOnly(ram) => ram.load_chunk_sync(pos, min_y, height, level),
         }
     }
 
-    /// Saves prepared chunk data to storage.
-    ///
-    /// Returns `Ok(true)` if the chunk was saved, `Ok(false)` if it was a no-op.
-    pub async fn save_chunk_data(
-        &self,
-        prepared: PreparedChunkSave,
-        thread_pool: &rayon::ThreadPool,
-    ) -> io::Result<bool> {
+    /// Hands over a chunk copy. Loads see it at once; disk storage still has to write it with
+    /// [`Self::write_queued_sync`] or [`Self::flush_all`].
+    pub fn queue_save(&self, copy: PreparedChunkSave) {
         match self {
-            Self::Disk(rm) => rm.save_chunk_data(prepared, thread_pool).await,
-            Self::RamOnly(ram) => ram.save_chunk_data(prepared).await,
+            Self::Disk(rm) => rm.queue_save(copy),
+            Self::RamOnly(ram) => ram.save(copy),
         }
     }
 
-    /// Checks if a chunk exists in storage.
-    pub async fn chunk_exists(&self, pos: ChunkPos) -> io::Result<bool> {
+    /// Writes the queued copy of a chunk, if there is one. A failed write stays queued.
+    pub fn write_queued_sync(&self, pos: ChunkPos) -> io::Result<()> {
         match self {
-            Self::Disk(rm) => rm.chunk_exists(pos).await,
-            Self::RamOnly(ram) => ram.chunk_exists(pos).await,
+            Self::Disk(rm) => rm.write_queued_sync(pos),
+            Self::RamOnly(_) => Ok(()),
+        }
+    }
+
+    /// Takes the positions whose last write failed, at most once every few seconds. The caller
+    /// must write each of them again.
+    #[must_use]
+    pub fn take_due_retries(&self) -> Vec<ChunkPos> {
+        match self {
+            Self::Disk(rm) => rm.take_due_retries(),
+            Self::RamOnly(_) => Vec::new(),
+        }
+    }
+
+    /// Returns how many chunk snapshots are queued or in flight waiting to finish writing.
+    #[must_use]
+    pub fn queued_saves_len(&self) -> usize {
+        match self {
+            Self::Disk(rm) => rm.queued_saves_len(),
+            Self::RamOnly(_) => 0,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn save_chunk_data_sync(&self, copy: PreparedChunkSave) -> io::Result<()> {
+        let pos = copy.pos;
+        self.queue_save(copy);
+        self.write_queued_sync(pos)
+    }
+
+    /// Acquires a chunk synchronously for loading.
+    pub fn acquire_chunk_sync(&self, pos: ChunkPos) -> io::Result<bool> {
+        match self {
+            Self::Disk(rm) => rm.acquire_chunk_sync(pos),
+            Self::RamOnly(ram) => Ok(ram.chunk_exists_sync(pos)),
         }
     }
 
@@ -512,7 +547,15 @@ impl ChunkStorage {
     pub async fn acquire_chunk(&self, pos: ChunkPos) -> io::Result<bool> {
         match self {
             Self::Disk(rm) => rm.acquire_chunk(pos).await,
-            Self::RamOnly(ram) => ram.chunk_exists(pos).await,
+            Self::RamOnly(ram) => Ok(ram.chunk_exists_sync(pos)),
+        }
+    }
+
+    /// Releases a loaded chunk synchronously.
+    pub fn release_chunk_sync(&self, pos: ChunkPos) -> io::Result<()> {
+        match self {
+            Self::Disk(rm) => rm.release_chunk_sync(pos),
+            Self::RamOnly(_) => Ok(()),
         }
     }
 
@@ -520,28 +563,28 @@ impl ChunkStorage {
     pub async fn release_chunk(&self, pos: ChunkPos) -> io::Result<()> {
         match self {
             Self::Disk(rm) => rm.release_chunk(pos).await,
-            Self::RamOnly(_) => Ok(()), // No-op for RAM storage
+            Self::RamOnly(_) => Ok(()),
         }
     }
 
-    /// Flushes all dirty data to storage.
-    pub async fn flush_all(&self) -> io::Result<()> {
+    /// Writes queued chunks and dirty headers, syncing files for [`SaveDurability::Synced`].
+    /// Handles stay open.
+    pub async fn flush_all(&self, durability: SaveDurability) -> io::Result<()> {
         match self {
-            Self::Disk(rm) => rm.flush_all().await,
-            Self::RamOnly(_) => Ok(()), // No-op for RAM storage
+            Self::Disk(rm) => rm.flush_all(durability).await,
+            Self::RamOnly(_) => Ok(()),
         }
     }
 
-    /// Closes all storage handles and flushes pending data.
+    /// Closes all storage handles. Call [`Self::flush_all`] first: queued chunks are not written.
     pub async fn close_all(&self) -> io::Result<()> {
         match self {
             Self::Disk(rm) => rm.close_all().await,
-            Self::RamOnly(_) => Ok(()), // No-op for RAM storage
+            Self::RamOnly(_) => Ok(()),
         }
     }
 
     /// Prepares chunk data and its authoritative persisted status for saving.
-    /// Call during the holder's snapshot-preparation phase; end it before `save_chunk_data`.
     ///
     /// Returns `None` if nothing needs saving or promotion invalidated `status`; retry later.
     ///
@@ -549,14 +592,9 @@ impl ChunkStorage {
     ///
     /// Panics if `status` is Full but the chunk has no Full runtime state.
     #[must_use]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "chunk save preparation keeps related serialization setup in one pass"
-    )]
     pub(crate) fn prepare_chunk_save(
         chunk: &Chunk,
         status: ChunkStatus,
-        runtime_entities: &[SharedEntity],
         force: bool,
     ) -> Option<PreparedChunkSave> {
         let has_full_runtime = chunk.full_runtime().is_some();
@@ -587,43 +625,25 @@ impl ChunkStorage {
                 .save_snapshot_without_lifecycle_filter()
         };
 
-        let mut seen_entity_ids = FxHashSet::default();
-        let mut seen_entity_uuids = FxHashSet::default();
+        // Only proto chunks store entities inline; Full-chunk runtime entities live in `entities/`.
         let mut entities = Vec::new();
-        for entity in if full.is_some() {
-            Vec::new()
-        } else {
-            chunk.get_saveable_entities()
-        } {
-            if !Self::entity_position_is_finite(entity.as_ref()) {
-                Self::warn_skipping_non_finite_entity(entity.as_ref());
-                continue;
-            }
-            if seen_entity_ids.insert(entity.id()) {
-                Self::assert_unique_save_uuid(
-                    &mut seen_entity_uuids,
-                    entity.uuid(),
-                    entity.id(),
-                    pos,
-                );
-                entities.push(entity);
-            }
-        }
-        let mut handled_runtime_entity_ids = Vec::new();
-        for entity in runtime_entities {
-            handled_runtime_entity_ids.push(entity.id());
-            if !Self::entity_position_is_finite(entity.as_ref()) {
-                Self::warn_skipping_non_finite_entity(entity.as_ref());
-                continue;
-            }
-            if seen_entity_ids.insert(entity.id()) {
-                Self::assert_unique_save_uuid(
-                    &mut seen_entity_uuids,
-                    entity.uuid(),
-                    entity.id(),
-                    pos,
-                );
-                entities.push(Arc::clone(entity));
+        if full.is_none() {
+            let mut seen_entity_ids = FxHashSet::default();
+            let mut seen_entity_uuids = FxHashSet::default();
+            for entity in chunk.get_saveable_entities() {
+                if !Self::entity_position_is_finite(entity.as_ref()) {
+                    Self::warn_skipping_non_finite_entity(entity.as_ref());
+                    continue;
+                }
+                if seen_entity_ids.insert(entity.id()) {
+                    Self::assert_unique_save_uuid(
+                        &mut seen_entity_uuids,
+                        entity.uuid(),
+                        entity.id(),
+                        pos,
+                    );
+                    entities.push(entity);
+                }
             }
         }
 
@@ -673,6 +693,7 @@ impl ChunkStorage {
 
         let persistent = Self::to_persistent(
             chunk.sections(),
+            chunk.noise_biomes().as_deref(),
             &block_entities,
             &pending_block_entities,
             &entities,
@@ -691,7 +712,6 @@ impl ChunkStorage {
             pos,
             status,
             persistent,
-            handled_runtime_entity_ids,
         })
     }
 
@@ -727,6 +747,7 @@ impl ChunkStorage {
     )]
     fn to_persistent(
         sections: &Sections,
+        noise_biomes: Option<&NoiseBiomeChunk>,
         block_entities: &[SharedBlockEntity],
         pending_block_entities: &[BlockPos],
         entities: &[SharedEntity],
@@ -746,6 +767,11 @@ impl ChunkStorage {
             .sections
             .iter()
             .map(|section| Self::section_to_persistent(section, &mut builder))
+            .collect();
+        let persistent_noise_biomes = noise_biomes
+            .map_or(&[][..], NoiseBiomeChunk::sections)
+            .iter()
+            .map(|biomes| Self::biomes_to_persistent(biomes, &mut builder))
             .collect();
 
         // Serialize block entities
@@ -783,13 +809,13 @@ impl ChunkStorage {
         let persistent_entities = Self::entities_to_persistent(entities);
 
         PersistentChunk {
-            last_modified: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs() as u32),
+            data_version: DATA_VERSION,
+            structure_starts,
             inhabited_time,
             block_states: builder.block_states,
             biomes: builder.biomes,
             sections: persistent_sections,
+            noise_biomes: persistent_noise_biomes,
             block_entities: persistent_block_entities,
             entities: persistent_entities,
             block_ticks,
@@ -797,7 +823,6 @@ impl ChunkStorage {
             heightmaps,
             light,
             postprocessing,
-            structure_starts,
             structure_references,
         }
     }

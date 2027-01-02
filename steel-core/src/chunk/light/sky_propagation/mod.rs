@@ -1,13 +1,17 @@
+use std::array;
+
 use steel_registry::{blocks::block_state_ext::BlockStateExt, vanilla_blocks};
 use steel_utils::{BlockPos, BlockStateId, ChunkPos, Direction, SectionPos};
 
 use super::{
-    CachedLightBlock, LIGHT_BLOCKED, LightAxisDirection, LightCacheLayout, LightDirectionSet,
-    LightLayer, LightLayerEdit, LightQueueFlags, LightSectionEmptinessChange,
-    LightSectionReadCache, LightWorkset, MAX_LIGHT_LEVEL, PackedLightPropagationQueues,
-    PackedLightQueueEntry, PooledPackedLightQueues, get_light_block_into, get_light_opacity,
-    light_occlusion_shape,
+    CHUNK_EDGE, CachedLightBlock, LIGHT_BLOCKED, LightAxisDirection, LightCacheLayout,
+    LightDirectionSet, LightLayer, LightLayerEdit, LightQueueFlags, LightSectionEmptinessChange,
+    LightSectionReadCache, LightWorkset, MAX_LIGHT_LEVEL, NEGATIVE_INFINITY,
+    PackedLightPropagationQueues, PackedLightQueueEntry, PooledPackedLightQueues,
+    get_light_block_into, get_light_opacity, light_occlusion_shape,
 };
+
+type NeighborLowestSkySources = [[i32; CHUNK_EDGE]; LightAxisDirection::HORIZONTAL.len()];
 
 /// Error returned when a sky-light propagation context is built from mismatched caches.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +90,35 @@ pub fn propagate_sky_light_chunk(
             });
         }
 
+        let center = layout.center_chunk();
+        let neighbor_lowest_source_ys: NeighborLowestSkySources = array::from_fn(|index| {
+            let (dx, _, dz) = LightAxisDirection::HORIZONTAL[index].offset();
+            let Some(neighbor) = layout
+                .cached_chunk_by_coords(center.0.x + dx, center.0.y + dz)
+                .and_then(|cached| chunk_cache.chunk(cached))
+            else {
+                return [NEGATIVE_INFINITY; CHUNK_EDGE];
+            };
+
+            let sources = neighbor.sky_light_sources();
+
+            array::from_fn(|along_edge| {
+                let x = match dx {
+                    0 => along_edge,
+                    1 => 0,
+                    _ => CHUNK_EDGE - 1,
+                };
+
+                let z = match dz {
+                    0 => along_edge,
+                    1 => 0,
+                    _ => CHUNK_EDGE - 1,
+                };
+
+                sources.get_lowest_source_y(x, z)
+            })
+        });
+
         chunk_cache.with_section_read_cache(|section_cache| {
             chunk_cache.with_light_edit(LightLayer::Sky, |mut light_edit| {
                 let mut queues = PooledPackedLightQueues::take();
@@ -96,9 +129,10 @@ pub fn propagate_sky_light_chunk(
                         &mut light_edit,
                         &mut queues,
                     )?;
-                    context.reset_center_chunk_sections();
+
                     context.handle_unlit_empty_section_changes(layout.center_chunk());
-                    context.light_chunk(layout.center_chunk(), edge_checks);
+                    context.light_chunk(center, edge_checks, &neighbor_lowest_source_ys);
+
                     if edge_checks == SkyLightChunkEdgeChecks::Required {
                         context.deinit_and_lazy_init_empty_sections(layout.center_chunk(), true);
                     }

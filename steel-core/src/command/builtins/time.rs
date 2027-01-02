@@ -87,7 +87,7 @@ fn add_clock_nodes(
     )
     .then(
         literal("add").then(
-            argument("time", SteelArgumentType::time(i32::MIN))
+            argument("time", SteelArgumentType::unbounded_time())
                 .executes(move |context| add_time(context, selection)),
         ),
     )

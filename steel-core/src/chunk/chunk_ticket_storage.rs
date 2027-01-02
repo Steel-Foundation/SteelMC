@@ -743,7 +743,7 @@ mod tests {
 
     #[test]
     fn a_document_that_is_not_a_ticket_list_fails_to_decode() {
-        // The caller (`World::new_with_config_and_encoding_pool`) turns this into
+        // The caller (`World::new_with_config`) turns this into
         // empty ticket storage rather than failing the world load.
         assert!(toml::from_str::<PersistentChunkTickets>("tickets = 7").is_err());
         assert!(toml::from_str::<PersistentChunkTickets>("not valid toml").is_err());

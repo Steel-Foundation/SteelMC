@@ -528,6 +528,8 @@ pub(crate) fn build() -> TokenStream {
         }
     }
 
+    biomes.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+
     let mut stream = TokenStream::new();
 
     stream.extend(quote! {

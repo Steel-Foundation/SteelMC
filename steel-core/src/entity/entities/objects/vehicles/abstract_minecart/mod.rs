@@ -252,8 +252,20 @@ pub fn move_entity<E: Parts>(
     mover_type: MoverType,
     delta: DVec3,
 ) -> Option<MoveResult> {
+    let old_position = minecart.position();
     let result = entity::move_entity(minecart, mover_type, delta);
     minecart.abstract_minecart().apply_effects_from_blocks();
+    if let Some(world) = minecart.level()
+        && let Some(effect_pos) = minecart.on_pos_legacy()
+    {
+        minecart.update_fall_distance_and_check_fall_damage(
+            minecart.position().y - old_position.y,
+            minecart.on_ground(),
+            world.get_block_state(effect_pos),
+            effect_pos,
+            &world,
+        );
+    }
     result
 }
 
