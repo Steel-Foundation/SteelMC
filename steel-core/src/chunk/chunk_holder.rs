@@ -30,9 +30,7 @@ fn maybe_sleep_for_slow_chunk_gen() {
 
 use crate::chunk::chunk_holder_cache::ChunkHolderCache;
 use crate::chunk::chunk_pyramid::GENERATION_PYRAMID;
-use crate::chunk::chunk_ticket_manager::{
-    ChunkTicketLevel, generation_status, is_entity_ticking, is_full,
-};
+use crate::chunk::chunk_ticket_manager::{ChunkTicketLevel, generation_status, is_full};
 use crate::chunk::full_chunk_readiness::FullPublicationQueue;
 use crate::chunk::light::{LightLayer, LightSectionRange};
 use crate::chunk_saver::ChunkStorage;
@@ -333,9 +331,7 @@ impl ChunkHolder {
             return EntityVisibility::Hidden;
         }
 
-        if is_entity_ticking(self.simulation_level())
-            && self.ticking_readiness_snapshot().is_entity_ticking()
-        {
+        if self.ticking_readiness_snapshot().is_entity_ticking() {
             EntityVisibility::Ticking
         } else {
             EntityVisibility::Tracked
