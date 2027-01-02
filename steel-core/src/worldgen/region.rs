@@ -12,8 +12,8 @@ use small_map::FxSmallMap;
 use smallvec::SmallVec;
 
 use steel_registry::{
-    REGISTRY, block_entity_type::BlockEntityTypeRef, blocks::BlockRef,
-    blocks::block_state_ext::BlockStateExt as _, blocks::properties::Direction,
+    REGISTRY, RegistryExt as _, biome::BiomeRef, block_entity_type::BlockEntityTypeRef,
+    blocks::BlockRef, blocks::block_state_ext::BlockStateExt as _, blocks::properties::Direction,
     blocks::shapes::SupportType, fluid::FluidRef, vanilla_blocks,
 };
 use steel_utils::random::RandomSource;
@@ -497,31 +497,22 @@ impl<'a> WorldGenRegion<'a> {
         })
     }
 
-    /// Gets the biome id at quart coordinates through the region dependency contract.
-    ///
-    /// The vertical quart coordinate is clamped to the chunk's biome section range,
-    /// matching vanilla `ChunkAccess.getNoiseBiome`.
+    /// Returns the biome at a position, clamping Y to the chunk's height.
     ///
     /// # Panics
-    /// Panics if the position's chunk is outside this step's direct dependencies.
+    /// Panics if the position's chunk is outside this step's direct dependencies, or if it
+    /// holds an unregistered biome.
     #[must_use]
-    pub fn noise_biome_id(&self, quart_x: i32, quart_y: i32, quart_z: i32) -> u16 {
-        let chunk_x = quart_x >> 2;
-        let chunk_z = quart_z >> 2;
-        let local_quart_x = (quart_x & 3) as usize;
-        let local_quart_z = (quart_z & 3) as usize;
-
-        self.with_cached_chunk(chunk_x, chunk_z, ChunkStatus::Biomes, |chunk| {
-            let sections = chunk.chunk.sections();
-            let (section_index, local_quart_y) =
-                Self::biome_quart_y_indices(self.min_y(), sections.sections.len(), quart_y);
-            let section = &sections.sections[section_index];
-
-            section
-                .read()
-                .biomes
-                .get(local_quart_x, local_quart_y, local_quart_z)
-        })
+    pub fn biome(&self, pos: BlockPos) -> BiomeRef {
+        let chunk_x = SectionPos::block_to_section_coord(pos.x());
+        let chunk_z = SectionPos::block_to_section_coord(pos.z());
+        let biome_id = self.with_cached_chunk(chunk_x, chunk_z, ChunkStatus::Biomes, |chunk| {
+            chunk.chunk.biome_id(pos)
+        });
+        let Some(biome) = REGISTRY.biomes.by_id(usize::from(biome_id)) else {
+            panic!("biome {biome_id} at {pos:?} is not registered");
+        };
+        biome
     }
 
     /// Sets a block state if the position is inside the step's write radius.
@@ -974,28 +965,6 @@ impl<'a> WorldGenRegion<'a> {
         let dz = abs_diff(center.0.y, chunk_z);
         if dx > dz { dx as usize } else { dz as usize }
     }
-
-    fn biome_quart_y_indices(min_y: i32, section_count: usize, quart_y: i32) -> (usize, usize) {
-        let Some(total_quart_y) = section_count.checked_mul(4) else {
-            panic!("Worldgen chunk section count {section_count} overflows biome quart range");
-        };
-        assert!(
-            total_quart_y > 0,
-            "Worldgen chunk must have at least one biome section"
-        );
-
-        let relative_quart_y = i64::from(quart_y) - i64::from(min_y >> 2);
-        let max_relative_quart_y = total_quart_y - 1;
-        let clamped_relative_quart_y = if relative_quart_y <= 0 {
-            0
-        } else {
-            usize::try_from(relative_quart_y).map_or(max_relative_quart_y, |relative| {
-                relative.min(max_relative_quart_y)
-            })
-        };
-
-        (clamped_relative_quart_y / 4, clamped_relative_quart_y & 3)
-    }
 }
 
 impl<'region, 'world, 'profile> WorldGenBulkSectionAccess<'region, 'world, 'profile> {
@@ -1014,10 +983,6 @@ impl<'region, 'world, 'profile> WorldGenBulkSectionAccess<'region, 'world, 'prof
 
     pub(crate) fn record_ore_candidate_position(&mut self) {
         self.with_ore_profile(OreFeatureStats::record_candidate_position);
-    }
-
-    pub(crate) fn record_ore_unique_position(&mut self) {
-        self.with_ore_profile(OreFeatureStats::record_unique_position);
     }
 
     pub(crate) fn record_ore_write_allowed_position(&mut self) {
@@ -1699,42 +1664,6 @@ mod tests {
         assert_eq!(WorldGenRegion::chessboard_distance(center, 4, -2), 0);
         assert_eq!(WorldGenRegion::chessboard_distance(center, 5, -3), 1);
         assert_eq!(WorldGenRegion::chessboard_distance(center, -4, 6), 8);
-    }
-
-    #[test]
-    fn biome_quart_y_indices_clamp_to_vertical_biome_range() {
-        let min_y = OverworldNoiseSettings::MIN_Y;
-        let section_count = (OverworldNoiseSettings::HEIGHT / 16) as usize;
-        let min_quart_y = OverworldNoiseSettings::MIN_Y >> 2;
-        let max_quart_y = min_quart_y + section_count as i32 * 4 - 1;
-        assert_eq!(
-            WorldGenRegion::biome_quart_y_indices(min_y, section_count, min_quart_y - 1),
-            (0, 0)
-        );
-        assert_eq!(
-            WorldGenRegion::biome_quart_y_indices(min_y, section_count, min_quart_y),
-            (0, 0)
-        );
-        assert_eq!(
-            WorldGenRegion::biome_quart_y_indices(min_y, section_count, min_quart_y + 3),
-            (0, 3)
-        );
-        assert_eq!(
-            WorldGenRegion::biome_quart_y_indices(min_y, section_count, min_quart_y + 4),
-            (1, 0)
-        );
-        assert_eq!(
-            WorldGenRegion::biome_quart_y_indices(min_y, section_count, max_quart_y),
-            (section_count - 1, 3)
-        );
-        assert_eq!(
-            WorldGenRegion::biome_quart_y_indices(min_y, section_count, max_quart_y + 1),
-            (section_count - 1, 3)
-        );
-        assert_eq!(
-            WorldGenRegion::biome_quart_y_indices(min_y, section_count, max_quart_y + 2),
-            (section_count - 1, 3)
-        );
     }
 
     #[test]

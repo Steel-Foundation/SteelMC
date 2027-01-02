@@ -17,23 +17,45 @@ use steel_utils::{BlockStateId, codec::VarInt, mth::ceil_log2, serial::WriteTo};
 
 mod encode;
 
-/// A trait for converting a value to a global ID.
+/// A value whose section palettes can be sent to clients.
 pub trait ToGlobalId {
+    /// Smallest index width a client reads for a palette with several values.
+    const MIN_PALETTE_BITS: u8;
+
     /// Converts the value to a global ID.
     fn to_global_id(&self) -> u32;
+
+    /// Bits per entry of the global palette.
+    fn global_bits() -> u8;
 }
 
 impl ToGlobalId for BlockStateId {
+    const MIN_PALETTE_BITS: u8 = 4;
+
     fn to_global_id(&self) -> u32 {
         u32::from(self.0)
     }
+
+    fn global_bits() -> u8 {
+        block_state_global_bits()
+    }
 }
 
+/// Biome registry IDs.
 impl ToGlobalId for u16 {
+    const MIN_PALETTE_BITS: u8 = 1;
+
     fn to_global_id(&self) -> u32 {
         u32::from(*self)
     }
+
+    fn global_bits() -> u8 {
+        biome_global_bits()
+    }
 }
+
+/// Widest index a client reads through a section palette instead of the global one.
+const MAX_PALETTE_BITS: u8 = 8;
 
 /// 3d array indexed by y,z,x
 type Cube<T, const DIM: usize> = [[[T; DIM]; DIM]; DIM];
@@ -60,6 +82,7 @@ pub struct HeterogeneousPalette<V: Hash + Eq + Copy + Default, const DIM: usize>
     index_by_value: FxHashMap<V, usize>,
     indices: Box<[u64]>,
     bits: u8,
+    min_packet_bits: u8,
     _dim: PhantomData<[(); DIM]>,
 }
 
@@ -249,8 +272,7 @@ pub enum PalettedContainer<V: Hash + Eq + Copy + Default, const DIM: usize> {
 }
 
 enum PaletteMode {
-    Linear,
-    Hash,
+    Section,
     Global,
 }
 
@@ -273,7 +295,6 @@ impl<V: Hash + Eq + Copy + Default + Debug, const DIM: usize> PalettedContainer<
     pub fn from_cube(cube: Box<Cube<V, DIM>>) -> Self {
         let mut palette: Vec<(V, u16)> = Vec::new();
         let mut index_by_value: FxHashMap<V, usize> = FxHashMap::default();
-        let total = Self::VOLUME;
         let flat = cube.as_flattened().as_flattened();
 
         for (start, end, v) in Self::runs(flat) {
@@ -290,42 +311,51 @@ impl<V: Hash + Eq + Copy + Default + Debug, const DIM: usize> PalettedContainer<
             Self::Homogeneous(palette[0].0)
         } else {
             let bits = storage_bits(palette.len());
-            let bits_per_index = usize::from(bits);
-            let per_word = BITS_PER_WORD / bits_per_index;
-            let mut indices = vec![0u64; total.div_ceil(per_word)];
-            let repeating_index = u64::MAX / ((1u64 << bits) - 1);
-
-            for (start, end, value) in Self::runs(flat) {
-                let index = index_by_value[&value] as u64;
-                let offset = start * bits_per_index;
-                if end - start == 1 {
-                    indices[offset / BITS_PER_WORD] |= index << (offset % BITS_PER_WORD);
-                    continue;
-                }
-
-                let pattern = index * repeating_index;
-                let end_offset = end * bits_per_index;
-                let first = offset / BITS_PER_WORD;
-                let last = (end_offset - 1) / BITS_PER_WORD;
-                let first_mask = u64::MAX << (offset % BITS_PER_WORD);
-                let last_mask =
-                    u64::MAX >> ((BITS_PER_WORD - end_offset % BITS_PER_WORD) % BITS_PER_WORD);
-                if first == last {
-                    indices[first] |= pattern & first_mask & last_mask;
-                } else {
-                    indices[first] |= pattern & first_mask;
-                    indices[first + 1..last].fill(pattern);
-                    indices[last] |= pattern & last_mask;
-                }
-            }
+            let indices = Self::pack_runs(flat, bits, |value| index_by_value[&value] as u64);
             Self::Heterogeneous(HeterogeneousPalette {
                 palette,
                 index_by_value,
-                indices: indices.into_boxed_slice(),
+                indices,
                 bits,
+                min_packet_bits: 0,
                 _dim: PhantomData,
             })
         }
+    }
+
+    fn pack_runs(flat: &[V], bits: u8, index_for: impl Fn(V) -> u64) -> Box<[u64]> {
+        let bits_per_index = usize::from(bits);
+        let per_word = BITS_PER_WORD / bits_per_index;
+
+        let mut indices = vec![0u64; flat.len().div_ceil(per_word)];
+        let repeating_index = u64::MAX / ((1u64 << bits) - 1);
+
+        for (start, end, value) in Self::runs(flat) {
+            let index = index_for(value);
+            let offset = start * bits_per_index;
+
+            if end - start == 1 {
+                indices[offset / BITS_PER_WORD] |= index << (offset % BITS_PER_WORD);
+                continue;
+            }
+
+            let pattern = index * repeating_index;
+            let end_offset = end * bits_per_index;
+            let first = offset / BITS_PER_WORD;
+            let last = (end_offset - 1) / BITS_PER_WORD;
+            let first_mask = u64::MAX << (offset % BITS_PER_WORD);
+            let last_mask =
+                u64::MAX >> ((BITS_PER_WORD - end_offset % BITS_PER_WORD) % BITS_PER_WORD);
+            if first == last {
+                indices[first] |= pattern & first_mask & last_mask;
+            } else {
+                indices[first] |= pattern & first_mask;
+                indices[first + 1..last].fill(pattern);
+                indices[last] |= pattern & last_mask;
+            }
+        }
+
+        indices.into_boxed_slice()
     }
 
     fn runs(flat: &[V]) -> impl Iterator<Item = (usize, usize, V)> + '_ {
@@ -416,6 +446,15 @@ impl<V: Hash + Eq + Copy + Default + Debug, const DIM: usize> PalettedContainer<
                 .flatten()
                 .flatten()
                 .any(|value| predicate(*value)),
+        }
+    }
+
+    /// Visits every distinct value once. A [`Self::Building`] container may repeat values.
+    pub fn for_each_in_palette(&self, mut visitor: impl FnMut(V)) {
+        match self {
+            Self::Homogeneous(value) => visitor(*value),
+            Self::Heterogeneous(data) => data.palette.iter().for_each(|(value, _)| visitor(*value)),
+            Self::Building(cube) => cube.iter().flatten().flatten().copied().for_each(visitor),
         }
     }
 
@@ -519,9 +558,11 @@ impl<V: Hash + Eq + Copy + Default + Debug, const DIM: usize> PalettedContainer<
             }
             Self::Heterogeneous(data) => {
                 let original = data.set(x, y, z, value);
-                if data.palette.len() == 1 {
+
+                if data.palette.len() == 1 && data.min_packet_bits == 0 {
                     *self = Self::Homogeneous(data.palette[0].0);
                 }
+
                 original
             }
             Self::Building(cube) => {
@@ -555,7 +596,9 @@ impl<V: Hash + Eq + Copy + Default + Debug, const DIM: usize> PalettedContainer<
                 // writeFixedSizeLongArray(new long[0]) writes nothing
             }
             Self::Heterogeneous(data) => {
-                let (bits, mode) = Self::calculate_strategy(data.palette.len());
+                let entry_bits = ceil_log2(data.palette.len()).max(data.min_packet_bits);
+                let (bits, mode) = Self::calculate_strategy(entry_bits);
+
                 // Packed first, so a broken palette fails before anything is written.
                 let mut buffer = [0; encode::MAX_PACKED_BYTES];
                 let packed = match mode {
@@ -585,7 +628,7 @@ impl<V: Hash + Eq + Copy + Default + Debug, const DIM: usize> PalettedContainer<
                             )?
                         }
                     }
-                    PaletteMode::Linear | PaletteMode::Hash => encode::pack_local(
+                    PaletteMode::Section => encode::pack_local(
                         &data.indices,
                         Self::VOLUME,
                         data.bits,
@@ -600,7 +643,7 @@ impl<V: Hash + Eq + Copy + Default + Debug, const DIM: usize> PalettedContainer<
 
                 // Write Palette
                 match mode {
-                    PaletteMode::Linear | PaletteMode::Hash => {
+                    PaletteMode::Section => {
                         VarInt(data.palette.len() as i32).write(writer)?;
                         for (val, _) in &data.palette {
                             VarInt(val.to_global_id() as i32).write(writer)?;
@@ -622,27 +665,17 @@ impl<V: Hash + Eq + Copy + Default + Debug, const DIM: usize> PalettedContainer<
         Ok(())
     }
 
-    fn calculate_strategy(count: usize) -> (u8, PaletteMode) {
-        if DIM == BlockPalette::SIZE {
-            // Block states
-            match count {
-                0..=1 => unreachable!("Homogeneous handled separately"),
-                2..=16 => (4, PaletteMode::Linear),
-                17..=32 => (5, PaletteMode::Hash),
-                33..=64 => (6, PaletteMode::Hash),
-                65..=128 => (7, PaletteMode::Hash),
-                129..=256 => (8, PaletteMode::Hash),
-                _ => (block_state_global_bits(), PaletteMode::Global),
-            }
+    /// Packet palette kind and width for a container with packed indices.
+    fn calculate_strategy(entry_bits: u8) -> (u8, PaletteMode)
+    where
+        V: ToGlobalId,
+    {
+        let bits = entry_bits.max(V::MIN_PALETTE_BITS);
+
+        if bits <= MAX_PALETTE_BITS {
+            (bits, PaletteMode::Section)
         } else {
-            // Biomes
-            match count {
-                0..=1 => unreachable!("Homogeneous handled separately"),
-                2 => (1, PaletteMode::Linear),
-                3..=4 => (2, PaletteMode::Linear),
-                5..=8 => (3, PaletteMode::Hash),
-                _ => (biome_global_bits(), PaletteMode::Global),
-            }
+            (V::global_bits(), PaletteMode::Global)
         }
     }
 }
@@ -665,8 +698,55 @@ fn biome_global_bits() -> u8 {
 
 /// A palette container for blocks.
 pub type BlockPalette = PalettedContainer<BlockStateId, 16>;
-/// A palette container for biomes.
-pub type BiomePalette = PalettedContainer<u16, 4>;
+/// A palette container for biomes, one per block.
+pub type BiomePalette = PalettedContainer<u16, 16>;
+/// A palette container for the biomes sampled during generation, one per quart.
+pub type NoiseBiomePalette = PalettedContainer<u16, 4>;
+
+/// Assigns local IDs in the order biomes are written during zoom.
+pub(crate) struct BiomePaletteBuilder {
+    palette: Vec<(u16, u16)>,
+    index_by_value: FxHashMap<u16, usize>,
+}
+
+impl BiomePaletteBuilder {
+    pub(crate) fn new(initial_biome: u16) -> Self {
+        Self {
+            palette: vec![(initial_biome, 0)],
+            index_by_value: [(initial_biome, 0)].into_iter().collect(),
+        }
+    }
+
+    pub(crate) fn index_for_blocks(&mut self, biome: u16, count: u16) -> u16 {
+        let index = *self.index_by_value.entry(biome).or_insert_with(|| {
+            let index = self.palette.len();
+            self.palette.push((biome, 0));
+
+            index
+        });
+
+        self.palette[index].1 += count;
+
+        index as u16
+    }
+
+    pub(crate) fn finish(
+        self,
+        cells: &Cube<u16, { BiomePalette::SIZE }>,
+        possible_biomes: usize,
+    ) -> BiomePalette {
+        let bits = storage_bits(self.palette.len());
+
+        BiomePalette::Heterogeneous(HeterogeneousPalette {
+            palette: self.palette,
+            index_by_value: self.index_by_value,
+            indices: BiomePalette::pack_runs(cells.as_flattened().as_flattened(), bits, u64::from),
+            bits,
+            min_packet_bits: ceil_log2(possible_biomes),
+            _dim: PhantomData,
+        })
+    }
+}
 
 impl BlockPalette {
     /// Gets the number of non-empty blocks in the container.
@@ -892,7 +972,7 @@ mod tests {
             .write(&mut written)
             .expect("the retained width should encode");
         assert_eq!(
-            decode_written(&written, BiomePalette::VOLUME, 3),
+            decode_written(&written, BiomePalette::VOLUME, 8),
             expected.iter().copied().map(u32::from).collect::<Vec<_>>()
         );
         assert_mutation(&mut container, &mut expected, point(17), 18);
@@ -1058,8 +1138,8 @@ mod tests {
     #[test]
     fn written_biome_sections_decode_to_their_values_for_every_strategy() {
         init_vanilla_registry();
-        for distinct in [1u16, 2, 3, 4, 5, 8, 9, 64] {
-            let mut cube = Box::new([[[0u16; 4]; 4]; 4]);
+        for distinct in [1u16, 2, 3, 4, 5, 16, 17, 33, 64] {
+            let mut cube = Box::new([[[0u16; 16]; 16]; 16]);
             for (index, value) in cube.iter_mut().flatten().flatten().enumerate() {
                 *value = index as u16 % distinct;
             }
@@ -1069,16 +1149,13 @@ mod tests {
                 .write(&mut written)
                 .expect("a valid container should encode");
 
-            if distinct > 8 {
-                assert_eq!(written[0], biome_global_bits());
-            }
             let expected: Vec<u32> = container
                 .collect_values()
                 .iter()
                 .map(|v| u32::from(*v))
                 .collect();
             assert_eq!(
-                decode_written(&written, BiomePalette::VOLUME, 3),
+                decode_written(&written, BiomePalette::VOLUME, 8),
                 expected,
                 "{distinct} distinct biomes"
             );
@@ -1091,7 +1168,7 @@ mod tests {
     fn write_rejects_global_id_too_wide_for_the_global_palette() {
         init_vanilla_registry();
         let global_bits = biome_global_bits();
-        let mut cube = Box::new([[[0u16; 4]; 4]; 4]);
+        let mut cube = Box::new([[[0u16; 16]; 16]; 16]);
         for (index, value) in cube.iter_mut().flatten().flatten().enumerate() {
             *value = index as u16;
         }

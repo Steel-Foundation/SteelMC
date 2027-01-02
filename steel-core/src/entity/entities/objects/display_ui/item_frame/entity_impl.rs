@@ -16,7 +16,7 @@ use crate::{
     behavior::InteractionResult,
     entity::{
         EntityProps, EntityTable, HangingEntity, ItemFrame, block_attached, damage::DamageSource,
-        prelude::*,
+        entity, prelude::*,
     },
     maps::MapItemSavedData,
     physics::{MoveResult, MoverType},
@@ -29,6 +29,7 @@ impl EntityTable for ItemFrameEntity {
     const ENTITY: EntityProps<Self> = EntityProps {
         spawn_data: |frame| frame.direction().get_3d_data_value(),
         hurt: Self::entity_hurt,
+        kill: Self::entity_kill,
         interact: Self::entity_interact,
         get_pick_result: Self::entity_get_pick_result,
         push_impulse: Self::entity_push_impulse,
@@ -64,6 +65,11 @@ impl ItemFrameEntity {
             return true;
         }
         block_attached::hurt(self, world, source, amount)
+    }
+
+    fn entity_kill(&self, world: &World) {
+        self.remove_framed_map(&self.item());
+        entity::kill(self, world);
     }
 
     fn entity_interact(

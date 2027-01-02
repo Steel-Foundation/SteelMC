@@ -41,7 +41,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use steel_crypto::{key_store::KeyStore, signature::ProfileKeyValidator};
+use steel_crypto::{session::SessionKeyStore, signature::ProfileKeyValidator};
 use steel_protocol::packet_traits::{ClientPacket, EncodedPacket};
 use steel_protocol::packets::game::{
     CCommandSuggestions, CEntityEvent, CLogin, CPlayerInfoUpdate, CRemovePlayerInfo,
@@ -274,7 +274,7 @@ pub async fn test_server_with_worlds_and_config(
         config,
         permissions: permission_groups,
         cancel_token: CancellationToken::new(),
-        key_store: KeyStore::create(),
+        session_keys: SessionKeyStore::create(),
         registry_cache,
         worlds,
         online_players: PlayerMap::new(),
@@ -306,6 +306,7 @@ pub async fn test_server_with_worlds_and_config(
         pending_domain_switches: SyncMutex::new(Vec::new()),
         player_idle_timeout: AtomicI32::new(0),
         access_control: AccessControl::new(),
+        build_commit: "test",
     }))
 }
 
@@ -508,8 +509,8 @@ pub struct Server {
     pub permissions: PermissionManager,
     /// The cancellation token for graceful shutdown.
     pub cancel_token: CancellationToken,
-    /// The key store for the server.
-    pub key_store: KeyStore,
+    /// The key pair for encrypted connections.
+    pub session_keys: SessionKeyStore,
     /// The registry cache for the server.
     pub registry_cache: RegistryCache,
     /// A list of all the worlds on the server.
@@ -571,6 +572,8 @@ pub struct Server {
     pending_domain_switches: SyncMutex<Vec<DomainSwitchRequest>>,
     /// Control the connections of player with a whitelist / ban system.
     pub access_control: AccessControl,
+    /// Short hash of the commit the server binary was built from.
+    pub(crate) build_commit: &'static str,
 }
 
 struct GameTickTaskGuard {
@@ -651,12 +654,15 @@ impl Server {
     }
 
     /// Creates a new server with only Steel's built-in commands.
+    ///
+    /// `build_commit` is the short commit hash `/version` reports.
     pub async fn new(
         chunk_runtime: Arc<Runtime>,
         cancel_token: CancellationToken,
         config: RuntimeConfig,
         worlds_config: WorldsConfig,
         permissions: PermissionManager,
+        build_commit: &'static str,
     ) -> Result<Self, String> {
         Self::new_with_commands(
             chunk_runtime,
@@ -665,6 +671,7 @@ impl Server {
             worlds_config,
             permissions,
             CommandRegistry::new(),
+            build_commit,
         )
         .await
     }
@@ -681,6 +688,7 @@ impl Server {
         worlds_config: WorldsConfig,
         mut permissions: PermissionManager,
         command_registry: CommandRegistry,
+        build_commit: &'static str,
     ) -> Result<Self, String> {
         validate_login_security(
             config.online_mode,
@@ -897,7 +905,7 @@ impl Server {
             config,
             permissions,
             cancel_token,
-            key_store: KeyStore::create(),
+            session_keys: SessionKeyStore::create(),
             worlds,
             online_players: PlayerMap::new(),
             player_admissions: SyncMutex::new(FxHashMap::default()),
@@ -929,6 +937,7 @@ impl Server {
             pending_world_changes: SyncMutex::new(vec![]),
             pending_domain_switches: SyncMutex::new(vec![]),
             access_control,
+            build_commit,
         })
     }
 

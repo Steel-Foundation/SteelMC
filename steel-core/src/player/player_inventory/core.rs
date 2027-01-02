@@ -23,9 +23,9 @@ pub struct PlayerInventory {
     /// Counter incremented on every change.
     pub(super) times_changed: u32,
     /// Per-hand counters bumped when a hand slot is replaced, indexed by `InteractionHand`.
-    pub(super) hand_write_generation: [u32; 2],
+    pub(super) hand_write_generation: [u32; Self::HAND_COUNT],
     /// Hand generations adopted as vanilla `LivingEntity.useItem`, which is compared by identity.
-    pub(super) use_item_generation: [u32; 2],
+    pub(super) use_item_generation: [u32; Self::HAND_COUNT],
 }
 
 impl Default for PlayerInventory {
@@ -62,6 +62,7 @@ impl PlayerInventory {
     pub const SELECTION_SIZE: u8 = 9;
     /// Slot index for offhand.
     pub const SLOT_OFFHAND: usize = 40;
+    const HAND_COUNT: usize = 2;
     /// Hotbar container indices.
     pub const HOTBAR: Range<usize> = 0..9;
     /// Main storage container indices (everything except hotbar, armor, offhand).
@@ -76,8 +77,8 @@ impl PlayerInventory {
             items: array::from_fn(|_| ItemStack::empty()),
             selected: 0,
             times_changed: 0,
-            hand_write_generation: [0; 2],
-            use_item_generation: [0; 2],
+            hand_write_generation: [0; Self::HAND_COUNT],
+            use_item_generation: [0; Self::HAND_COUNT],
         }
     }
 
@@ -91,8 +92,8 @@ impl PlayerInventory {
             }),
             selected: self.selected,
             times_changed: 0,
-            hand_write_generation: [0; 2],
-            use_item_generation: [0; 2],
+            hand_write_generation: [0; Self::HAND_COUNT],
+            use_item_generation: [0; Self::HAND_COUNT],
         }
     }
 

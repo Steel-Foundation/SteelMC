@@ -1,24 +1,48 @@
 use super::*;
 
 #[test]
-fn persisted_light_is_ignored_before_light_status() {
-    let persistent = PersistentLightData {
-        block: vec![PersistentLightSection::Initialized {
-            section_index: 1,
-            data: vec![0xFF; DATA_LAYER_SIZE],
-        }],
-        sky: vec![PersistentLightSection::Initialized {
-            section_index: 1,
-            data: vec![0xFF; DATA_LAYER_SIZE],
-        }],
-    };
+fn initialized_chunk_restores_incoming_light_before_activating_sources() {
+    init_globals();
+    let mut incoming = ChunkLightData::for_valid_world_height(0, 16);
+    let mut block = LightSectionData::homogeneous(0);
+    block.set(4, 5, 0, 7);
+    *incoming
+        .block
+        .section_mut(0)
+        .expect("real section in range") = LightSection::visible(block);
+    *incoming.sky.section_mut(1).expect("top section in range") =
+        LightSection::visible(LightSectionData::homogeneous(14));
 
-    let light = ChunkStorage::persistent_to_light(&persistent, 0, 16, ChunkStatus::InitializeLight);
+    let pos = ChunkPos::new(0, 0);
+    let persistent = ChunkStorage::to_persistent(
+        &single_empty_section(),
+        None,
+        &[],
+        &[],
+        &[],
+        0,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        ChunkStorage::light_to_persistent(&incoming),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        pos,
+    );
+    let loaded = ChunkStorage::persistent_to_chunk(
+        &persistent,
+        pos,
+        ChunkStatus::InitializeLight,
+        0,
+        16,
+        Weak::new(),
+    );
 
-    assert!(matches!(
-        light.block.section(0),
-        Some(LightSection::Missing)
-    ));
+    assert_eq!(loaded.status, ChunkStatus::InitializeLight);
+    let light = loaded.chunk.light.read();
+    assert_eq!(light.block.get_light_value(BlockPos::new(4, 5, 0)), 7);
+    assert_eq!(visible_homogeneous_value(light.sky.section(1)), Some(14));
     assert!(matches!(light.sky.section(0), Some(LightSection::Missing)));
 }
 
@@ -90,6 +114,7 @@ fn persistent_chunk_loads_chunk_owned_light_into_full_chunk() {
     let persistent_light = ChunkStorage::light_to_persistent(&light);
     let persistent = ChunkStorage::to_persistent(
         &single_empty_section(),
+        None,
         &[],
         &[],
         &[],

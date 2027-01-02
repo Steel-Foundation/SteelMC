@@ -253,50 +253,20 @@ fn location_offsets_floor_negative_coordinates_and_check_the_target_chunk_and_he
 }
 
 #[test]
-fn location_biome_fuzzing_reads_neighbor_biome_chunks_without_loading_them_to_full() {
-    use steel_worldgen::biomes::obfuscate_biome_seed;
-
-    use crate::{
-        chunk::chunk_ticket_manager::ticket_level_for_status,
-        worldgen::generator::vanilla::fuzzed_biome_quart_position,
-    };
+fn stored_biomes_are_read_at_biomes_status_without_loading_them_to_full() {
+    use crate::chunk::chunk_ticket_manager::ticket_level_for_status;
 
     init_globals();
-    let fixture = fresh_test_world("location_fuzzed_neighbor");
+    let fixture = fresh_test_world("stored_biomes_status");
     let world = &fixture.world;
-    let origin_chunk = ChunkPos::new(0, 0);
-    let holder = insert_ready_full_chunk(world, origin_chunk);
-    fill_biome(&holder, &vanilla_biomes::PLAINS);
-    let seed = obfuscate_biome_seed(world.seed());
-    let pos = (0..16)
-        .flat_map(|x| (0..16).map(move |z| BlockPos::new(x, 70, z)))
-        .find(|pos| {
-            let quart = fuzzed_biome_quart_position(seed, *pos);
-            ChunkPos::new(quart.x >> 2, quart.z >> 2) != origin_chunk
-        })
-        .expect("fuzzed sample crosses chunk boundary");
-    let quart = fuzzed_biome_quart_position(seed, pos);
-    let neighbor_pos = ChunkPos::new(quart.x >> 2, quart.z >> 2);
-    let neighbor = insert_ready_full_chunk(world, neighbor_pos);
-    fill_biome(&neighbor, &vanilla_biomes::BAMBOO_JUNGLE);
+    let pos = BlockPos::new(0, 70, 0);
+    let chunk_pos = ChunkPos::from_block_pos(pos);
+    let holder = insert_ready_full_chunk(world, chunk_pos);
+    fill_biome(&holder, &vanilla_biomes::BAMBOO_JUNGLE);
     let level = ticket_level_for_status(ChunkStatus::Biomes);
-    neighbor.swap_load_level(level);
-    neighbor.update_highest_allowed_status(Some(level));
-    assert!(!world.chunk_map.has_chunk(neighbor_pos));
-    for resumable in [false, true] {
-        let origin = DVec3::new(f64::from(pos.x()), f64::from(pos.y()), f64::from(pos.z()));
-        assert_eq!(
-            evaluate(
-                &fixtures::LOCATION_BIOME,
-                Some(world),
-                Some(origin),
-                resumable
-            )
-            .0
-            .expect("stored neighboring biome")
-            .len(),
-            1
-        );
-        assert!(!world.chunk_map.has_chunk(neighbor_pos));
-    }
+    holder.swap_load_level(level);
+    holder.update_highest_allowed_status(Some(level));
+    assert!(!world.chunk_map.has_chunk(chunk_pos));
+    assert_eq!(world.biome_at(pos), Some(&*vanilla_biomes::BAMBOO_JUNGLE));
+    assert!(!world.chunk_map.has_chunk(chunk_pos));
 }

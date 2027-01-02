@@ -508,7 +508,7 @@ mod tests {
             .set_value(&BlockStateProperties::WATERLOGGED, true);
         assert_eq!(
             wet_grate.get_fluid_state(),
-            FluidState::new(&vanilla_fluids::WATER, 8, true)
+            FluidState::source(&vanilla_fluids::WATER)
         );
 
         let source_water = vanilla_blocks::WATER.default_state();
@@ -520,13 +520,13 @@ mod tests {
             source_water
                 .set_value(&BlockStateProperties::LEVEL, 1)
                 .get_fluid_state(),
-            FluidState::flowing(&vanilla_fluids::FLOWING_WATER, 7, false)
+            FluidState::flowing(&vanilla_fluids::WATER, 7)
         );
         assert_eq!(
             source_water
                 .set_value(&BlockStateProperties::LEVEL, 8)
                 .get_fluid_state(),
-            FluidState::flowing(&vanilla_fluids::FLOWING_WATER, 8, true)
+            FluidState::flowing(&vanilla_fluids::WATER, 8)
         );
     }
 
