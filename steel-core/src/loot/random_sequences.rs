@@ -19,10 +19,7 @@ use steel_utils::{
     saved_data::names as saved_data_names,
 };
 
-use super::{
-    LootLifecycle, OperationResult,
-    random_stream::{RandomRequest, RandomStream},
-};
+use super::{OperationResult, random_stream::RandomStream};
 use crate::server::worlds::WorldMap;
 
 #[derive(Deserialize, Serialize)]
@@ -52,7 +49,6 @@ impl Default for PersistentRandomSequences {
 
 /// Saved vanilla Xoroshiro streams for one domain, using its default world's seed.
 pub(crate) struct RandomSequences {
-    pub(super) lifecycle: Arc<LootLifecycle>,
     seed: i64,
     salt: i32,
     include_world_seed: bool,
@@ -86,7 +82,6 @@ impl RandomSequences {
             );
         }
         Ok(Self {
-            lifecycle: Arc::new(LootLifecycle::default()),
             seed,
             salt: persistent.salt,
             include_world_seed: persistent.include_world_seed,
@@ -136,16 +131,12 @@ impl RandomSequences {
         )
     }
 
-    pub(super) fn request(&self, key: &Identifier) -> RandomRequest {
-        self.sequence(key).request()
-    }
-
     pub(crate) fn with_random<T>(
         &self,
         key: &Identifier,
         use_random: impl FnOnce(&mut RandomSource) -> OperationResult<T>,
     ) -> OperationResult<T> {
-        self.sequence(key).try_with_random(use_random)
+        self.sequence(key).with_random(use_random)
     }
 
     fn pending_save(&self) -> io::Result<Option<(u64, PersistentRandomSequences)>> {
@@ -206,7 +197,6 @@ impl DomainRandomSequences {
             let sequences = Arc::new(RandomSequences::from_persistent(seed, persistent)?);
             for world in worlds.values().filter(|world| world.domain() == domain) {
                 *world.random_sequences.write() = Some(Arc::clone(&sequences));
-                *world.loot_lifecycle.write() = Arc::clone(&sequences.lifecycle);
             }
             domains.insert(domain.to_owned(), sequences);
         }
@@ -220,7 +210,6 @@ impl DomainRandomSequences {
         let _save_guard = self.save_lock.lock().await;
         let mut saved = 0;
         for (domain, sequences) in &self.domains {
-            let _barrier = sequences.lifecycle.save_barrier().await;
             let Some((revision, persistent)) = sequences.pending_save()? else {
                 continue;
             };

@@ -17,10 +17,7 @@
         "minecraft:command.trigger"
       ]
     },
-    "moderators": {
-      "allow": [],
-      "inherits": "all"
-    },
+    "moderators": {"allow": [], "inherits": "all"},
     "gamemasters": {
       "allow": [
         "minecraft:command.advancement",

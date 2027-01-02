@@ -86,8 +86,8 @@ const SAMPLE_OFFSET_Y: i32 = 1;
 const SAMPLE_OFFSET_Z: i32 = -5;
 
 const LAVA_LEVEL: i32 = -54;
-/// Sentinel for "no fluid" — well below any real Y coordinate.
-const WAY_BELOW_MIN_Y: i32 = -32512;
+/// Sentinel well below any real Y coordinate.
+pub const WAY_BELOW_MIN_Y: i32 = -32512;
 const FLOWING_UPDATE_SIMILARITY: f64 = 1.0 - ((12 * 12 - 10 * 10) as f64) / 25.0;
 
 /// Chunk offsets (in chunks, ×16 for blocks) used when sampling

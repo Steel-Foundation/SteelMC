@@ -92,3 +92,4 @@ fmt = ["dep:prettyplease", "dep:syn"]
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 tokio = { workspace = true, features = ["fs"] }
+zstd.workspace = true

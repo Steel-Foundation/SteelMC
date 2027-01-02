@@ -8,15 +8,21 @@ use serde::{Deserialize, Serialize};
 use wincode::{SchemaRead, SchemaWrite};
 
 use steel_registry::{
-    DyeColor, data_components::vanilla_components::MapId, vanilla_map_decoration_types,
+    DyeColor, REGISTRY, RegistryExt, data_components::vanilla_components::MapId,
+    map_decoration_type::MapDecorationTypeRef, vanilla_map_decoration_types,
 };
 use steel_utils::{
     BlockPos, Identifier,
     locks::{AsyncMutex, SyncMutex, SyncRwLock},
     saved_data::{SavedDataManager, names},
 };
+use steel_worldgen::structure::start::ExplorationClaimId;
 
-use super::{MAP_SIZE, MapBanner, MapFrame, MapItemSavedData};
+use super::{
+    ExplorationSearch, MAP_SIZE, MapBanner, MapFrame, MapItemSavedData,
+    data::MapColors,
+    exploration::{Exploration, ExplorationTarget},
+};
 use crate::server::{jobs::ServerJobQueue, worlds::WorldMap};
 
 const INITIAL_LAST_MAP_ID: i32 = -1;
@@ -48,6 +54,51 @@ struct PersistentMap {
     colors: Vec<u8>,
     banners: Vec<PersistentBanner>,
     frames: Vec<PersistentFrame>,
+    exploration: Option<PersistentExploration>,
+}
+
+#[derive(SchemaRead, SchemaWrite)]
+enum PersistentExploration {
+    Searching {
+        destinations: Vec<Identifier>,
+        origin: PersistentBlockPos,
+        radius: i32,
+        claim: Option<ExplorationClaimId>,
+        decoration: Identifier,
+    },
+    Found {
+        target: PersistentBlockPos,
+        decoration: Identifier,
+    },
+    NotFound,
+    Drawing {
+        target: PersistentBlockPos,
+        origin: PersistentBlockPos,
+        decoration: Identifier,
+    },
+}
+
+#[derive(SchemaRead, SchemaWrite)]
+struct PersistentBlockPos {
+    x: i32,
+    y: i32,
+    z: i32,
+}
+
+impl From<BlockPos> for PersistentBlockPos {
+    fn from(pos: BlockPos) -> Self {
+        Self {
+            x: pos.x(),
+            y: pos.y(),
+            z: pos.z(),
+        }
+    }
+}
+
+impl From<PersistentBlockPos> for BlockPos {
+    fn from(pos: PersistentBlockPos) -> Self {
+        Self::new(pos.x, pos.y, pos.z)
+    }
 }
 
 #[derive(SchemaRead, SchemaWrite)]
@@ -62,6 +113,91 @@ struct PersistentFrame {
     pos: [i32; 3],
     rotation: i32,
     entity_id: i32,
+}
+
+impl PersistentExploration {
+    fn capture(exploration: &Exploration) -> Self {
+        match exploration {
+            Exploration::Searching(search, claim) => Self::Searching {
+                destinations: search
+                    .destinations
+                    .iter()
+                    .map(|structure| structure.key.clone())
+                    .collect(),
+                origin: search.origin.into(),
+                radius: search.radius,
+                claim: *claim,
+                decoration: search.decoration.key.clone(),
+            },
+            Exploration::Found { target, decoration } => Self::Found {
+                target: (*target).into(),
+                decoration: decoration.key.clone(),
+            },
+            Exploration::NotFound => Self::NotFound,
+            Exploration::Drawing(target) => Self::Drawing {
+                target: target.pos.into(),
+                origin: target.origin.into(),
+                decoration: target.decoration.key.clone(),
+            },
+        }
+    }
+
+    fn restore(self) -> io::Result<Exploration> {
+        Ok(match self {
+            Self::Searching {
+                destinations,
+                origin,
+                radius,
+                claim,
+                decoration,
+            } => Exploration::Searching(
+                ExplorationSearch {
+                    destinations: destinations
+                        .iter()
+                        .map(|key| {
+                            REGISTRY
+                                .structures
+                                .by_key(key)
+                                .ok_or_else(|| Self::unregistered("structure", key))
+                        })
+                        .collect::<io::Result<_>>()?,
+                    origin: origin.into(),
+                    radius,
+                    skip_known_structures: claim.is_some(),
+                    decoration: Self::decoration(&decoration)?,
+                },
+                claim,
+            ),
+            Self::Found { target, decoration } => Exploration::Found {
+                target: target.into(),
+                decoration: Self::decoration(&decoration)?,
+            },
+            Self::NotFound => Exploration::NotFound,
+            Self::Drawing {
+                target,
+                origin,
+                decoration,
+            } => Exploration::Drawing(ExplorationTarget {
+                pos: target.into(),
+                origin: origin.into(),
+                decoration: Self::decoration(&decoration)?,
+            }),
+        })
+    }
+
+    fn decoration(key: &Identifier) -> io::Result<MapDecorationTypeRef> {
+        REGISTRY
+            .map_decoration_types
+            .by_key(key)
+            .ok_or_else(|| Self::unregistered("map decoration", key))
+    }
+
+    fn unregistered(kind: &str, key: &Identifier) -> io::Error {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("exploration map refers to unregistered {kind} {key}"),
+        )
+    }
 }
 
 impl PersistentMap {
@@ -99,9 +235,17 @@ impl PersistentMap {
             tracking_position: data.tracking_position,
             unlimited_tracking: data.unlimited_tracking,
             locked: data.locked,
-            colors: data.colors.to_vec(),
+            colors: if matches!(data.exploration, Some(Exploration::NotFound)) {
+                Vec::new()
+            } else {
+                data.colors().to_vec()
+            },
             banners,
             frames,
+            exploration: data
+                .exploration
+                .as_ref()
+                .map(PersistentExploration::capture),
         })
     }
 
@@ -117,8 +261,26 @@ impl PersistentMap {
         data.center_x = self.center_x;
         data.center_z = self.center_z;
         data.locked = self.locked;
-        if self.colors.len() == MAP_SIZE * MAP_SIZE {
-            data.colors.copy_from_slice(&self.colors);
+
+        let failed = matches!(self.exploration, Some(PersistentExploration::NotFound));
+        let had_failed_pixels = failed && !self.colors.is_empty();
+
+        if !failed || had_failed_pixels {
+            let colors =
+                Box::<MapColors>::try_from(self.colors.into_boxed_slice()).map_err(|colors| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "map color buffer has {} bytes, expected {}",
+                            colors.len(),
+                            MAP_SIZE * MAP_SIZE
+                        ),
+                    )
+                })?;
+
+            if !failed {
+                data.colors = Some(colors);
+            }
         }
         for banner in self.banners {
             let banner = MapBanner {
@@ -158,8 +320,18 @@ impl PersistentMap {
             );
             data.frames.insert(frame.pos.0.to_array(), frame);
         }
+
+        data.exploration = self
+            .exploration
+            .map(PersistentExploration::restore)
+            .transpose()?;
         data.revision = 0;
         data.saved_revision = 0;
+
+        if had_failed_pixels {
+            data.mark_dirty();
+        }
+
         Ok(data)
     }
 }
@@ -275,6 +447,22 @@ impl MapStorage {
         Ok(saved_count)
     }
 
+    fn resume_explorations(&self, worlds: &WorldMap) {
+        let maps = self
+            .state
+            .lock()
+            .maps
+            .values()
+            .map(Arc::clone)
+            .collect::<Vec<_>>();
+        for map in maps {
+            let dimension = map.lock().dimension.clone();
+            if let Some(world) = worlds.get(&dimension) {
+                MapItemSavedData::resume_exploration(&map, world);
+            }
+        }
+    }
+
     pub(crate) fn get(&self, id: MapId) -> Option<Arc<SyncMutex<MapItemSavedData>>> {
         self.state.lock().maps.get(&id.id()).map(Arc::clone)
     }
@@ -311,9 +499,11 @@ impl DomainMaps {
         Ok(Self { domains })
     }
 
-    pub(crate) fn bind_jobs(&self, jobs: &Arc<ServerJobQueue>) {
+    /// Connects the maps to the job queue and restarts unfinished exploration searches.
+    pub(crate) fn bind_jobs(&self, worlds: &WorldMap, jobs: &Arc<ServerJobQueue>) {
         for storage in self.domains.values() {
             *storage.jobs.write() = Arc::downgrade(jobs);
+            storage.resume_explorations(worlds);
         }
     }
 
@@ -323,8 +513,6 @@ impl DomainMaps {
             let world = worlds
                 .default_world(domain)
                 .ok_or_else(|| io::Error::other(format!("domain {domain} has no default world")))?;
-            let lifecycle = Arc::clone(&world.loot_lifecycle.read());
-            let _barrier = lifecycle.save_barrier().await;
             saved_count += storage.save(&world.saved_data).await?;
         }
         Ok(saved_count)

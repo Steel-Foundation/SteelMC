@@ -1,8 +1,8 @@
 use super::{
-    ChunkLightData, ChunkLightLayerStorage, ChunkStatus, ChunkStorage, DATA_LAYER_SIZE,
-    LightSection, LightSectionData, PersistentLightData, PersistentLightSection,
-    homogeneous_packed_light_value,
+    ChunkLightData, ChunkLightLayerStorage, ChunkStatus, ChunkStorage, LightSection,
+    LightSectionData, PersistentLightData, PersistentLightSection, homogeneous_packed_light_value,
 };
+use crate::chunk::light::MAX_LIGHT_LEVEL;
 
 impl ChunkStorage {
     /// Converts chunk-owned light data to persistent format.
@@ -21,7 +21,7 @@ impl ChunkStorage {
             .iter()
             .enumerate()
             .filter_map(|(index, section)| {
-                let Ok(section_index) = u32::try_from(index) else {
+                let Ok(section_index) = u16::try_from(index) else {
                     tracing::warn!(
                         index,
                         "Light section index does not fit in persistent format"
@@ -31,26 +31,51 @@ impl ChunkStorage {
 
                 match section {
                     LightSection::Missing => None,
-                    LightSection::Visible(data) => {
-                        if data.is_all_zero() {
-                            Some(PersistentLightSection::Uninitialized { section_index })
-                        } else {
-                            Some(PersistentLightSection::Initialized {
+                    LightSection::Visible(data) => match data {
+                        LightSectionData::Homogeneous(value) => {
+                            Some(PersistentLightSection::VisibleHomogeneous {
                                 section_index,
-                                data: data.to_bytes().as_ref().to_vec(),
+                                value: *value & MAX_LIGHT_LEVEL,
                             })
                         }
-                    }
-                    LightSection::Internal(data) => {
-                        if data.is_all_zero() {
-                            None
-                        } else {
-                            Some(PersistentLightSection::Internal {
+                        LightSectionData::Packed(bytes) => {
+                            if let Some(value) = homogeneous_packed_light_value(bytes) {
+                                Some(PersistentLightSection::VisibleHomogeneous {
+                                    section_index,
+                                    value,
+                                })
+                            } else {
+                                Some(PersistentLightSection::VisiblePacked {
+                                    section_index,
+                                    data: Box::new(**bytes),
+                                })
+                            }
+                        }
+                    },
+                    LightSection::Internal(data) => match data {
+                        LightSectionData::Homogeneous(0) => None,
+                        LightSectionData::Homogeneous(value) => {
+                            Some(PersistentLightSection::InternalHomogeneous {
                                 section_index,
-                                data: data.to_bytes().as_ref().to_vec(),
+                                value: *value & MAX_LIGHT_LEVEL,
                             })
                         }
-                    }
+                        LightSectionData::Packed(bytes) => {
+                            if let Some(value) = homogeneous_packed_light_value(bytes) {
+                                (value != 0).then_some(
+                                    PersistentLightSection::InternalHomogeneous {
+                                        section_index,
+                                        value,
+                                    },
+                                )
+                            } else {
+                                Some(PersistentLightSection::InternalPacked {
+                                    section_index,
+                                    data: Box::new(**bytes),
+                                })
+                            }
+                        }
+                    },
                 }
             })
             .collect()
@@ -63,15 +88,15 @@ impl ChunkStorage {
         status: ChunkStatus,
     ) -> ChunkLightData {
         let mut light = ChunkLightData::for_valid_world_height(min_y, height);
-        if status < ChunkStatus::Light {
-            return light;
-        }
-
         Self::apply_persistent_light_layer(&mut light.block, &persistent.block, "block");
         Self::apply_persistent_light_layer(&mut light.sky, &persistent.sky, "sky");
-        light
-            .sky
-            .fill_loaded_missing_sky_sections_below_data_with_zero();
+
+        if status >= ChunkStatus::Light {
+            light
+                .sky
+                .fill_loaded_missing_sky_sections_below_data_with_zero();
+        }
+
         light
     }
 
@@ -81,14 +106,7 @@ impl ChunkStorage {
         layer_name: &str,
     ) {
         for section in persistent {
-            let Ok(section_index) = usize::try_from(section.section_index()) else {
-                tracing::warn!(
-                    layer = layer_name,
-                    section_index = section.section_index(),
-                    "Persisted light section index does not fit this platform"
-                );
-                continue;
-            };
+            let section_index = usize::from(section.section_index());
 
             let Some(target) = layer.sections_mut().get_mut(section_index) else {
                 tracing::warn!(
@@ -99,7 +117,7 @@ impl ChunkStorage {
                 continue;
             };
 
-            let Some(restored) = Self::persistent_to_light_section(section, layer_name) else {
+            let Some(restored) = Self::persistent_to_light_section(section) else {
                 continue;
             };
             *target = restored;
@@ -108,23 +126,20 @@ impl ChunkStorage {
 
     pub(super) fn persistent_to_light_section(
         persistent: &PersistentLightSection,
-        layer_name: &str,
     ) -> Option<LightSection> {
         match persistent {
-            PersistentLightSection::Uninitialized { .. } => {
-                Some(LightSection::visible(LightSectionData::homogeneous(0)))
+            PersistentLightSection::VisibleHomogeneous { value, .. } => {
+                Some(LightSection::visible(LightSectionData::homogeneous(*value)))
             }
-            PersistentLightSection::Initialized {
-                section_index,
-                data,
-            } => Self::persistent_light_bytes_to_data(data, *section_index, layer_name)
-                .map(LightSection::visible),
-            PersistentLightSection::Internal {
-                section_index,
-                data,
-            } => {
-                let restored =
-                    Self::persistent_light_bytes_to_data(data, *section_index, layer_name)?;
+            PersistentLightSection::VisiblePacked { data, .. } => Some(LightSection::visible(
+                Self::persistent_light_bytes_to_data(data),
+            )),
+            PersistentLightSection::InternalHomogeneous { value, .. } => {
+                let value = *value & MAX_LIGHT_LEVEL;
+                (value != 0).then(|| LightSection::internal(LightSectionData::homogeneous(value)))
+            }
+            PersistentLightSection::InternalPacked { data, .. } => {
+                let restored = Self::persistent_light_bytes_to_data(data);
                 if restored.is_all_zero() {
                     None
                 } else {
@@ -135,28 +150,12 @@ impl ChunkStorage {
     }
 
     pub(super) fn persistent_light_bytes_to_data(
-        data: &[u8],
-        section_index: u32,
-        layer_name: &str,
-    ) -> Option<LightSectionData> {
-        let actual = data.len();
-        let bytes = Box::<[u8]>::from(data);
-        let result: Result<Box<[u8; DATA_LAYER_SIZE]>, Box<[u8]>> = bytes.try_into();
-        let Ok(bytes) = result else {
-            tracing::warn!(
-                layer = layer_name,
-                section_index,
-                actual,
-                expected = DATA_LAYER_SIZE,
-                "Skipping persisted light section with invalid byte length"
-            );
-            return None;
-        };
-
-        if let Some(value) = homogeneous_packed_light_value(&bytes) {
-            Some(LightSectionData::homogeneous(value))
+        bytes: &[u8; super::DATA_LAYER_SIZE],
+    ) -> LightSectionData {
+        if let Some(value) = homogeneous_packed_light_value(bytes) {
+            LightSectionData::homogeneous(value)
         } else {
-            Some(LightSectionData::Packed(bytes))
+            LightSectionData::Packed(Box::new(*bytes))
         }
     }
 }

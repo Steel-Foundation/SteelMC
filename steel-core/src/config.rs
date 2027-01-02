@@ -38,6 +38,9 @@ pub const DEFAULT_SPAM_THRESHOLD_SECONDS: i32 = 10;
 /// Default cap on queued neighbor-update tasks in one chained run.
 pub const DEFAULT_MAX_CHAINED_NEIGHBOR_UPDATES: i32 = 1_000_000;
 
+/// Default horizontal spawn protection radius in blocks
+pub const DEFAULT_SPAWN_PROTECTION_RADIUS: i32 = 16;
+
 /// Validates the login settings that establish a player's authenticated identity.
 ///
 /// # Errors
@@ -180,6 +183,8 @@ pub struct RuntimeConfig {
     pub view_distance: u8,
     /// The simulation distance of the server.
     pub simulation_distance: u8,
+    /// Horizontal spawn protection radius in blocks. Nonpositive values disable it.
+    pub spawn_protection_radius: i32,
     /// Maximum queued neighbor-update tasks in one chained run; negative means unlimited.
     pub max_chained_neighbor_updates: i32,
     /// Whether the server is in online mode.
@@ -228,6 +233,7 @@ impl Default for RuntimeConfig {
             max_players: 20,
             view_distance: 10,
             simulation_distance: 10,
+            spawn_protection_radius: DEFAULT_SPAWN_PROTECTION_RADIUS,
             max_chained_neighbor_updates: DEFAULT_MAX_CHAINED_NEIGHBOR_UPDATES,
             online_mode: true,
             auth_server: None,

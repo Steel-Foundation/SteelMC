@@ -157,11 +157,12 @@ pub enum DensityFunctionData {
         thresholds: Vec<f64>,
         functions: Vec<DensityFunctionJson>,
     },
-    #[serde(rename = "minecraft:interpolated")]
-    Interpolated {
+    #[serde(rename = "minecraft:upscale")]
+    Upscale {
         input: Box<DensityFunctionJson>,
-        cell_size_xz: i32,
-        cell_size_y: i32,
+        x: UpscaleAxisJson,
+        y: UpscaleAxisJson,
+        z: UpscaleAxisJson,
     },
     #[serde(rename = "minecraft:flat_cache")]
     FlatCache { argument: Box<DensityFunctionJson> },
@@ -215,6 +216,25 @@ pub enum DensityFunctionData {
         cell_height: i32,
     },
 }
+
+/// Per-axis sampling grid of a `minecraft:upscale` density function.
+#[derive(Debug, Clone, Deserialize)]
+pub struct UpscaleAxisJson {
+    #[expect(dead_code, reason = "deserializing it rejects unsupported modes")]
+    mode: UpscaleMode,
+    cell_size: i32,
+}
+
+/// Reconstruction filter of a `minecraft:upscale` axis.
+///
+/// Only the filter used by vanilla's own datapack is transpiled; any other mode
+/// fails the build instead of generating diverging terrain.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum UpscaleMode {
+    InterpolateLinear,
+}
+
 /// Parsed spline from datapack JSON.
 ///
 /// In the datapack format, a spline value can be:
@@ -285,7 +305,6 @@ struct NoiseSettingsJson {
     #[serde(default)]
     legacy_random_source: bool,
     disable_mob_generation: bool,
-    default_block: String,
     default_fluid: String,
     noise: NoiseConfigJson,
     noise_router: NoiseRouterJson,
@@ -658,11 +677,7 @@ fn json_data_to_df(data: &DensityFunctionData) -> DensityFunction {
             functions,
         } => json_interval_select(input, thresholds, functions),
 
-        DensityFunctionData::Interpolated {
-            input,
-            cell_size_xz,
-            cell_size_y,
-        } => json_marker(MarkerType::Interpolated, input, *cell_size_xz, *cell_size_y),
+        DensityFunctionData::Upscale { input, x, y, z } => json_upscale(input, x, y, z),
         DensityFunctionData::FlatCache { argument } => {
             json_marker(MarkerType::FlatCache, argument, 0, 0)
         }
@@ -801,6 +816,19 @@ fn json_marker(
     })
 }
 
+fn json_upscale(
+    input: &DensityFunctionJson,
+    x: &UpscaleAxisJson,
+    y: &UpscaleAxisJson,
+    z: &UpscaleAxisJson,
+) -> DensityFunction {
+    assert_eq!(
+        x.cell_size, z.cell_size,
+        "minecraft:upscale with different x and z cell sizes is not supported"
+    );
+    json_marker(MarkerType::Upscale, input, x.cell_size, y.cell_size)
+}
+
 fn json_interval_select(
     input: &DensityFunctionJson,
     thresholds: &[f64],
@@ -924,53 +952,52 @@ fn router_to_entries(
     entries
 }
 
-/// Find the `cell_size_xz`/`cell_size_y` of the first `minecraft:interpolated`
+/// Find the `cell_size_xz`/`cell_size_y` of the first `minecraft:upscale`
 /// marker reachable from `df` (through `Reference`s via `registry`).
 ///
 /// The interpolation cell size is no longer a fixed per-dimension setting —
-/// it's declared per-node — but in practice every reachable `Interpolated`
+/// it's declared per-node — but in practice every reachable `Upscale`
 /// node within one dimension's router uses the same size.
-fn find_interpolated_cell_size(
+fn find_upscale_cell_size(
     df: &DensityFunction,
     registry: &BTreeMap<String, DensityFunction>,
 ) -> Option<(i32, i32)> {
     match df {
         DensityFunction::Marker(m) => {
-            if m.kind == MarkerType::Interpolated {
+            if m.kind == MarkerType::Upscale {
                 Some((m.cell_size_xz, m.cell_size_y))
             } else {
-                find_interpolated_cell_size(&m.wrapped, registry)
+                find_upscale_cell_size(&m.wrapped, registry)
             }
         }
         DensityFunction::Reference(r) => registry
             .get(&r.id)
-            .and_then(|target| find_interpolated_cell_size(target, registry)),
-        DensityFunction::TwoArgumentSimple(t) => {
-            find_interpolated_cell_size(&t.argument1, registry)
-                .or_else(|| find_interpolated_cell_size(&t.argument2, registry))
-        }
-        DensityFunction::Lerp(l) => find_interpolated_cell_size(&l.alpha, registry)
-            .or_else(|| find_interpolated_cell_size(&l.first, registry))
-            .or_else(|| find_interpolated_cell_size(&l.second, registry)),
-        DensityFunction::Mapped(m) => find_interpolated_cell_size(&m.input, registry),
-        DensityFunction::Clamp(c) => find_interpolated_cell_size(&c.input, registry),
-        DensityFunction::Slice(s) => find_interpolated_cell_size(&s.input, registry),
-        DensityFunction::BlendDensity(bd) => find_interpolated_cell_size(&bd.input, registry),
-        DensityFunction::WeirdScaledSampler(ws) => find_interpolated_cell_size(&ws.input, registry),
-        DensityFunction::RangeChoice(rc) => find_interpolated_cell_size(&rc.input, registry)
-            .or_else(|| find_interpolated_cell_size(&rc.when_in_range, registry))
-            .or_else(|| find_interpolated_cell_size(&rc.when_out_of_range, registry)),
-        DensityFunction::IntervalSelect(i) => find_interpolated_cell_size(&i.input, registry)
-            .or_else(|| {
+            .and_then(|target| find_upscale_cell_size(target, registry)),
+        DensityFunction::TwoArgumentSimple(t) => find_upscale_cell_size(&t.argument1, registry)
+            .or_else(|| find_upscale_cell_size(&t.argument2, registry)),
+        DensityFunction::Lerp(l) => find_upscale_cell_size(&l.alpha, registry)
+            .or_else(|| find_upscale_cell_size(&l.first, registry))
+            .or_else(|| find_upscale_cell_size(&l.second, registry)),
+        DensityFunction::Mapped(m) => find_upscale_cell_size(&m.input, registry),
+        DensityFunction::Clamp(c) => find_upscale_cell_size(&c.input, registry),
+        DensityFunction::Slice(s) => find_upscale_cell_size(&s.input, registry),
+        DensityFunction::BlendDensity(bd) => find_upscale_cell_size(&bd.input, registry),
+        DensityFunction::WeirdScaledSampler(ws) => find_upscale_cell_size(&ws.input, registry),
+        DensityFunction::RangeChoice(rc) => find_upscale_cell_size(&rc.input, registry)
+            .or_else(|| find_upscale_cell_size(&rc.when_in_range, registry))
+            .or_else(|| find_upscale_cell_size(&rc.when_out_of_range, registry)),
+        DensityFunction::IntervalSelect(i) => {
+            find_upscale_cell_size(&i.input, registry).or_else(|| {
                 i.functions
                     .iter()
-                    .find_map(|f| find_interpolated_cell_size(f, registry))
-            }),
-        DensityFunction::ShiftedNoise(sn) => find_interpolated_cell_size(&sn.shift_x, registry)
-            .or_else(|| find_interpolated_cell_size(&sn.shift_y, registry))
-            .or_else(|| find_interpolated_cell_size(&sn.shift_z, registry)),
-        DensityFunction::FindTopSurface(fts) => find_interpolated_cell_size(&fts.density, registry)
-            .or_else(|| find_interpolated_cell_size(&fts.upper_bound, registry)),
+                    .find_map(|f| find_upscale_cell_size(f, registry))
+            })
+        }
+        DensityFunction::ShiftedNoise(sn) => find_upscale_cell_size(&sn.shift_x, registry)
+            .or_else(|| find_upscale_cell_size(&sn.shift_y, registry))
+            .or_else(|| find_upscale_cell_size(&sn.shift_z, registry)),
+        DensityFunction::FindTopSurface(fts) => find_upscale_cell_size(&fts.density, registry)
+            .or_else(|| find_upscale_cell_size(&fts.upper_bound, registry)),
         _ => None,
     }
 }
@@ -989,7 +1016,7 @@ fn transpile_dimension(
 
     let (cell_width, cell_height) = router_entries
         .values()
-        .find_map(|df| find_interpolated_cell_size(df, registry))
+        .find_map(|df| find_upscale_cell_size(df, registry))
         .unwrap_or((4, 8));
     let input = TranspilerInput {
         registry: registry.clone(),
@@ -1138,7 +1165,7 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
     router_entries.extend(material_ore_router_entries(material_rule.as_ref()));
     let (cell_width, cell_height) = router_entries
         .values()
-        .find_map(|df| find_interpolated_cell_size(df, &registry))
+        .find_map(|df| find_upscale_cell_size(df, &registry))
         .unwrap_or((4, 8));
 
     // Dimensions without a router entry for these (e.g. nether, end) return `0.0`;
@@ -1171,19 +1198,13 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
     .collect();
 
     // Extract block name without minecraft: prefix for lookup
-    let default_block = settings
-        .default_block
-        .strip_prefix("minecraft:")
-        .unwrap_or(&settings.default_block);
     let default_fluid = settings
         .default_fluid
         .strip_prefix("minecraft:")
         .unwrap_or(&settings.default_fluid);
 
-    let default_block_upper = default_block.to_uppercase();
     let default_fluid_upper = default_fluid.to_uppercase();
 
-    let default_block_ident = Ident::new(&default_block_upper, Span::call_site());
     let default_fluid_ident = Ident::new(&default_fluid_upper, Span::call_site());
     let material_ore_vein_values_body: TokenStream = material_ore_veins
         .iter()
@@ -1294,12 +1315,6 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
             /// Whether this dimension uses Java's LCG random (true) or Xoroshiro (false).
             pub const LEGACY_RANDOM_SOURCE: bool = #legacy_random_source;
 
-            /// Get the default block state ID for this dimension.
-            #[inline]
-            pub fn default_block_id() -> steel_utils::BlockStateId {
-                steel_registry::REGISTRY.blocks.get_default_state_id(&steel_registry::vanilla_blocks::#default_block_ident)
-            }
-
             /// Get the default fluid state ID for this dimension.
             #[inline]
             pub fn default_fluid_id() -> steel_utils::BlockStateId {
@@ -1318,11 +1333,6 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
             const MATERIAL_ORE_VEINS_ENABLED: bool = #material_ore_veins_enabled;
             const LEGACY_RANDOM_SOURCE: bool = #legacy_random_source;
             const DISABLE_MOB_GENERATION: bool = #disable_mob_generation;
-
-            #[inline]
-            fn default_block_id() -> steel_utils::BlockStateId {
-                #settings_struct::default_block_id()
-            }
 
             #[inline]
             fn default_fluid_id() -> steel_utils::BlockStateId {
