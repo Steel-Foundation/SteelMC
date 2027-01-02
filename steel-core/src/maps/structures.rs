@@ -351,7 +351,7 @@ impl World {
     ) -> io::Result<()> {
         let world = Arc::clone(self);
 
-        let structures = ExplorationDestinations::from_slice(structures);
+        let structures = ExplorationDestinations::from(structures);
         StructureClaims::run(&self.chunk_map.chunk_runtime, |mut claims| async move {
             claims.claim_at_origin(&world, &structures, origin).await
         })

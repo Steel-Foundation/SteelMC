@@ -31,6 +31,8 @@ pub(crate) mod end_portal;
 pub(crate) mod nether_portal;
 pub mod portal_shape;
 
+const INLINE_TELEPORT_POST_ACTIONS: usize = 2;
+
 /// Vanilla portal behavior kind tracked by an entity while it is inside a portal.
 ///
 /// Java stores a reference to the `Portal` block behavior object. Steel keeps a
@@ -233,13 +235,13 @@ pub struct TeleportTransition {
 /// Vanilla post-teleport side effects, composed in transition order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TeleportPostTransition {
-    actions: SmallVec<[TeleportPostAction; 2]>,
+    actions: SmallVec<TeleportPostAction, INLINE_TELEPORT_POST_ACTIONS>,
 }
 
 impl TeleportPostTransition {
     /// No post-transition work.
     #[must_use]
-    pub fn do_nothing() -> Self {
+    pub const fn do_nothing() -> Self {
         Self {
             actions: SmallVec::new(),
         }
@@ -247,13 +249,13 @@ impl TeleportPostTransition {
 
     /// Plays vanilla's portal travel level event for players.
     #[must_use]
-    pub fn play_portal_sound() -> Self {
+    pub const fn play_portal_sound() -> Self {
         Self::single(TeleportPostAction::PlayPortalSound)
     }
 
     /// Places a portal chunk ticket after the transition.
     #[must_use]
-    pub fn place_portal_ticket(target: PortalTicketTarget) -> Self {
+    pub const fn place_portal_ticket(target: PortalTicketTarget) -> Self {
         Self::single(TeleportPostAction::PlacePortalTicket(target))
     }
 
@@ -270,10 +272,10 @@ impl TeleportPostTransition {
         self.actions.as_slice()
     }
 
-    fn single(action: TeleportPostAction) -> Self {
-        let mut actions = SmallVec::new();
-        actions.push(action);
-        Self { actions }
+    const fn single(action: TeleportPostAction) -> Self {
+        Self {
+            actions: SmallVec::inline([action]),
+        }
     }
 }
 

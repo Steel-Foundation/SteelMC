@@ -4,12 +4,16 @@ use steel_registry::vanilla_menu_types;
 use steel_utils::{Downcast as _, DowncastType, DowncastTypeKey};
 
 use super::generic_9x_menu::menu_type_for_rows;
+use crate::behavior::blocks::DOUBLE_CHEST_HALVES;
 use crate::{
     block_entity::{
         SharedBlockEntity,
         entities::{CHEST_SLOTS, JukeboxBlockEntity},
     },
-    inventory::{menu::GRID_WIDTH, prelude::*},
+    inventory::{
+        menu::{GRID_WIDTH, OpenedContainers},
+        prelude::*,
+    },
     player::player_inventory::PlayerInventory,
 };
 
@@ -17,8 +21,8 @@ use crate::{
 pub(crate) fn block_chest(
     inventory: Shared<PlayerInventory>,
     container_id: u8,
-    owners: SmallVec<[SharedBlockEntity; 2]>,
-    containers: SmallVec<[ContainerRef; 2]>,
+    owners: SmallVec<SharedBlockEntity, DOUBLE_CHEST_HALVES>,
+    containers: SmallVec<ContainerRef, DOUBLE_CHEST_HALVES>,
     slots_per_container: usize,
 ) -> Menu {
     build_chest_menu(
@@ -35,8 +39,8 @@ pub(crate) fn block_chest(
 pub(crate) fn jukebox_chest(
     inventory: Shared<PlayerInventory>,
     container_id: u8,
-    owners: SmallVec<[SharedBlockEntity; 2]>,
-    containers: SmallVec<[ContainerRef; 2]>,
+    owners: SmallVec<SharedBlockEntity, DOUBLE_CHEST_HALVES>,
+    containers: SmallVec<ContainerRef, DOUBLE_CHEST_HALVES>,
     jukebox: SharedBlockEntity,
 ) -> Menu {
     build_chest_menu(
@@ -52,8 +56,8 @@ pub(crate) fn jukebox_chest(
 fn build_chest_menu(
     inventory: Shared<PlayerInventory>,
     container_id: u8,
-    owners: SmallVec<[SharedBlockEntity; 2]>,
-    containers: SmallVec<[ContainerRef; 2]>,
+    owners: SmallVec<SharedBlockEntity, DOUBLE_CHEST_HALVES>,
+    containers: SmallVec<ContainerRef, DOUBLE_CHEST_HALVES>,
     slots_per_container: usize,
     jukebox: Option<SharedBlockEntity>,
 ) -> Menu {
@@ -89,8 +93,8 @@ fn build_chest_menu(
 }
 
 struct BlockChestKind {
-    owners: SmallVec<[SharedBlockEntity; 2]>,
-    containers: SmallVec<[ContainerRef; 2]>,
+    owners: SmallVec<SharedBlockEntity, DOUBLE_CHEST_HALVES>,
+    containers: SmallVec<ContainerRef, DOUBLE_CHEST_HALVES>,
     jukebox_playlist: Option<(SharedBlockEntity, DataSlot)>,
     opened: bool,
 }
@@ -101,7 +105,7 @@ unsafe impl DowncastType for BlockChestKind {
 }
 
 impl MenuKind for BlockChestKind {
-    fn opened_containers(&self) -> SmallVec<[ContainerId; 2]> {
+    fn opened_containers(&self) -> OpenedContainers {
         self.containers
             .iter()
             .map(ContainerRef::container_id)

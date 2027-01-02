@@ -144,7 +144,7 @@ pub fn pick_spawn_conditioned_entry<T: Copy>(
     biome: BiomeRef,
     random: &mut impl Random,
 ) -> Option<T> {
-    let mut selected = SmallVec::<[T; INLINE_MAX_PRIORITY_MATCHES]>::new();
+    let mut selected = SmallVec::<T, INLINE_MAX_PRIORITY_MATCHES>::new();
     let mut highest_priority = i32::MIN;
 
     for entry in entries {

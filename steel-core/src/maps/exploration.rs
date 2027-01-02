@@ -46,7 +46,7 @@ const INITIAL_RETRY_DELAY_TICKS: u32 = 5 * TICKS_PER_SECOND as u32;
 const MAX_RETRY_DELAY_TICKS: u32 = 5 * 60 * TICKS_PER_SECOND as u32;
 const INLINE_DESTINATION_CAPACITY: usize = 1;
 
-pub(super) type ExplorationDestinations = SmallVec<[StructureRef; INLINE_DESTINATION_CAPACITY]>;
+pub(super) type ExplorationDestinations = SmallVec<StructureRef, INLINE_DESTINATION_CAPACITY>;
 
 /// What an exploration map leads to, and where to look for it.
 #[derive(Clone)]
