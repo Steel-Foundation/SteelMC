@@ -145,6 +145,9 @@ impl Player {
             PlayerAction::ReleaseUseItem => {
                 self.living().release_using_item();
             }
+            PlayerAction::CancelUseItem => {
+                self.living().stop_using_item();
+            }
             PlayerAction::SwapItemWithOffhand => {
                 if self.game_mode() == GameType::Spectator {
                     return;

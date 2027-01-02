@@ -19,6 +19,24 @@ impl MenuLayout {
     /// Returns every item in the drain sections to the player, emptying those slots.
     ///
     /// When `return_to_inventory` is false the items are dropped into the world.
+    /// Clones every non-empty item currently held in transient drain sections without mutating them.
+    pub fn snapshot_drained_items(&self, behavior: &MenuBehavior, out: &mut Vec<ItemStack>) {
+        if self.drain_sections.is_empty() {
+            return;
+        }
+        let Ok(guard) = behavior.lock_all_containers() else {
+            return;
+        };
+        for range in &self.drain_sections {
+            for slot_index in *range {
+                let item = behavior.slots()[slot_index].get_item(&guard);
+                if !item.is_empty() {
+                    out.push(item.clone());
+                }
+            }
+        }
+    }
+
     pub fn return_drained_items(
         &self,
         behavior: &MenuBehavior,

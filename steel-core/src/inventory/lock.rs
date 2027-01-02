@@ -229,8 +229,7 @@ impl ContainerLockGuard {
     /// # Errors
     /// Returns a loot preparation error before acquiring the group's locks if a
     /// callback fails. `OperationResult` describes this preparation, not mutex locking.
-    /// Preparation can currently fail on loot-generation or RNG contention;
-    /// callers must not treat that failure as evidence of an empty inventory.
+    /// Callers must not treat that failure as evidence of an empty inventory.
     pub fn lock_all<C>(containers: &[C]) -> OperationResult<Self>
     where
         C: Borrow<ContainerRef>,
@@ -513,7 +512,7 @@ mod tests {
             ContainerRef::from(Arc::clone(&crafting)).with_access_callback(Arc::new(move || {
                 assert!(crafting_storage.try_lock().is_some());
                 assert!(result_storage.try_lock().is_some());
-                Err(OperationError::ContainerChanged)
+                Err(OperationError::RandomUnavailable("test failure"))
             }));
         let other = ContainerRef::from(Arc::clone(&result));
         assert!(ContainerLockGuard::lock_all(&[&other, &lazy]).is_err());

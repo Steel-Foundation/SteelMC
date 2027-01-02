@@ -58,3 +58,28 @@ pub fn length_2d<T: Sqrt>(x: T, y: T) -> T {
 pub fn length<T: Sqrt>(x: T, y: T, z: T) -> T {
     length_squared(x, y, z).sqrt()
 }
+
+/// Returns the Chebyshev distance between `(xa, za)` and `(xb, zb)`, the larger of the
+/// two per-axis distances.
+///
+/// Vanilla calls this the checkerboard or chessboard distance.
+#[inline]
+#[must_use]
+pub const fn chebyshev_distance(xa: i32, za: i32, xb: i32, zb: i32) -> i32 {
+    let dx = (xa - xb).abs();
+    let dz = (za - zb).abs();
+    if dx > dz { dx } else { dz }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::chebyshev_distance;
+
+    #[test]
+    fn chebyshev_distance_uses_larger_axis() {
+        assert_eq!(chebyshev_distance(0, 0, 0, 0), 0);
+        assert_eq!(chebyshev_distance(0, 0, 1, -1), 1);
+        assert_eq!(chebyshev_distance(-2, 3, 4, 1), 6);
+        assert_eq!(chebyshev_distance(1, 4, 3, -3), 7);
+    }
+}

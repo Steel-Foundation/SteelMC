@@ -19,7 +19,7 @@ pub use path::{
 };
 pub use snbt::{
     SnbtError, SnbtErrorKind, SnbtNumberType, parse_snbt, parse_snbt_argument, parse_snbt_compound,
-    parse_snbt_compound_argument, to_canonical_snbt,
+    parse_snbt_compound_argument, to_canonical_snbt, to_canonical_snbt_compound,
 };
 pub use value_input::{NbtValueInput, NumericTag};
 

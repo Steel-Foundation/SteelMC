@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::behavior::blocks::PowderSnowBlock;
+use crate::behavior::{MOB_EFFECT_BEHAVIORS, blocks::PowderSnowBlock};
 
 #[test]
 fn can_glide_using_matches_vanilla_component_gate() {
@@ -152,7 +152,7 @@ fn living_freezing_keeps_ticks_while_in_powder_snow() {
 #[test]
 fn living_freezing_adds_powder_snow_speed_modifier() {
     init_vanilla_registry();
-    let entity = LivingFluidTestEntity::new(0.0, 0.0, true).with_non_air_frost_block();
+    let entity = LivingFluidTestEntity::new(0.0, 0.0, true);
     entity.set_ticks_frozen(DEFAULT_TICKS_REQUIRED_TO_FREEZE / 2);
     entity.apply_inside_block_effect(InsideBlockEffectType::Freeze);
     let base_speed = entity
@@ -209,6 +209,29 @@ fn living_freezing_damages_fully_frozen_entities_on_frequency() {
     entity.living().tick_freezing();
 
     assert_f32_close(entity.living().health(), 19.0);
+}
+
+#[test]
+fn freezing_effect_freezes_without_powder_snow_and_hurts_more() {
+    init_vanilla_registry();
+    init_behaviors();
+    let world = test_world();
+    let entity = LivingFluidTestEntity::new_in_world(0.0, 0.0, true, world);
+    entity.set_ticks_frozen(DEFAULT_TICKS_REQUIRED_TO_FREEZE - 1);
+    entity
+        .living()
+        .add_mob_effect(MobEffectInstance::new(vanilla_mob_effects::FREEZING, 0));
+    for _ in 0..40 {
+        entity.advance_tick_count();
+    }
+
+    MOB_EFFECT_BEHAVIORS
+        .get_behavior(vanilla_mob_effects::FREEZING)
+        .apply_effect_tick(world, &entity.living(), 0);
+    entity.living().tick_freezing();
+
+    assert_eq!(entity.ticks_frozen(), DEFAULT_TICKS_REQUIRED_TO_FREEZE);
+    assert_f32_close(entity.living().health(), 18.5);
 }
 
 #[test]

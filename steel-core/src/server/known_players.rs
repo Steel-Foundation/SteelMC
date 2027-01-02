@@ -177,10 +177,11 @@ impl Server {
 
     fn cached_player_profile(self: &Arc<Self>, name: &str) -> Option<KnownPlayer> {
         let uuid = Uuid::parse_str(name).ok();
-        if let Some(player) = self.get_players().into_iter().find(|player| {
+        let online_player = self.get_players().into_iter().find(|player| {
             player.gameprofile.name().eq_ignore_ascii_case(name)
                 || uuid.is_some_and(|uuid| player.gameprofile.id() == uuid)
-        }) {
+        });
+        if let Some(player) = online_player {
             return Some(KnownPlayer::new(
                 player.gameprofile.id(),
                 player.gameprofile.name().to_owned(),
@@ -193,7 +194,7 @@ impl Server {
         }
         let (profile, start_worker) = match known
             .players
-            .resolve_name(name, chrono::Utc::now().timestamp_millis())
+            .resolve_name(name, jiff::Timestamp::now().as_millisecond())
         {
             KnownPlayerNameLookup::Found(profile) => (Some(profile), false),
             KnownPlayerNameLookup::Missing => (None, false),
@@ -217,6 +218,25 @@ impl Server {
     }
 
     async fn run_known_player_save_worker(self: &Arc<Self>) {
+        struct KnownPlayerWorkerGuard<'a> {
+            server: &'a Server,
+            finished: bool,
+        }
+
+        impl Drop for KnownPlayerWorkerGuard<'_> {
+            fn drop(&mut self) {
+                if self.finished {
+                    return;
+                }
+                self.server.known_players.lock().worker_running = false;
+                self.server.known_player_save_idle.notify_waiters();
+            }
+        }
+
+        let mut guard = KnownPlayerWorkerGuard {
+            server: self,
+            finished: false,
+        };
         loop {
             let (players, generation) = self.known_players.lock().snapshot();
             let result = self
@@ -235,7 +255,8 @@ impl Server {
             if step == KnownPlayerSaveStep::SaveAgain {
                 continue;
             }
-            self.known_player_save_idle.notify_one();
+            guard.finished = true;
+            self.known_player_save_idle.notify_waiters();
             return;
         }
     }
@@ -248,14 +269,10 @@ impl Server {
     ///
     /// Returns an error when the final rebuildable cache snapshot cannot be persisted.
     pub async fn flush_known_players(&self) -> io::Result<()> {
-        let players = loop {
-            let idle = self.known_player_save_idle.notified();
-            let snapshot = self.known_players.lock().close_if_idle();
-            if let Some(players) = snapshot {
-                break players;
-            }
-            idle.await;
-        };
+        let players = self
+            .known_player_save_idle
+            .wait_until(|| self.known_players.lock().close_if_idle())
+            .await;
         self.player_data_storage
             .save_known_players_if_current(&players, || true)
             .await

@@ -160,7 +160,7 @@ fn borrowed_query_fallback_preserves_order_and_slot_reuse() {
     }
 
     manager
-        .remove_live_entity(second.id(), RemovalReason::Discarded)
+        .remove_live_entity(second.id())
         .expect("remove a query candidate");
     manager
         .add_live_entity(
@@ -173,7 +173,8 @@ fn borrowed_query_fallback_preserves_order_and_slot_reuse() {
         .expect("owned hits after slot reuse");
     assert_eq!(ids(&snapshot), [3, 5, 1]);
 
-    manager.begin_chunk_unload(ChunkPos::new(0, 0));
+    let _ = manager.update_chunk_visibility(ChunkPos::new(0, 0), EntityVisibility::Hidden);
+    let _ = manager.prepare_chunk_unload(ChunkPos::new(0, 0));
     manager
         .add_live_entity(
             entity(6, 6, DVec3::new(1.9, 64.0, 17.9)),

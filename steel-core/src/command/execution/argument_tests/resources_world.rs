@@ -1,3 +1,5 @@
+use steel_registry::REGISTRY;
+
 use super::*;
 
 #[test]
@@ -11,7 +13,7 @@ fn biome_or_tag_argument_resolves_registry_entries_and_tags() {
     };
     assert!(matches!(
         chain.top_context().biome_or_tag("value"),
-        Ok(BiomeOrTag::Biome(biome)) if *biome == &*vanilla_biomes::PLAINS
+        Ok(BiomeOrTag::Resource(biome)) if *biome == &*vanilla_biomes::PLAINS
     ));
 
     let parse = dispatcher.parse("resource #is_overworld", TestSource::new());
@@ -21,8 +23,8 @@ fn biome_or_tag_argument_resolves_registry_entries_and_tags() {
     let Ok(tag) = chain.top_context().biome_or_tag("value") else {
         panic!("biome tag should be retained");
     };
-    assert!(tag.matches(&vanilla_biomes::PLAINS));
-    assert!(!tag.matches(&vanilla_biomes::NETHER_WASTES));
+    assert!(tag.matches(&REGISTRY.biomes, &vanilla_biomes::PLAINS));
+    assert!(!tag.matches(&REGISTRY.biomes, &vanilla_biomes::NETHER_WASTES));
 
     for input in ["resource missing", "resource #missing"] {
         let parse = dispatcher.parse(input, TestSource::new());
@@ -55,7 +57,7 @@ fn poi_or_tag_argument_resolves_registry_entries_and_tags() {
     };
     assert!(matches!(
         chain.top_context().poi_or_tag("value"),
-        Ok(PoiOrTag::Poi(poi)) if poi.key == vanilla_poi_types::HOME.key
+        Ok(PoiOrTag::Resource(poi)) if poi.key == vanilla_poi_types::HOME.key
     ));
 
     let parse = dispatcher.parse("resource #village", TestSource::new());
@@ -65,7 +67,7 @@ fn poi_or_tag_argument_resolves_registry_entries_and_tags() {
     let Ok(tag) = chain.top_context().poi_or_tag("value") else {
         panic!("POI type tag should be retained");
     };
-    assert!(tag.matches(&vanilla_poi_types::HOME));
+    assert!(tag.matches(&REGISTRY.poi_types, &vanilla_poi_types::HOME));
 
     for input in ["resource missing", "resource #missing"] {
         let parse = dispatcher.parse(input, TestSource::new());
@@ -77,77 +79,70 @@ fn poi_or_tag_argument_resolves_registry_entries_and_tags() {
 }
 
 #[test]
-fn structure_or_tag_key_argument_defers_registry_resolution_until_execution() {
+fn structure_or_tag_argument_resolves_registry_entries_and_tags() {
     init_vanilla_registry();
-    let dispatcher = resource_dispatcher(SteelArgumentType::structure_or_tag_key());
+    let dispatcher = resource_dispatcher(SteelArgumentType::structure_or_tag());
 
     let parse = dispatcher.parse("resource village_plains", TestSource::new());
     let Ok(chain) = dispatcher.context_chain(parse) else {
-        panic!("structure keys should parse");
-    };
-    let Ok(structure) = chain.top_context().structure_or_tag_key("value") else {
-        panic!("structure key should be retained");
+        panic!("registered structure should parse");
     };
     assert!(matches!(
-        structure,
-        StructureOrTagKey::Structure(key)
-            if *key == Identifier::vanilla_static("village_plains")
+        chain.top_context().structure_or_tag("value"),
+        Ok(StructureOrTag::Resource(structure))
+            if structure.key == Identifier::vanilla_static("village_plains")
     ));
-    let Some(structures) = structure.resolve() else {
-        panic!("registered structure should resolve");
-    };
-    assert_eq!(structures.len(), 1);
-    assert_eq!(
-        structures[0].key,
-        Identifier::vanilla_static("village_plains")
-    );
 
     let parse = dispatcher.parse("resource #village", TestSource::new());
     let Ok(chain) = dispatcher.context_chain(parse) else {
-        panic!("structure tag keys should parse");
+        panic!("registered structure tag should parse");
     };
-    let Ok(tag) = chain.top_context().structure_or_tag_key("value") else {
-        panic!("structure tag key should be retained");
+    let Ok(tag) = chain.top_context().structure_or_tag("value") else {
+        panic!("structure tag should be retained");
     };
-    assert!(matches!(
-        tag,
-        StructureOrTagKey::Tag(key) if *key == Identifier::vanilla_static("village")
-    ));
-    let Some(structures) = tag.resolve() else {
-        panic!("registered structure tag should resolve");
-    };
-    assert!(
-        structures
-            .iter()
-            .any(|structure| structure.key == Identifier::vanilla_static("village_plains"))
-    );
-    assert!(
-        structures
-            .iter()
-            .any(|structure| structure.key == Identifier::vanilla_static("village_desert"))
-    );
+    let structures = tag.resolve(&REGISTRY.structures);
+    for expected in ["village_plains", "village_desert"] {
+        assert!(
+            structures
+                .iter()
+                .any(|structure| structure.key == Identifier::vanilla_static(expected)),
+            "{expected} should be in the village tag"
+        );
+    }
 
     for input in ["resource missing", "resource #missing"] {
         let parse = dispatcher.parse(input, TestSource::new());
-        let Ok(chain) = dispatcher.context_chain(parse) else {
-            panic!("{input} should retain an unresolved key");
-        };
-        let Ok(key) = chain.top_context().structure_or_tag_key("value") else {
-            panic!("unresolved structure key should be retained");
-        };
-        assert!(key.resolve().is_none());
+        assert!(
+            dispatcher.context_chain(parse).is_err(),
+            "{input} should reject an unknown structure or tag"
+        );
     }
 
-    let parse = dispatcher.parse("resource #villa", TestSource::new());
-    let Ok(suggestions) = dispatcher.completion_suggestions(&parse) else {
-        panic!("structure tag suggestions should build");
-    };
-    assert!(
-        suggestions
-            .list()
-            .iter()
-            .any(|suggestion| suggestion.text() == "#minecraft:village")
-    );
+    for (prefix, suggests_tag, suggests_entry) in [
+        ("", true, true),
+        ("vil", false, true),
+        ("#", true, false),
+        ("#vil", true, false),
+        ("#minecraft:vil", true, false),
+    ] {
+        let input = format!("resource {prefix}");
+        let parse = dispatcher.parse(&input, TestSource::new());
+        let Ok(suggestions) = dispatcher.completion_suggestions(&parse) else {
+            panic!("structure suggestions should build for {input:?}");
+        };
+        let contains = |text| {
+            suggestions
+                .list()
+                .iter()
+                .any(|suggestion| suggestion.text() == text)
+        };
+        assert_eq!(contains("#minecraft:village"), suggests_tag, "{input:?}");
+        assert_eq!(
+            contains("minecraft:village_plains"),
+            suggests_entry,
+            "{input:?}"
+        );
+    }
 }
 
 #[test]

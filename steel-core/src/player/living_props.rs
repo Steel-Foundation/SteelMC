@@ -65,6 +65,8 @@ impl Player {
         self.reset_vehicle_movement_for_tick();
 
         self.base_tick();
+        self.living_base.decrement_invulnerable_time();
+        self.living().tick_mob_effects();
         self.living().updating_using_item();
         self.living().tick_stuck_arrow_count();
         self.living().detect_equipment_updates();
@@ -86,8 +88,6 @@ impl Player {
 
         self.tick_ack_block_changes();
 
-        self.living_base.decrement_invulnerable_time();
-        self.living().tick_mob_effects();
         self.tick_stats();
 
         if self.living().health() <= 0.0 {
