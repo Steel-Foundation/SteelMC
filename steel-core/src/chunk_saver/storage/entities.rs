@@ -1,15 +1,99 @@
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
-use simdnbt::borrow::BaseNbtCompound as BorrowedNbtCompound;
+use simdnbt::{
+    borrow::{BaseNbtCompound as BorrowedNbtCompound, NbtCompound as BorrowedNbtCompoundView},
+    owned::{NbtList, NbtTag},
+};
 
 use steel_registry::entity_type::EntityTypeRef;
+use steel_utils::nbt::NbtValueInput as _;
 
 use super::*;
 use crate::entity::clamp_loaded_entity_position;
+use crate::entity::entity::{dvec3_from_nbt_double_list, read_nbt_float_rotation};
 use crate::entity::prelude::*;
 
+fn insert_short_or_int(nbt: &mut NbtCompound, key: &str, value: i32) {
+    if let Ok(short) = i16::try_from(value) {
+        nbt.insert(key, NbtTag::Short(short));
+    } else {
+        nbt.insert(key, NbtTag::Int(value));
+    }
+}
+
+impl PersistentEntity {
+    fn edit_nbt(&mut self, edit: impl FnOnce(&mut NbtCompound)) {
+        let mut compound = if self.nbt_data.is_empty() {
+            NbtCompound::new()
+        } else if let Ok(borrowed) = read_borrowed_compound(&mut Cursor::new(&self.nbt_data)) {
+            BorrowedNbtCompoundView::from(&borrowed).to_owned()
+        } else {
+            NbtCompound::new()
+        };
+        edit(&mut compound);
+        self.nbt_data.clear();
+        if !compound.is_empty() {
+            compound.write(&mut self.nbt_data);
+        }
+    }
+
+    /// Updates the persisted `Rotation` tag in `nbt_data`.
+    pub(crate) fn set_rotation(&mut self, rotation: [f32; 2]) {
+        self.edit_nbt(|nbt| {
+            while nbt.remove("Rotation").is_some() {}
+            if rotation != [0.0, 0.0] {
+                nbt.insert("Rotation", NbtList::Float(vec![rotation[0], rotation[1]]));
+            }
+        });
+    }
+
+    /// Updates the persisted `Motion` tag in `nbt_data`.
+    pub(crate) fn set_motion(&mut self, motion: [f64; 3]) {
+        self.edit_nbt(|nbt| {
+            while nbt.remove("Motion").is_some() {}
+            if motion != [0.0, 0.0, 0.0] {
+                nbt.insert(
+                    "Motion",
+                    NbtList::Double(vec![motion[0], motion[1], motion[2]]),
+                );
+            }
+        });
+    }
+
+    /// Reads the persisted `Rotation` tag, defaulting to `[0.0, 0.0]`.
+    #[cfg(test)]
+    pub(crate) fn rotation(&self) -> [f32; 2] {
+        if self.nbt_data.is_empty() {
+            return [0.0, 0.0];
+        }
+        let Ok(borrowed) = read_borrowed_compound(&mut Cursor::new(&self.nbt_data)) else {
+            return [0.0, 0.0];
+        };
+        let (yaw, pitch) =
+            read_nbt_float_rotation(&BorrowedNbtCompoundView::from(&borrowed), "Rotation")
+                .unwrap_or((0.0, 0.0));
+        [yaw, pitch]
+    }
+
+    /// Reads the persisted `Motion` tag, defaulting to `[0.0, 0.0, 0.0]`.
+    #[cfg(test)]
+    pub(crate) fn motion(&self) -> [f64; 3] {
+        if self.nbt_data.is_empty() {
+            return [0.0, 0.0, 0.0];
+        }
+        let Ok(borrowed) = read_borrowed_compound(&mut Cursor::new(&self.nbt_data)) else {
+            return [0.0, 0.0, 0.0];
+        };
+        BorrowedNbtCompoundView::from(&borrowed)
+            .list("Motion")
+            .and_then(dvec3_from_nbt_double_list)
+            .unwrap_or(DVec3::ZERO)
+            .to_array()
+    }
+}
+
 impl ChunkStorage {
-    pub(super) fn entities_to_persistent(entities: &[SharedEntity]) -> Vec<PersistentEntity> {
+    pub(crate) fn entities_to_persistent(entities: &[SharedEntity]) -> Vec<PersistentEntity> {
         let mut visited = FxHashSet::default();
         entities
             .iter()
@@ -36,91 +120,104 @@ impl ChunkStorage {
         )
     }
 
-    pub(super) fn custom_name_to_persistent(custom_name: Option<&TextComponent>) -> Vec<u8> {
-        let Some(custom_name) = custom_name else {
-            return Vec::new();
-        };
-
-        let mut root = NbtCompound::new();
-        root.insert("CustomName", custom_name.to_codec_nbt());
-        let mut bytes = Vec::new();
-        root.write(&mut bytes);
-        bytes
-    }
-
-    pub(super) fn custom_name_from_persistent(
-        bytes: &[u8],
-        uuid: uuid::Uuid,
-    ) -> Option<TextComponent> {
-        if bytes.is_empty() {
-            return None;
-        }
-
-        let Ok(root) = read_borrowed_compound(&mut Cursor::new(bytes)) else {
-            tracing::warn!(
-                ?uuid,
-                "Failed to parse entity custom name NBT, defaulting to no custom name"
-            );
-            return None;
-        };
-        let root = simdnbt::borrow::NbtCompound::from(&root);
-        let tag = root.get("CustomName")?;
-        let custom_name = TextComponent::from_nbt(&tag.to_owned());
-        if custom_name.is_none() {
-            tracing::warn!(
-                ?uuid,
-                "Failed to decode entity custom name, defaulting to no custom name"
-            );
-            return None;
-        }
-        custom_name
-    }
-
-    pub(super) fn compound_to_persistent(compound: &NbtCompound) -> Vec<u8> {
-        if compound.is_empty() {
-            return Vec::new();
-        }
-
-        let mut bytes = Vec::new();
-        compound.write(&mut bytes);
-        bytes
-    }
-
-    pub(super) fn compound_from_persistent(bytes: &[u8], uuid: uuid::Uuid) -> NbtCompound {
-        if bytes.is_empty() {
-            return NbtCompound::new();
-        }
-
-        let Ok(compound) = read_borrowed_compound(&mut Cursor::new(bytes)) else {
-            tracing::warn!(
-                ?uuid,
-                "Failed to parse entity custom data NBT, defaulting to empty custom data"
-            );
-            return NbtCompound::new();
-        };
-        simdnbt::borrow::NbtCompound::from(&compound).to_owned()
-    }
-
-    pub(super) fn save_data_from_persistent(
-        persistent: &PersistentEntity,
+    fn save_data_from_nbt(
+        nbt: &BorrowedNbtCompoundView<'_, '_>,
         uuid: uuid::Uuid,
     ) -> EntityBaseSaveData {
-        EntityBaseSaveData {
-            air_supply: persistent.air_supply,
-            portal_cooldown: persistent.portal_cooldown,
-            no_gravity: persistent.no_gravity,
-            invulnerable: persistent.invulnerable,
-            custom_name: Self::custom_name_from_persistent(&persistent.custom_name_nbt, uuid),
-            custom_name_visible: persistent.custom_name_visible,
-            silent: persistent.silent,
-            glowing: persistent.glowing,
-            tags: persistent
-                .tags
+        let mut save_data = EntityBaseSaveData::new();
+        if let Some(air_supply) = nbt.int_value("Air") {
+            save_data.air_supply = air_supply;
+        }
+        save_data.portal_cooldown = nbt.int_value("PortalCooldown").unwrap_or(0);
+        save_data.no_gravity = nbt.byte_value("NoGravity").is_some_and(|v| v != 0);
+        save_data.invulnerable = nbt.byte_value("Invulnerable").is_some_and(|v| v != 0);
+        if let Some(tag) = nbt.get("CustomName") {
+            let custom_name = TextComponent::from_nbt(&tag.to_owned());
+            if custom_name.is_none() {
+                tracing::warn!(
+                    ?uuid,
+                    "Failed to decode entity custom name, defaulting to no custom name"
+                );
+            }
+            save_data.custom_name = custom_name;
+        }
+        save_data.custom_name_visible = nbt.byte_value("CustomNameVisible").is_some_and(|v| v != 0);
+        save_data.silent = nbt.byte_value("Silent").is_some_and(|v| v != 0);
+        save_data.glowing = nbt.byte_value("Glowing").is_some_and(|v| v != 0);
+        if let Some(tags) = nbt.list("Tags").and_then(|list| list.strings()) {
+            save_data.tags = tags
                 .iter()
                 .take(MAX_ENTITY_TAGS)
-                .cloned()
-                .collect(),
-            custom_data: Self::compound_from_persistent(&persistent.custom_data_nbt, uuid),
+                .map(|tag| tag.to_str().into_owned())
+                .collect::<BTreeSet<_>>();
+        }
+        save_data.custom_data = nbt.compound("data").map_or_default(|data| data.to_owned());
+        save_data
+    }
+
+    fn write_base_entity_nbt(
+        nbt: &mut NbtCompound,
+        velocity: DVec3,
+        (yaw, pitch): (f32, f32),
+        fall_distance: f64,
+        fire_freeze: EntityFireFreezeState,
+        on_ground: bool,
+        save_data: &EntityBaseSaveData,
+    ) {
+        if velocity != DVec3::ZERO {
+            nbt.insert(
+                "Motion",
+                NbtList::Double(vec![velocity.x, velocity.y, velocity.z]),
+            );
+        }
+        if yaw != 0.0 || pitch != 0.0 {
+            nbt.insert("Rotation", NbtList::Float(vec![yaw, pitch]));
+        }
+        if fall_distance != 0.0 {
+            nbt.insert("fall_distance", fall_distance);
+        }
+        if fire_freeze.remaining_fire_ticks() != 0 {
+            insert_short_or_int(nbt, "Fire", fire_freeze.remaining_fire_ticks());
+        }
+        insert_short_or_int(nbt, "Air", save_data.air_supply);
+        if on_ground {
+            nbt.insert("OnGround", true);
+        }
+        if save_data.invulnerable {
+            nbt.insert("Invulnerable", true);
+        }
+        if save_data.portal_cooldown != 0 {
+            nbt.insert("PortalCooldown", save_data.portal_cooldown);
+        }
+        if let Some(custom_name) = &save_data.custom_name {
+            nbt.insert("CustomName", custom_name.to_codec_nbt());
+        }
+        if save_data.custom_name_visible {
+            nbt.insert("CustomNameVisible", true);
+        }
+        if save_data.silent {
+            nbt.insert("Silent", true);
+        }
+        if save_data.no_gravity {
+            nbt.insert("NoGravity", true);
+        }
+        if save_data.glowing {
+            nbt.insert("Glowing", true);
+        }
+        if fire_freeze.ticks_frozen() != 0 {
+            nbt.insert("TicksFrozen", fire_freeze.ticks_frozen());
+        }
+        if fire_freeze.has_visual_fire() {
+            nbt.insert("HasVisualFire", true);
+        }
+        if !save_data.tags.is_empty() {
+            nbt.insert(
+                "Tags",
+                NbtList::from(save_data.tags.iter().cloned().collect::<Vec<_>>()),
+            );
+        }
+        if !save_data.custom_data.is_empty() {
+            nbt.insert("data", NbtTag::Compound(save_data.custom_data.clone()));
         }
     }
 
@@ -178,81 +275,41 @@ impl ChunkStorage {
         stored_pos: DVec3,
     ) -> PersistentEntity {
         let mut nbt = NbtCompound::new();
-        entity.save_additional(&mut nbt);
-        let mut nbt_data = Vec::new();
-        nbt.write(&mut nbt_data);
-
-        Self::persistent_entity_from_parts(
-            entity.entity_type(),
-            entity.uuid(),
-            stored_pos,
+        Self::write_base_entity_nbt(
+            &mut nbt,
             entity.velocity(),
             entity.rotation(),
             entity.fall_distance(),
             entity.fire_freeze_state(),
             entity.on_ground(),
             &entity.base().save_data(),
+        );
+        entity.save_additional(&mut nbt);
+        let nbt_data = if nbt.is_empty() {
+            Vec::new()
+        } else {
+            let mut bytes = Vec::new();
+            nbt.write(&mut bytes);
+            bytes
+        };
+
+        PersistentEntity {
+            entity_type: entity.entity_type().key.clone(),
+            uuid: *entity.uuid().as_bytes(),
+            pos: [stored_pos.x, stored_pos.y, stored_pos.z],
             nbt_data,
-        )
+            passengers: Vec::new(),
+        }
     }
 
     /// The saved form of a newly created entity of `entity_type` that has not
     /// been placed anywhere.
     pub(crate) fn new_persistent_entity(entity_type: EntityTypeRef) -> PersistentEntity {
-        Self::persistent_entity_from_parts(
-            entity_type,
-            uuid::Uuid::nil(),
-            DVec3::ZERO,
-            DVec3::ZERO,
-            (0.0, 0.0),
-            0.0,
-            EntityFireFreezeState::new(),
-            false,
-            &EntityBaseSaveData::new(),
-            Vec::new(),
-        )
-    }
-
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one argument per group of saved base fields"
-    )]
-    fn persistent_entity_from_parts(
-        entity_type: EntityTypeRef,
-        uuid: uuid::Uuid,
-        pos: DVec3,
-        velocity: DVec3,
-        (yaw, pitch): (f32, f32),
-        fall_distance: f64,
-        fire_freeze: EntityFireFreezeState,
-        on_ground: bool,
-        save_data: &EntityBaseSaveData,
-        nbt_data: Vec<u8>,
-    ) -> PersistentEntity {
         PersistentEntity {
             entity_type: entity_type.key.clone(),
-            uuid: *uuid.as_bytes(),
-            pos: [pos.x, pos.y, pos.z],
-            motion: [velocity.x, velocity.y, velocity.z],
-            rotation: [yaw, pitch],
-            fall_distance,
-            remaining_fire_ticks: fire_freeze.remaining_fire_ticks(),
-            ticks_frozen: fire_freeze.ticks_frozen(),
-            is_in_powder_snow: fire_freeze.is_in_powder_snow(),
-            was_in_powder_snow: fire_freeze.was_in_powder_snow(),
-            has_visual_fire: fire_freeze.has_visual_fire(),
-            on_ground,
-            no_gravity: save_data.no_gravity,
-            invulnerable: save_data.invulnerable,
-            air_supply: save_data.air_supply,
-            portal_cooldown: save_data.portal_cooldown,
-            custom_name_nbt: Self::custom_name_to_persistent(save_data.custom_name.as_ref()),
-            custom_name_visible: save_data.custom_name_visible,
-            silent: save_data.silent,
-            glowing: save_data.glowing,
-            tags: save_data.tags.iter().cloned().collect(),
-            custom_data_nbt: Self::compound_to_persistent(&save_data.custom_data),
-            nbt_data,
+            uuid: *uuid::Uuid::nil().as_bytes(),
+            pos: [0.0, 0.0, 0.0],
+            nbt_data: Vec::new(),
             passengers: Vec::new(),
         }
     }
@@ -392,21 +449,22 @@ impl ChunkStorage {
         chunk_pos: ChunkPos,
         level: &Weak<World>,
     ) -> Option<SharedEntity> {
-        let request = Self::entity_load_request(persistent, level)?;
-        let uuid = request.uuid;
-
-        // Validate position is within expected chunk (sanity check)
-        let expected_chunk = ChunkPos::from_entity_pos(request.position);
-        if chunk_pos != expected_chunk {
-            tracing::warn!(
-                ?uuid,
-                "Entity position {:?} doesn't match chunk {:?}, loading anyway",
-                request.position,
-                chunk_pos
-            );
-        }
-
+        let uuid = uuid::Uuid::from_bytes(persistent.uuid);
         Self::with_entity_nbt(persistent, uuid, |nbt| {
+            let request =
+                Self::entity_load_request(persistent, &BorrowedNbtCompoundView::from(nbt), level)?;
+
+            // Validate position is within expected chunk (sanity check)
+            let expected_chunk = ChunkPos::from_entity_pos(request.position);
+            if chunk_pos != expected_chunk {
+                tracing::warn!(
+                    ?uuid,
+                    "Entity position {:?} doesn't match chunk {:?}, loading anyway",
+                    request.position,
+                    chunk_pos
+                );
+            }
+
             ENTITIES.create_and_load(request, nbt)
         })?
     }
@@ -422,10 +480,14 @@ impl ChunkStorage {
         persistent: &PersistentEntity,
         restore_location: bool,
     ) -> bool {
-        let Some(request) = Self::entity_load_request(persistent, &Weak::new()) else {
-            return false;
-        };
         Self::with_entity_nbt(persistent, entity.uuid(), |nbt| {
+            let Some(request) = Self::entity_load_request(
+                persistent,
+                &BorrowedNbtCompoundView::from(nbt),
+                &Weak::new(),
+            ) else {
+                return false;
+            };
             // The live entity keeps its own type, identity and world.
             let EntityLoadRequest {
                 entity_type: _,
@@ -452,24 +514,25 @@ impl ChunkStorage {
             entity.base().replace_save_data(save_data);
             entity.load_additional(nbt.into());
             entity.sync_base_entity_data();
+            true
         })
-        .is_some()
+        .unwrap_or(false)
     }
 
     /// Validates the base fields of a saved entity.
     fn entity_load_request(
         persistent: &PersistentEntity,
+        nbt: &BorrowedNbtCompoundView<'_, '_>,
         level: &Weak<World>,
     ) -> Option<EntityLoadRequest> {
         use uuid::Uuid;
 
         let stored_pos = DVec3::new(persistent.pos[0], persistent.pos[1], persistent.pos[2]);
-        let mut velocity = DVec3::new(
-            persistent.motion[0],
-            persistent.motion[1],
-            persistent.motion[2],
-        );
-        let rotation = (persistent.rotation[0], persistent.rotation[1]);
+        let mut velocity = nbt
+            .list("Motion")
+            .and_then(dvec3_from_nbt_double_list)
+            .unwrap_or(DVec3::ZERO);
+        let rotation = read_nbt_float_rotation(nbt, "Rotation").unwrap_or((0.0, 0.0));
         let uuid = Uuid::from_bytes(persistent.uuid);
 
         if !stored_pos.x.is_finite() || !stored_pos.y.is_finite() || !stored_pos.z.is_finite() {
@@ -489,16 +552,22 @@ impl ChunkStorage {
             return None;
         }
 
-        // Clamp motion values > 10.0 to 0 (vanilla behavior to prevent corruption)
-        if velocity.x.abs() > 10.0 {
+        // Clamp non-finite or > 10.0 motion values to 0 (vanilla behavior to prevent corruption)
+        if !velocity.x.is_finite() || velocity.x.abs() > 10.0 {
             velocity.x = 0.0;
         }
-        if velocity.y.abs() > 10.0 {
+        if !velocity.y.is_finite() || velocity.y.abs() > 10.0 {
             velocity.y = 0.0;
         }
-        if velocity.z.abs() > 10.0 {
+        if !velocity.z.is_finite() || velocity.z.abs() > 10.0 {
             velocity.z = 0.0;
         }
+        let raw_fall_distance = nbt.double_value("fall_distance").unwrap_or(0.0);
+        let fall_distance = if raw_fall_distance.is_finite() {
+            raw_fall_distance
+        } else {
+            0.0
+        };
 
         Some(EntityLoadRequest {
             entity_type: REGISTRY.entity_types.by_key(&persistent.entity_type)?,
@@ -506,16 +575,16 @@ impl ChunkStorage {
             uuid,
             velocity,
             rotation,
-            fall_distance: persistent.fall_distance,
+            fall_distance,
             fire_freeze: EntityFireFreezeState::from_parts(
-                persistent.remaining_fire_ticks,
-                persistent.ticks_frozen,
-                persistent.is_in_powder_snow,
-                persistent.was_in_powder_snow,
-                persistent.has_visual_fire,
+                nbt.int_value("Fire").unwrap_or(0),
+                nbt.int_value("TicksFrozen").unwrap_or(0),
+                false,
+                false,
+                nbt.byte_value("HasVisualFire").is_some_and(|v| v != 0),
             ),
-            on_ground: persistent.on_ground,
-            save_data: Self::save_data_from_persistent(persistent, uuid),
+            on_ground: nbt.byte_value("OnGround").is_some_and(|v| v != 0),
+            save_data: Self::save_data_from_nbt(nbt, uuid),
             world: Weak::clone(level),
         })
     }

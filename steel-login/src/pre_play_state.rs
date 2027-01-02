@@ -6,6 +6,7 @@ use std::{
 };
 
 use steel_core::player::GameProfile;
+use steel_crypto::session::{SessionKeyExchange, SessionKeys};
 use steel_protocol::utils::ConnectionProtocol;
 
 use crate::forwarding::ForwardedPlayer;
@@ -17,6 +18,7 @@ pub(crate) enum LoginPhase {
     Key,
     Forwarding,
     Authenticating,
+    ApplyingEncryption,
     ProtocolSwitching,
 }
 
@@ -45,6 +47,9 @@ impl Display for PrePlayPhase {
             Self::Login(LoginPhase::Key) => formatter.write_str("login key"),
             Self::Login(LoginPhase::Forwarding) => formatter.write_str("login proxy forwarding"),
             Self::Login(LoginPhase::Authenticating) => formatter.write_str("login authentication"),
+            Self::Login(LoginPhase::ApplyingEncryption) => {
+                formatter.write_str("login encryption setup")
+            }
             Self::Login(LoginPhase::ProtocolSwitching) => {
                 formatter.write_str("login protocol switching")
             }
@@ -65,6 +70,7 @@ pub(crate) enum PrePlayPacket {
     Hello,
     Key,
     CustomQueryAnswer,
+    OptionsApplied,
     LoginAcknowledged,
     SelectKnownPacks,
     FinishConfiguration,
@@ -77,6 +83,7 @@ impl Display for PrePlayPacket {
             Self::Hello => formatter.write_str("hello packet"),
             Self::Key => formatter.write_str("key packet"),
             Self::CustomQueryAnswer => formatter.write_str("custom query answer"),
+            Self::OptionsApplied => formatter.write_str("options acknowledgement"),
             Self::LoginAcknowledged => formatter.write_str("login acknowledgement"),
             Self::SelectKnownPacks => formatter.write_str("known-pack selection"),
             Self::FinishConfiguration => formatter.write_str("configuration acknowledgement"),
@@ -104,12 +111,17 @@ enum LoginState {
     },
     Key {
         requested_username: String,
+        key_exchange: SessionKeyExchange,
     },
     Forwarding {
         transaction_id: i32,
         requested_username: String,
     },
     Authenticating,
+    ApplyingEncryption {
+        authenticated_profile: GameProfile,
+        session_keys: SessionKeys,
+    },
     ProtocolSwitching {
         authenticated_profile: GameProfile,
     },
@@ -156,6 +168,9 @@ impl PrePlayState {
             State::Login(LoginState::Authenticating) => {
                 PrePlayPhase::Login(LoginPhase::Authenticating)
             }
+            State::Login(LoginState::ApplyingEncryption { .. }) => {
+                PrePlayPhase::Login(LoginPhase::ApplyingEncryption)
+            }
             State::Login(LoginState::ProtocolSwitching { .. }) => {
                 PrePlayPhase::Login(LoginPhase::ProtocolSwitching)
             }
@@ -190,6 +205,10 @@ impl PrePlayState {
                 | (
                     State::Login(LoginState::Forwarding { .. }),
                     PrePlayPacket::CustomQueryAnswer
+                )
+                | (
+                    State::Login(LoginState::ApplyingEncryption { .. }),
+                    PrePlayPacket::OptionsApplied
                 )
                 | (
                     State::Login(LoginState::ProtocolSwitching { .. }),
@@ -248,20 +267,66 @@ impl PrePlayState {
     pub(crate) fn wait_for_key(
         &mut self,
         requested_username: String,
+        key_exchange: SessionKeyExchange,
     ) -> Result<(), PacketSequenceError> {
         self.expect(PrePlayPacket::Hello)?;
-        self.state = State::Login(LoginState::Key { requested_username });
+        self.state = State::Login(LoginState::Key {
+            requested_username,
+            key_exchange,
+        });
         Ok(())
     }
 
-    pub(crate) fn begin_authentication(&mut self) -> Result<String, PacketSequenceError> {
+    /// Accepts the client's key, returning the username from hello and the pending exchange.
+    pub(crate) fn begin_authentication(
+        &mut self,
+    ) -> Result<(String, SessionKeyExchange), PacketSequenceError> {
         self.expect(PrePlayPacket::Key)?;
-        let State::Login(LoginState::Key { requested_username }) = &mut self.state else {
-            return Err(self.unexpected(PrePlayPacket::Key));
-        };
-        let requested_username = mem::take(requested_username);
-        self.state = State::Login(LoginState::Authenticating);
-        Ok(requested_username)
+        let authenticating = State::Login(LoginState::Authenticating);
+        match mem::replace(&mut self.state, authenticating) {
+            State::Login(LoginState::Key {
+                requested_username,
+                key_exchange,
+            }) => Ok((requested_username, key_exchange)),
+            previous => {
+                self.state = previous;
+                Err(self.unexpected(PrePlayPacket::Key))
+            }
+        }
+    }
+
+    /// Waits for the client to confirm that it switched to `session_keys`.
+    pub(crate) fn wait_for_encryption(
+        &mut self,
+        authenticated_profile: GameProfile,
+        session_keys: SessionKeys,
+    ) -> Result<(), PacketSequenceError> {
+        if !matches!(&self.state, State::Login(LoginState::Authenticating)) {
+            return Err(self.unexpected(PrePlayPacket::OptionsApplied));
+        }
+        self.state = State::Login(LoginState::ApplyingEncryption {
+            authenticated_profile,
+            session_keys,
+        });
+        Ok(())
+    }
+
+    /// Accepts the encryption confirmation, leaving the profile to be verified.
+    pub(crate) fn finish_encryption(
+        &mut self,
+    ) -> Result<(GameProfile, SessionKeys), PacketSequenceError> {
+        self.expect(PrePlayPacket::OptionsApplied)?;
+        let authenticating = State::Login(LoginState::Authenticating);
+        match mem::replace(&mut self.state, authenticating) {
+            State::Login(LoginState::ApplyingEncryption {
+                authenticated_profile,
+                session_keys,
+            }) => Ok((authenticated_profile, session_keys)),
+            previous => {
+                self.state = previous;
+                Err(self.unexpected(PrePlayPacket::OptionsApplied))
+            }
+        }
     }
 
     /// Waits for the proxy's answer to the forwarding query sent with `transaction_id`.
@@ -372,12 +437,36 @@ mod tests {
     use uuid::Uuid;
 
     use steel_core::player::{GameProfile, offline_uuid};
+    use steel_crypto::session::{
+        STREAM_KEY_BYTES, SessionKeyExchange, SessionKeyStore, SessionKeys, SessionParameters,
+        StreamKey,
+    };
     use steel_protocol::utils::ConnectionProtocol;
 
     use super::{ConfigurationPhase, LoginPhase, PrePlayPacket, PrePlayPhase, PrePlayState};
 
     fn profile(id: Uuid, name: &str) -> GameProfile {
         GameProfile::new(id, name.to_owned(), Vec::new()).expect("valid test profile")
+    }
+
+    fn key_exchange() -> SessionKeyExchange {
+        SessionKeyStore::create().begin_exchange(SessionParameters {
+            server_name: "server",
+            protocol_version: 0,
+            authentication_requested: true,
+        })
+    }
+
+    fn session_keys() -> SessionKeys {
+        let stream_key = StreamKey {
+            key: [1; STREAM_KEY_BYTES],
+            iv: [2; STREAM_KEY_BYTES],
+        };
+        SessionKeys {
+            inbound: stream_key,
+            outbound: stream_key,
+            authentication_digest: String::new(),
+        }
     }
 
     fn login_state() -> PrePlayState {
@@ -394,17 +483,31 @@ mod tests {
         let authenticated_id = Uuid::from_u128(1);
 
         state
-            .wait_for_key("Steve".to_string())
+            .wait_for_key("Steve".to_string(), key_exchange())
             .expect("hello should start key exchange");
         assert_eq!(
             state
                 .begin_authentication()
-                .expect("key should start authentication"),
+                .expect("key should start authentication")
+                .0,
             "Steve"
         );
         state
-            .complete_login(profile(authenticated_id, "Steve"))
-            .expect("Mojang profile should complete login");
+            .wait_for_encryption(profile(authenticated_id, "Steve"), session_keys())
+            .expect("Mojang profile should start encryption");
+        assert!(state.acknowledge_login().is_err());
+        assert!(
+            state
+                .complete_login(profile(authenticated_id, "Steve"))
+                .is_err()
+        );
+        let (authenticated_profile, _) = state
+            .finish_encryption()
+            .expect("client should confirm encryption");
+        assert!(state.finish_encryption().is_err());
+        state
+            .complete_login(authenticated_profile)
+            .expect("encrypted connection should complete login");
         state
             .acknowledge_login()
             .expect("client should acknowledge login");
@@ -478,7 +581,7 @@ mod tests {
         assert_eq!(state.phase(), PrePlayPhase::Login(LoginPhase::Hello));
 
         state
-            .wait_for_key("Steve".to_string())
+            .wait_for_key("Steve".to_string(), key_exchange())
             .expect("hello should start key exchange");
 
         assert!(state.expect(PrePlayPacket::LoginAcknowledged).is_err());
@@ -508,7 +611,7 @@ mod tests {
     fn repeated_packets_do_not_advance_the_sequence() {
         let mut state = login_state();
         state
-            .wait_for_key("Steve".to_string())
+            .wait_for_key("Steve".to_string(), key_exchange())
             .expect("hello should start key exchange");
         assert!(state.expect(PrePlayPacket::Hello).is_err());
         assert_eq!(state.phase(), PrePlayPhase::Login(LoginPhase::Key));
@@ -516,7 +619,8 @@ mod tests {
         assert_eq!(
             state
                 .begin_authentication()
-                .expect("key should start authentication"),
+                .expect("key should start authentication")
+                .0,
             "Steve"
         );
         assert!(state.begin_authentication().is_err());

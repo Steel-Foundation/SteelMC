@@ -12,6 +12,7 @@ use smallvec::SmallVec;
 use steel_registry::{
     REGISTRY,
     blocks::{BlockRef, block_state_ext::BlockStateExt},
+    feature::FeatureHeightmap,
     vanilla_block_tags::BlockTag,
 };
 use steel_utils::BlockStateId;
@@ -33,6 +34,19 @@ pub enum HeightmapType {
     WorldSurfaceWg,
     /// Worldgen version of `OceanFloor`.
     OceanFloorWg,
+}
+
+impl From<FeatureHeightmap> for HeightmapType {
+    fn from(heightmap: FeatureHeightmap) -> Self {
+        match heightmap {
+            FeatureHeightmap::WorldSurface => Self::WorldSurface,
+            FeatureHeightmap::MotionBlocking => Self::MotionBlocking,
+            FeatureHeightmap::MotionBlockingNoLeaves => Self::MotionBlockingNoLeaves,
+            FeatureHeightmap::OceanFloor => Self::OceanFloor,
+            FeatureHeightmap::WorldSurfaceWg => Self::WorldSurfaceWg,
+            FeatureHeightmap::OceanFloorWg => Self::OceanFloorWg,
+        }
+    }
 }
 
 impl HeightmapType {
@@ -256,12 +270,6 @@ impl Heightmap {
         i32::from(self.data[index]) + self.min_y
     }
 
-    /// Gets the highest taken Y coordinate at the given position.
-    #[must_use]
-    pub fn get_highest_taken(&self, local_x: usize, local_z: usize) -> i32 {
-        self.get_first_available(local_x, local_z) - 1
-    }
-
     /// Sets the height at the given position.
     pub fn set_height(&mut self, local_x: usize, local_z: usize, height: i32) {
         debug_assert!(local_x < 16 && local_z < 16);
@@ -314,27 +322,6 @@ impl Heightmap {
             }
             // No opaque block found, set to min_y
             self.set_height(local_x, local_z, self.min_y);
-            return true;
-        }
-
-        false
-    }
-
-    /// Updates this heightmap for a direct write into a previously-air block.
-    ///
-    /// Vanilla's noise fill writes sections directly and updates the worldgen
-    /// heightmaps beside those writes. There is no downward scan in that path
-    /// because blocks are only being added to an empty terrain column.
-    pub fn update_for_initial_fill(
-        &mut self,
-        local_x: usize,
-        y: i32,
-        local_z: usize,
-        state: BlockStateId,
-    ) -> bool {
-        let first_available = self.get_first_available(local_x, local_z);
-        if self.map_type.is_opaque(state) && y >= first_available {
-            self.set_height(local_x, local_z, y + 1);
             return true;
         }
 
@@ -471,6 +458,16 @@ impl ChunkHeightmaps {
             }
             HeightmapType::OceanFloor => self.ocean_floor = Some(heightmap),
         }
+    }
+
+    /// Copies the heights of `source`, if present, to `target`.
+    pub(crate) fn copy(&mut self, source: HeightmapType, target: HeightmapType) {
+        let Some(source) = self.get(source) else {
+            return;
+        };
+        let mut heightmap = source.clone();
+        heightmap.map_type = target;
+        self.replace(heightmap);
     }
 
     /// Returns a mutable reference to a heightmap, creating it if it doesn't exist.
@@ -702,24 +699,6 @@ mod tests {
             .blocks
             .get_default_state_id(&vanilla_blocks::COBWEB);
         assert!(!HeightmapType::OceanFloorWg.is_opaque(cobweb));
-    }
-
-    #[test]
-    fn initial_fill_update_tracks_only_matching_blocks() {
-        init_test_state();
-
-        let water = REGISTRY.blocks.get_default_state_id(&vanilla_blocks::WATER);
-        let stone = REGISTRY.blocks.get_default_state_id(&vanilla_blocks::STONE);
-
-        let mut ocean_floor = Heightmap::new(HeightmapType::OceanFloorWg, 0, 16);
-        assert!(!ocean_floor.update_for_initial_fill(0, 12, 0, water));
-        assert_eq!(ocean_floor.get_first_available(0, 0), 0);
-
-        assert!(ocean_floor.update_for_initial_fill(0, 5, 0, stone));
-        assert_eq!(ocean_floor.get_first_available(0, 0), 6);
-
-        assert!(!ocean_floor.update_for_initial_fill(0, 4, 0, stone));
-        assert_eq!(ocean_floor.get_first_available(0, 0), 6);
     }
 
     #[test]

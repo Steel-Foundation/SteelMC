@@ -3,7 +3,7 @@ use std::sync::Arc;
 use glam::DVec3;
 
 use steel_macros::block_behavior;
-use steel_registry::blocks::{BlockRef, block_state_ext::BlockStateExt as _, shapes::VoxelShape};
+use steel_registry::blocks::{BlockRef, shapes::VoxelShape};
 use steel_registry::{sound_events, vanilla_damage_types, vanilla_entities};
 use steel_utils::entity_events::EntityStatus;
 use steel_utils::{BlockLocalAabb, BlockPos, BlockStateId};
@@ -182,12 +182,7 @@ impl BlockBehavior for HoneyBlock {
         damage_applied: bool,
     ) {
         if damage_applied {
-            let sound_type = state.get_block().config.sound_type;
-            entity.play_sound(
-                sound_type.fall_sound,
-                sound_type.volume * 0.5,
-                sound_type.pitch * 0.75,
-            );
+            entity.play_fall_on_block_sound(state);
         }
     }
 
