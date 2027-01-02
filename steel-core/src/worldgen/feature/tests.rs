@@ -2,7 +2,7 @@ use glam::IVec3;
 
 use steel_registry::Registry;
 use steel_registry::blocks::properties::BlockStateProperties;
-use steel_registry::feature::FluidStateData;
+use steel_registry::fluid::FluidState;
 use steel_registry::structure::TerrainAdjustment;
 use steel_registry::{vanilla_blocks, vanilla_fluids};
 use steel_utils::random::{Random as _, worldgen_random::WorldgenRandom};
@@ -340,18 +340,10 @@ fn spring_source_fluid_state_creates_vanilla_legacy_source_block() {
     let mut registry = Registry::new_vanilla();
     registry.freeze();
 
-    let data = FluidStateData {
-        fluid: &vanilla_fluids::WATER,
-        properties: &[("falling", "true")],
-    };
-
-    let fluid_state = FeatureDecorationRunner::fluid_state_from_data(&data);
-    assert_eq!(fluid_state.fluid_id, &vanilla_fluids::WATER);
-    assert_eq!(fluid_state.amount, 8);
-    assert!(fluid_state.falling);
-
-    let block_state =
-        FeatureDecorationRunner::legacy_block_from_fluid_state(&registry, fluid_state);
+    let block_state = FeatureDecorationRunner::legacy_block_from_fluid_state(
+        &registry,
+        FluidState::source(&vanilla_fluids::WATER),
+    );
     assert_eq!(
         registry.blocks.by_state_id(block_state),
         Some(&vanilla_blocks::WATER)

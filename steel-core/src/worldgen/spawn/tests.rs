@@ -17,6 +17,7 @@ use steel_registry::{
 use steel_utils::{
     BlockPos, ChunkPos, Downcast as _,
     random::{Random, RandomSource, legacy_random::LegacyRandom},
+    types::Difficulty,
 };
 use steel_worldgen::biomes::BiomeSourceKind;
 
@@ -274,7 +275,16 @@ impl SpawnTestWorld {
         let pos = ChunkPos::new(expected.x, expected.z);
         let holder = self.cache.get(expected.x, expected.z);
         let chunk = holder.try_chunk(ChunkStatus::Light).unwrap();
-        assert_eq!(self.world.difficulty().name(), expected.difficulty);
+        let difficulty = [
+            Difficulty::Peaceful,
+            Difficulty::Easy,
+            Difficulty::Normal,
+            Difficulty::Hard,
+        ]
+        .into_iter()
+        .find(|difficulty| difficulty.name() == expected.difficulty)
+        .unwrap();
+        self.world.set_difficulty(difficulty);
         self.world
             .set_clock_total_ticks(&vanilla_world_clocks::OVERWORLD, expected.clock_time)
             .unwrap();

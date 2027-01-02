@@ -19,7 +19,7 @@ pub(crate) fn generate(
     let Some(chunk) = holder.try_chunk(ChunkStatus::Terrain) else {
         panic!("Chunk not found at status Terrain");
     };
-    chunk.prime_final_heightmaps();
+    chunk.set_noise_biomes(None);
 
     let world_seed = context.world().seed();
     let region_random = context

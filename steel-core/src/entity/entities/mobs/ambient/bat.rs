@@ -99,7 +99,7 @@ impl EntityTable for BatEntity {
         push_entity: |_, _| {},
         tick: Self::entity_tick,
         // `Bat.checkFallDamage` does nothing.
-        check_fall_damage: |_, _, _, _, _, _| {},
+        check_fall_damage: |_, _, _, _, _| {},
         hurt: Self::entity_hurt,
         ..mob::entity_props()
     };

@@ -3,7 +3,6 @@
 use std::sync::Arc;
 
 use glam::DVec3;
-use rustc_hash::FxHashMap;
 
 use steel_registry::vanilla_game_rules::MOB_GRIEFING;
 use steel_registry::{vanilla_entities, vanilla_game_events};
@@ -38,7 +37,6 @@ pub(super) struct ServerExplosion<'a> {
     damage_source: DamageSource,
     damage_calculator: SelectedDamageCalculator<'a>,
     immutable_block_calculator: Option<&'a dyn ImmutableExplosionBlockCalculator>,
-    pub(super) hit_players: FxHashMap<i32, DVec3>,
 }
 
 impl<'a> ServerExplosion<'a> {
@@ -82,7 +80,6 @@ impl<'a> ServerExplosion<'a> {
             damage_source,
             damage_calculator,
             immutable_block_calculator,
-            hit_players: FxHashMap::default(),
         }
     }
 

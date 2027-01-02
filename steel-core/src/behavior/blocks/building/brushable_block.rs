@@ -135,10 +135,10 @@ impl Fallable for BrushableBlock {
         entity: &FallingBlockEntity,
     ) {
         let center = entity.bounding_box().center();
-        world.destroy_block_effect(
+        world.destroy_block_effect_by_entity(
+            entity.as_entity(),
             BlockPos::from(center),
-            u32::from(entity.block_state().0),
-            None,
+            entity.block_state(),
         );
         world.game_event_at(
             &vanilla_game_events::BLOCK_DESTROY,

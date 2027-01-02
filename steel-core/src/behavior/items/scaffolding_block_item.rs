@@ -32,7 +32,7 @@ impl ScaffoldingBlockItem {
             |place_context| self.update_placement_context(place_context),
             SurvivalCheck::Skipped,
             BlockItem::place_block,
-            self.block.config.sound_type.place_sound,
+            self.block.config.block_sound_set.place_sound.as_ref(),
             |context| self.base.get_state_for_placement(context),
         )
     }

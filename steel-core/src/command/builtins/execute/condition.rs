@@ -5,7 +5,7 @@ use std::sync::Arc;
 use simdnbt::owned::NbtTag;
 use text_components::TextComponent;
 
-use steel_registry::{blocks::block_state_ext::BlockStateExt as _, vanilla_blocks};
+use steel_registry::{REGISTRY, blocks::block_state_ext::BlockStateExt as _, vanilla_blocks};
 use steel_utils::{
     BlockPos, BoundingBox, ChunkPos, SectionPos,
     nbt::{NbtPath, compare_nbt_compounds},
@@ -389,7 +389,7 @@ fn biome_matches(context: &SteelCommandContext<CommandSource>) -> Result<bool, C
         CommandSyntaxError::dynamic(TextComponent::from(&translations::ARGUMENT_POS_UNLOADED))
     })?;
     let expected = context.biome_or_tag("biome")?;
-    Ok(expected.matches(biome))
+    Ok(expected.matches(&REGISTRY.biomes, biome))
 }
 
 pub fn loaded_block_position(

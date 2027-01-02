@@ -29,11 +29,6 @@ pub enum ClipBlockShape {
     Outline,
     /// `ClipContext.Block.VISUAL`
     Visual,
-    /// `ClipContext.Block.FALLDAMAGE_RESETTING`
-    FallDamageResetting {
-        /// Whether the clip context entity is a player.
-        entity_is_player: bool,
-    },
 }
 
 /// Fluid shape filter used by vanilla-style world clipping.
@@ -939,42 +934,7 @@ impl World {
             ClipBlockShape::Visual => {
                 Self::clip_shape(pos, from, to, state.get_visual_shape_at(pos))
             }
-            ClipBlockShape::FallDamageResetting { entity_is_player } => Self::clip_shape(
-                pos,
-                from,
-                to,
-                OffsetVoxelShape::without_offset(
-                    self.fall_damage_resetting_shape(state, entity_is_player),
-                ),
-            ),
         }
-    }
-
-    pub(super) fn fall_damage_resetting_shape(
-        &self,
-        state: BlockStateId,
-        entity_is_player: bool,
-    ) -> VoxelShape {
-        let block = state.get_block();
-        if block.has_tag(BlockTag::FALL_DAMAGE_RESETTING) {
-            return VoxelShape::FULL_BLOCK;
-        }
-
-        if !entity_is_player {
-            return VoxelShape::EMPTY;
-        }
-
-        if block == &vanilla_blocks::END_GATEWAY || block == &vanilla_blocks::END_PORTAL {
-            return VoxelShape::FULL_BLOCK;
-        }
-
-        if block == &vanilla_blocks::NETHER_PORTAL
-            && self.get_game_rule(&PLAYERS_NETHER_PORTAL_DEFAULT_DELAY) == 0
-        {
-            return VoxelShape::FULL_BLOCK;
-        }
-
-        VoxelShape::EMPTY
     }
 
     pub(super) fn clip_fluid_shape(
@@ -1024,7 +984,7 @@ impl World {
         }
     }
 
-    pub(super) fn clip_shape(
+    pub(crate) fn clip_shape(
         block_pos: BlockPos,
         from: DVec3,
         to: DVec3,

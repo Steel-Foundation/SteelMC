@@ -248,6 +248,7 @@ mod loot_containers;
 mod loot_saves;
 mod perf;
 mod player_limit;
+mod spawn_protection;
 
 #[test]
 #[expect(
@@ -4413,6 +4414,7 @@ default = true
             PermissionGroupsConfig::default(),
             PermissionCollectionsConfig::default(),
         ),
+        "test",
     )
     .await
 }

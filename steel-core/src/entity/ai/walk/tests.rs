@@ -121,7 +121,7 @@ fn path_type_from_state_matches_core_vanilla_special_cases() {
     assert_eq!(classify(water), PathType::Water);
     assert_eq!(classify(lava), PathType::Lava);
     assert_eq!(classify(cactus), PathType::Damaging);
-    assert_eq!(classify(honey), PathType::StickyHoney);
+    assert_eq!(classify(honey), PathType::Sticky);
     assert_eq!(classify(pointed_dripstone), PathType::DamageCautious);
     assert_eq!(classify(sulfur_spike), PathType::DamageCautious);
 }

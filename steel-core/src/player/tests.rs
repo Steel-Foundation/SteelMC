@@ -244,17 +244,18 @@ fn removed_entity_ids(packet: &EncodedPacket) -> Vec<i32> {
     entity_ids
 }
 
+fn sound_packet_payload(packet: &EncodedPacket) -> Option<Cursor<&[u8]>> {
+    let mut cursor = Cursor::new(packet.encoded_data.as_slice());
+    VarInt::read(&mut cursor).ok()?;
+
+    (VarInt::read(&mut cursor).ok()?.0 == C_SOUND).then_some(cursor)
+}
+
 fn sound_packet_ids(packets: &[EncodedPacket]) -> Vec<i32> {
     packets
         .iter()
-        .filter_map(|packet| {
-            let mut cursor = Cursor::new(packet.encoded_data.as_slice());
-            VarInt::read(&mut cursor).ok()?;
-            if VarInt::read(&mut cursor).ok()?.0 != C_SOUND {
-                return None;
-            }
-            Some(VarInt::read(&mut cursor).ok()?.0)
-        })
+        .filter_map(sound_packet_payload)
+        .filter_map(|mut cursor| VarInt::read(&mut cursor).ok().map(|id| id.0))
         .collect()
 }
 
@@ -1944,9 +1945,43 @@ fn releasing_a_bow_adopts_the_replacement_held_stack() {
 }
 
 #[test]
-fn burning_entity_freezes_before_powder_snow_extinguishes_it() {
+fn potion_effect_keeps_its_full_duration_on_the_tick_it_is_applied() {
+    use steel_registry::data_components::components::PotionContents;
+    use steel_registry::vanilla_potions;
+
     init_vanilla_registry();
-    let world_fixture = fresh_test_world("burning_entity_freezes");
+    init_behaviors();
+    let fixture = fresh_loaded_test_world("potion_effect_duration_on_finish");
+    let player = test_player(Arc::clone(&fixture.world));
+    let living = player.living();
+    let potion = &vanilla_potions::SWIFTNESS;
+    player
+        .inventory
+        .lock()
+        .set_selected_item(PotionContents::create_item_stack(
+            &vanilla_items::POTION,
+            potion,
+        ));
+    living.start_using_item(InteractionHand::MainHand);
+    for _ in 1..living.living_base().use_item_remaining() {
+        living.updating_using_item();
+    }
+
+    let remaining = || {
+        living
+            .mob_effect(vanilla_mob_effects::SPEED)
+            .map(|effect| effect.duration())
+    };
+    player.tick();
+    assert_eq!(remaining(), Some(potion.effects[0].duration));
+    player.tick();
+    assert_eq!(remaining(), Some(potion.effects[0].duration - 1));
+}
+
+#[test]
+fn powder_snow_extinguishes_a_burning_entity_without_freezing_it() {
+    init_vanilla_registry();
+    let world_fixture = fresh_test_world("powder_snow_extinguishes_burning_entity");
     let player = test_player(Arc::clone(&world_fixture.world));
     player.set_remaining_fire_ticks(steel_utils::TICKS_PER_SECOND);
     assert!(player.is_on_fire());
@@ -1956,7 +1991,7 @@ fn burning_entity_freezes_before_powder_snow_extinguishes_it() {
     effects.apply_and_clear(player.as_ref());
 
     assert!(!player.is_on_fire());
-    assert_eq!(player.ticks_frozen(), 1);
+    assert_eq!(player.ticks_frozen(), 0);
 }
 
 #[test]
@@ -2134,11 +2169,11 @@ fn mace_landing_burst_waits_for_a_landing_with_fall_distance() {
     let pos = BlockPos::new(0, 63, 0);
     player.set_spawn_extra_particles_on_fall(true);
 
-    Arc::clone(&entity).check_fall_damage(0.0, true, state, pos, world);
+    Arc::clone(&entity).check_fall_damage(true, state, pos, world);
     assert!(player.spawn_extra_particles_on_fall());
 
     player.set_fall_distance(3.0);
-    Arc::clone(&entity).check_fall_damage(0.0, true, state, pos, world);
+    Arc::clone(&entity).check_fall_damage(true, state, pos, world);
     assert!(!player.spawn_extra_particles_on_fall());
 }
 

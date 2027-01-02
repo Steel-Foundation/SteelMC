@@ -268,7 +268,7 @@ impl FlatNode {
     fn distance(&self, target: &[i64; PARAMETER_COUNT]) -> i64 {
         let mut d = 0i64;
         for i in 0..PARAMETER_COUNT {
-            let di = (target[i] - self.maxs[i])
+            let di = (target[i] - self.maxs[i] + 1)
                 .max(self.mins[i] - target[i])
                 .max(0);
             d += di * di;
@@ -541,14 +541,14 @@ mod tests {
             .into_iter()
             .enumerate()
             .map(|(index, (min, max, depth))| {
-                let zero = Parameter::new(0, 0);
+                let unit = Parameter::new(0, 1);
                 let point = ParameterPoint::new(
                     Parameter::new(min, max),
-                    zero,
-                    zero,
-                    zero,
+                    unit,
+                    unit,
+                    unit,
                     Parameter::new(depth, depth),
-                    zero,
+                    unit,
                     0,
                 );
                 (point, index)

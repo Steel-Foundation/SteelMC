@@ -172,7 +172,7 @@ impl WalkNodeEvaluator {
         let path_type_above = self.get_path_type_of_mob(context, pos_x, pos_y + 1, pos_z);
         let current_path_type = self.get_path_type_of_mob(context, pos_x, pos_y, pos_z);
         let jump_size = if self.settings.pathfinding_malus(path_type_above) >= 0.0
-            && current_path_type != PathType::StickyHoney
+            && current_path_type != PathType::Sticky
         {
             fast_floor(f64::from(self.settings.max_up_step()).max(1.0))
         } else {
@@ -368,7 +368,7 @@ impl WalkNodeEvaluator {
             && request.jump_size > 0
             && (path_type != PathType::Fence || self.settings.can_walk_over_fences())
             && path_type != PathType::UnpassableRail
-            && path_type != PathType::Trapdoor
+            && path_type != PathType::DropDown
             && path_type != PathType::PowderSnow
         {
             return self.try_jump_on(context, collision, request);

@@ -16,6 +16,8 @@ use quote::quote;
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
 
+use steel_utils::Identifier;
+
 #[derive(Debug, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct BlockConfig {
@@ -42,8 +44,8 @@ pub struct BlockConfig {
     pub requires_correct_tool_for_drops: bool,
     pub instrument: Cow<'static, str>,
     pub replaceable: bool,
-    #[serde(default, rename = "sound_type")]
-    pub sound_type: Option<Cow<'static, str>>,
+    #[serde(default, rename = "block_sound_set")]
+    pub block_sound_set: Option<Identifier>,
     pub loot_table: Option<String>,
 }
 
@@ -74,23 +76,26 @@ impl BlockConfig {
             requires_correct_tool_for_drops: false,
             instrument: Cow::Borrowed("HARP"),
             replaceable: false,
-            sound_type: None,
+            block_sound_set: None,
             loot_table: None,
         }
     }
 }
 
+/// Block-local box as `[min_x, min_y, min_z, max_x, max_y, max_z]`.
+type BlockBox = [f64; 6];
+
 #[derive(Deserialize, Clone, Debug)]
 pub struct ShapeOverwrite {
     pub offset: u16,
-    pub shapes: Vec<u16>,
+    pub shapes: Vec<BlockBox>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct ShapeData {
     #[serde(default, rename = "usesOffset")]
     pub uses_offset: bool,
-    pub default: Vec<u16>,
+    pub default: Vec<BlockBox>,
     pub overwrites: Vec<ShapeOverwrite>,
 }
 
@@ -152,11 +157,6 @@ pub struct StateFluidData {
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Block {
-    #[expect(
-        dead_code,
-        reason = "extracted block ids are retained for validation context"
-    )]
-    pub id: u16,
     pub name: String,
     pub properties: Vec<String>,
     // example bool_true, int_5, enum_Direction_Down
@@ -176,15 +176,8 @@ pub struct Block {
 }
 
 #[derive(Deserialize, Clone, Debug)]
-pub struct Shape {
-    pub min: [f64; 3],
-    pub max: [f64; 3],
-}
-
-#[derive(Deserialize, Clone, Debug)]
 pub struct BlockAssets {
     pub blocks: Vec<Block>,
-    pub shapes: Vec<Shape>,
 }
 
 /// Converts a push reaction string to a `TokenStream` representing the enum variant
@@ -342,12 +335,25 @@ fn generate_builder_calls(bp: &BlockConfig, default_props: &BlockConfig) -> Vec<
         let val = bp.replaceable;
         builder_calls.push(quote! { .replaceable(#val) });
     }
-    if let Some(sound_type) = &bp.sound_type {
-        let sound_type_ident = Ident::new(sound_type, Span::call_site());
-        builder_calls.push(quote! { .sound_type(crate::sound_types::#sound_type_ident) });
+    if let Some(sound_set) = &bp.block_sound_set {
+        let sound_set = Ident::new(&sound_set.path.to_shouty_snake_case(), Span::call_site());
+        builder_calls.push(quote! {
+            .block_sound_set(&crate::vanilla_block_sound_sets::#sound_set)
+        });
     }
 
     builder_calls
+}
+
+fn fluid_state_token(fluid: &str, amount: u8, falling: bool) -> TokenStream {
+    const FULL_AMOUNT: u8 = 8;
+
+    let fluid = Ident::new(&fluid.to_shouty_snake_case(), Span::call_site());
+    match amount {
+        0 => quote! { FluidState::EMPTY },
+        FULL_AMOUNT if !falling => quote! { FluidState::source(&vanilla_fluids::#fluid) },
+        _ => quote! { FluidState::flowing(&vanilla_fluids::#fluid, #amount) },
+    }
 }
 
 fn generate_loot_table_builder_call(loot_table: Option<&str>) -> TokenStream {
@@ -448,9 +454,12 @@ fn generate_default_state(block: &Block) -> TokenStream {
     }
 }
 
-/// `VoxelShape` pool that deduplicates shape combinations.
+/// `VoxelShape` pool that deduplicates boxes and shape combinations.
 /// Maps block-local box index combinations to a `ShapeId`.
 struct VoxelShapePool {
+    // Maps the bits of a box's coordinates to its index in `box_list`.
+    boxes: FxHashMap<[u64; 6], u16>,
+    box_list: Vec<BlockBox>,
     // Maps sorted block-local box indices to ShapeId.
     shapes: FxHashMap<Vec<u16>, u16>,
     // Ordered list of shapes for generation
@@ -460,6 +469,8 @@ struct VoxelShapePool {
 impl VoxelShapePool {
     fn new() -> Self {
         let mut pool = Self {
+            boxes: FxHashMap::default(),
+            box_list: Vec::new(),
             shapes: FxHashMap::default(),
             shape_list: Vec::new(),
         };
@@ -467,6 +478,22 @@ impl VoxelShapePool {
         pool.get_or_insert(vec![]); // EMPTY = 0
         pool.get_or_insert(vec![u16::MAX]); // FULL_BLOCK = 1 (special marker)
         pool
+    }
+
+    fn box_indices(&mut self, boxes: &[BlockBox]) -> Vec<u16> {
+        boxes
+            .iter()
+            .map(|block_box| {
+                *self
+                    .boxes
+                    .entry(block_box.map(f64::to_bits))
+                    .or_insert_with(|| {
+                        let index = self.box_list.len() as u16;
+                        self.box_list.push(*block_box);
+                        index
+                    })
+            })
+            .collect()
     }
 
     fn get_or_insert(&mut self, aabb_indices: Vec<u16>) -> u16 {
@@ -555,13 +582,14 @@ fn generate_shape_match(
     voxel_pool: &mut VoxelShapePool,
 ) -> (u16, Vec<(Vec<u16>, u16)>) {
     // Get default shape ID
-    let default_id = voxel_pool.get_or_insert(shape_data.default.clone());
+    let default_indices = voxel_pool.box_indices(&shape_data.default);
+    let default_id = voxel_pool.get_or_insert(default_indices);
 
     // Group overwrites by their shape (to combine offsets with | patterns)
     let mut shape_to_offsets: FxHashMap<Vec<u16>, Vec<u16>> = FxHashMap::default();
     for overwrite in &shape_data.overwrites {
         shape_to_offsets
-            .entry(overwrite.shapes.clone())
+            .entry(voxel_pool.box_indices(&overwrite.shapes))
             .or_default()
             .push(overwrite.offset);
     }
@@ -734,18 +762,12 @@ pub(crate) fn build() -> TokenStream {
     }
 
     // Generate block-local box constants.
-    let aabb_consts: Vec<TokenStream> = block_assets
-        .shapes
+    let aabb_consts: Vec<TokenStream> = voxel_pool
+        .box_list
         .iter()
         .enumerate()
-        .map(|(i, shape)| {
+        .map(|(i, &[min_x, min_y, min_z, max_x, max_y, max_z])| {
             let name = Ident::new(&format!("BOX_{i}"), Span::call_site());
-            let min_x = shape.min[0];
-            let min_y = shape.min[1];
-            let min_z = shape.min[2];
-            let max_x = shape.max[0];
-            let max_y = shape.max[1];
-            let max_z = shape.max[2];
             quote! {
                 const #name: BlockLocalAabb =
                     BlockLocalAabb::new(#min_x, #min_y, #min_z, #max_x, #max_y, #max_z);
@@ -946,27 +968,21 @@ pub(crate) fn build() -> TokenStream {
                 quote! { StateBooleanOverwrite::new(#offset, #value) }
             })
             .collect::<Vec<_>>();
-        let default_fluid = Ident::new(
-            &block.fluid_state.default.fluid.to_shouty_snake_case(),
-            Span::call_site(),
+        let default_fluid = &block.fluid_state.default;
+        let default_fluid_state = fluid_state_token(
+            &default_fluid.fluid,
+            default_fluid.amount,
+            default_fluid.falling,
         );
-        let default_fluid_amount = block.fluid_state.default.amount;
-        let default_fluid_falling = block.fluid_state.default.falling;
         let fluid_overwrites = block
             .fluid_state
             .overwrites
             .iter()
             .map(|overwrite| {
                 let offset = overwrite.offset;
-                let fluid = Ident::new(&overwrite.fluid.to_shouty_snake_case(), Span::call_site());
-                let amount = overwrite.amount;
-                let falling = overwrite.falling;
-                quote! {
-                    StateFluidOverwrite::new(
-                        #offset,
-                        FluidState::new(&vanilla_fluids::#fluid, #amount, #falling),
-                    )
-                }
+                let fluid_state =
+                    fluid_state_token(&overwrite.fluid, overwrite.amount, overwrite.falling);
+                quote! { StateFluidOverwrite::new(#offset, #fluid_state) }
             })
             .collect::<Vec<_>>();
 
@@ -1064,11 +1080,7 @@ pub(crate) fn build() -> TokenStream {
                 ),
             ).with_fluid_state(
                 StateFluidData::new(
-                    FluidState::new(
-                        &vanilla_fluids::#default_fluid,
-                        #default_fluid_amount,
-                        #default_fluid_falling,
-                    ),
+                    #default_fluid_state,
                     &[#(#fluid_overwrites),*],
                 ),
             ).with_randomly_ticking(

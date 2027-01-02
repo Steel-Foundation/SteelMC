@@ -25,7 +25,6 @@ impl FeatureDecorationRunner {
         random: &mut WorldgenRandom,
         decorators: &[TreeDecorator],
         placement: &mut TreePlacement,
-        biome_zoom_seed: i64,
         place_nested: NestedFeaturePlacer<L>,
     ) {
         for decorator in decorators {
@@ -87,7 +86,6 @@ impl FeatureDecorationRunner {
                         *trunk_probability,
                         *ground_probability,
                         placement,
-                        biome_zoom_seed,
                         place_nested,
                     );
                 }
@@ -794,7 +792,6 @@ impl FeatureDecorationRunner {
         trunk_probability: f32,
         ground_probability: f32,
         placement: &mut TreePlacement,
-        biome_zoom_seed: i64,
         place_nested: NestedFeaturePlacer<L>,
     ) {
         let mut shuffled_logs = Self::sorted_tree_positions(&placement.trunks);
@@ -817,7 +814,6 @@ impl FeatureDecorationRunner {
                 random,
                 &pale_moss_patch.kind,
                 origin.above(),
-                biome_zoom_seed,
             );
         }
 
