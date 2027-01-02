@@ -19,6 +19,7 @@ use crate::worldgen::generator::noise_column::{NoiseBlock, NoiseColumn};
 use crate::worldgen::generator::{GenerationChunk, TerrainPhase};
 
 const CHUNK_WIDTH: usize = 16;
+const INLINE_ORE_VEIN_RESULTS: usize = 2;
 const COLUMN_COUNT: usize = CHUNK_WIDTH * CHUNK_WIDTH;
 /// Height difference between neighboring columns that surface rules treat as steep.
 const STEEP_HEIGHT_DIFFERENCE: i32 = 4;
@@ -550,9 +551,13 @@ impl<'a, N: DimensionNoises> MaterialRule<'a, N> {
         N::try_apply_surface_rule(&mut context)
     }
 
-    fn ore_vein_results(&mut self, block_y: i32) -> SmallVec<[Option<BlockStateId>; 2]> {
+    fn ore_vein_results(
+        &mut self,
+        block_y: i32,
+    ) -> SmallVec<Option<BlockStateId>, INLINE_ORE_VEIN_RESULTS> {
         let value_count = N::material_ore_vein_value_count();
-        let mut results = SmallVec::from_elem(None, value_count / 2);
+        let mut results = smallvec::from_elem(None, value_count / 2);
+
         let index_y = (block_y - N::Settings::MIN_Y) as usize;
         if index_y >= ore_vein_height::<N>() {
             return results;

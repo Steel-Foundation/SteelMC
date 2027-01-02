@@ -37,7 +37,7 @@ tracing.workspace = true
 
 
 # Cryptography
-crc32c = "0.6.8"
+crc32c = "0.6.9"
 
 # Utilities
 enum_dispatch.workspace = true
@@ -65,12 +65,12 @@ syn = { workspace = true, features = ["full"], optional = true }
 phf_codegen.workspace = true
 
 # Utilities
-chrono.workspace = true
+jiff.workspace = true
 heck.workspace = true
 text_components = { workspace = true, features = ["build"] }
 reqwest = { workspace = true, features = ["blocking"] }
 sha1.workspace = true
-zip = { version = "9.4.0", default-features = false, features = ["deflate"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 
 [[bench]]
 name = "xoroshiro"

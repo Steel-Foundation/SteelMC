@@ -21,6 +21,7 @@ const BLOCK_COLLISION_EPSILON: f64 = 1.0e-7;
 const ENTITY_COLLISION_EPSILON: f64 = 1.0e-7;
 // Bound the temporary snapshot to at most one full chunk section.
 const MAX_PREFETCHED_COLLISION_BLOCKS: usize = 4096;
+const INLINE_BLOCK_COLLISION_CANDIDATES: usize = 64;
 
 /// Trait for querying collision shapes from the world.
 ///
@@ -382,7 +383,7 @@ impl<'a> WorldCollisionProvider<'a> {
     fn prefetched_block_collision_candidates(
         &self,
         bounds: BlockCollisionSearchBounds,
-    ) -> Option<SmallVec<[BlockCollisionCandidate; 64]>> {
+    ) -> Option<SmallVec<BlockCollisionCandidate, INLINE_BLOCK_COLLISION_CANDIDATES>> {
         if bounds
             .block_count()
             .is_none_or(|count| count > MAX_PREFETCHED_COLLISION_BLOCKS)

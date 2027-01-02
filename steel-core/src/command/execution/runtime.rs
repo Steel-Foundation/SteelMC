@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use simdnbt::owned::NbtCompound;
 use text_components::TextComponent;
 
@@ -251,7 +251,7 @@ where
     }
 
     /// Returns a parsed duration
-    pub(crate) fn duration(&self, name: &str) -> Result<DateTime<Utc>, CommandSyntaxError> {
+    pub(crate) fn duration(&self, name: &str) -> Result<Timestamp, CommandSyntaxError> {
         self.typed_argument::<DurationValue>(name)
             .map(|value| value.0)
     }
