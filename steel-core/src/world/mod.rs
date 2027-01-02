@@ -699,8 +699,9 @@ impl World {
         let entity_tick = {
             let _span = tracing::trace_span!("entity_tick").entered();
             let start = Instant::now();
-            self.entity_manager
-                .tick_entities(tick_count as i32, runs_normally);
+            self.entity_manager.tick_entities(runs_normally, |pos| {
+                self.chunk_map.in_entity_ticking_range(pos)
+            });
             start.elapsed()
         };
 

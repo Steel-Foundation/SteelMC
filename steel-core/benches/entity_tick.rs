@@ -13,7 +13,7 @@ fn tick_entities(c: &mut Criterion) {
         group.throughput(Throughput::Elements(count as u64));
         group.bench_with_input(BenchmarkId::from_parameter(count), &count, |b, &count| {
             let manager = manager_with_entities(count);
-            b.iter(|| manager.tick_entities(0, true));
+            b.iter(|| manager.tick_entities(true, |_| true));
         });
     }
 

@@ -270,16 +270,15 @@ pub enum EntityOwnership {
 
 /// Entity visibility for a chunk column.
 ///
-/// Mirrors vanilla `Visibility`: hidden chunks keep entity data inactive,
-/// tracked chunks expose entities to lookup/tracking, and ticking chunks also
-/// run manager-owned entity ticks.
+/// Ticking visibility is determined by load readiness. The simulation range
+/// separately gates regular ticks for entities on the tick list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntityVisibility {
     /// Not accessible to entity lookup/tracking and not ticking.
     Hidden,
     /// Accessible to entity lookup/tracking but not ticking.
     Tracked,
-    /// Accessible to entity lookup/tracking and ticking.
+    /// Accessible to entity lookup/tracking and part of the entity tick list.
     Ticking,
 }
 
@@ -1774,8 +1773,12 @@ impl WorldEntityManager {
         self.state.read().live_by_id.len()
     }
 
-    /// Ticks live entities currently in the ticking visibility set.
-    pub fn tick_entities(&self, _tick_count: i32, runs_normally: bool) {
+    /// Checks despawn for entities on the tick list and runs regular ticks in simulation range.
+    pub fn tick_entities(
+        &self,
+        runs_normally: bool,
+        in_entity_ticking_range: impl Fn(ChunkPos) -> bool,
+    ) {
         let tick_candidates = self.ticking_entity_ids();
         for entity_id in tick_candidates {
             let Some(entity) = self.tickable_entity(entity_id) else {
@@ -1792,6 +1795,12 @@ impl WorldEntityManager {
 
             entity.check_despawn();
             if entity.is_removed() {
+                continue;
+            }
+
+            if entity.entity_type() != &vanilla_entities::PLAYER
+                && !in_entity_ticking_range(ChunkPos::from_entity_pos(entity.position()))
+            {
                 continue;
             }
 

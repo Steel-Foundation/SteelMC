@@ -422,14 +422,14 @@ fn hidden_chunk_passenger_is_not_ticked_by_loaded_vehicle() {
     let _ = manager.update_chunk_visibility(passenger_chunk, EntityVisibility::Hidden);
     let _ = manager.prepare_chunk_unload(passenger_chunk);
 
-    manager.tick_entities(0, true);
+    manager.tick_entities(true, |_| true);
     assert_eq!(vehicle.tick_count(), 1);
     assert_eq!(passenger.tick_count(), 0);
 
     let changes = manager.update_chunk_visibility(passenger_chunk, EntityVisibility::Ticking);
     assert_eq!(changes.lifecycle.tracking_started.len(), 1);
     assert_eq!(changes.lifecycle.ticking_started.len(), 1);
-    manager.tick_entities(1, true);
+    manager.tick_entities(true, |_| true);
     assert_eq!(vehicle.tick_count(), 2);
     assert_eq!(passenger.tick_count(), 1);
 }
@@ -457,7 +457,7 @@ fn non_passenger_tick_snapshots_old_position_and_rotation_before_tick() {
             .is_ok()
     );
 
-    manager.tick_entities(0, true);
+    manager.tick_entities(true, |_| true);
 
     assert_eq!(entity.old_position(), start);
     assert_eq!(entity.base().old_rotation(), (45.0, 10.0));
@@ -495,7 +495,7 @@ fn passenger_tick_snapshots_old_position_and_rotation_before_ride_tick() {
             .is_ok()
     );
 
-    manager.tick_entities(0, true);
+    manager.tick_entities(true, |_| true);
 
     assert_eq!(passenger.tick_count(), 1);
     assert_eq!(passenger.old_position(), start);

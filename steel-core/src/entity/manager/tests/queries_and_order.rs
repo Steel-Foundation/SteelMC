@@ -359,7 +359,7 @@ fn visibility_transitions_separate_tracking_and_ticking() {
     assert_eq!(update.lifecycle.tracking_started.len(), 1);
     assert!(Arc::ptr_eq(&update.lifecycle.tracking_started[0], &entity));
     assert!(update.lifecycle.ticking_started.is_empty());
-    manager.tick_entities(0, true);
+    manager.tick_entities(true, |_| true);
     assert_eq!(entity.tick_count(), 0);
 
     let update = manager.update_chunk_visibility(chunk, EntityVisibility::Ticking);
@@ -367,14 +367,14 @@ fn visibility_transitions_separate_tracking_and_ticking() {
     assert!(update.lifecycle.tracking_started.is_empty());
     assert_eq!(update.lifecycle.ticking_started.len(), 1);
     assert!(Arc::ptr_eq(&update.lifecycle.ticking_started[0], &entity));
-    manager.tick_entities(1, true);
+    manager.tick_entities(true, |_| true);
     assert_eq!(entity.tick_count(), 1);
 
     let update = manager.update_chunk_visibility(chunk, EntityVisibility::Tracked);
     assert!(update.lifecycle.tracking_stopped.is_empty());
     assert_eq!(update.lifecycle.ticking_stopped.len(), 1);
     assert!(Arc::ptr_eq(&update.lifecycle.ticking_stopped[0], &entity));
-    manager.tick_entities(2, true);
+    manager.tick_entities(true, |_| true);
     assert_eq!(entity.tick_count(), 1);
 
     let update = manager.update_chunk_visibility(chunk, EntityVisibility::Hidden);
