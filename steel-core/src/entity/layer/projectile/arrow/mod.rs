@@ -98,7 +98,7 @@ const HIT_DEFLECTION_POWER: f64 = 0.2;
 const FALL_SPREAD: f32 = 0.2;
 
 /// Offset applied when dropping a projectile as an item.
-pub(crate) const PICKUP_SPAWN_OFFSET: DVec3 = DVec3::new(0.0, 0.1, 0.0);
+pub(crate) const PICKUP_SPAWN_OFFSET: DVec3 = DVec3::new(0.0, 0.1_f32 as f64, 0.0);
 
 /// Entity search box inflation.
 const ENTITY_SEARCH_INFLATE: f64 = 1.0;
