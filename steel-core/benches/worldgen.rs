@@ -16,14 +16,13 @@ use std::time::{Duration, Instant};
 
 use criterion::measurement::WallTime;
 use criterion::{BenchmarkGroup, Criterion, Throughput, criterion_group, criterion_main};
-use futures::future::join_all;
-use tokio::runtime::{Builder as RuntimeBuilder, Runtime};
+use tokio::runtime::Builder as RuntimeBuilder;
 use toml::map::Map;
 
 use steel_core::bootstrap::init_globals;
 use steel_core::chunk::Chunk;
-use steel_core::chunk::chunk_generation_task::ChunkHolderCache;
 use steel_core::chunk::chunk_holder::ChunkHolder;
+use steel_core::chunk::chunk_holder_cache::ChunkHolderCache;
 use steel_core::chunk::chunk_map::ChunkMap;
 use steel_core::chunk::chunk_pyramid::{ChunkDependencies, ChunkStep, GENERATION_PYRAMID};
 use steel_core::chunk::chunk_status_tasks::ChunkStatusTasks;
@@ -494,7 +493,6 @@ struct FullPipelineStage {
 }
 
 struct ConcurrentFullPipelineFixture {
-    chunk_runtime: Arc<Runtime>,
     chunk_map: Arc<ChunkMap>,
     cache: Arc<ChunkHolderCache>,
     stages: Vec<FullPipelineStage>,
@@ -505,7 +503,6 @@ struct ConcurrentFullPipelineFixture {
 }
 
 struct ConcurrentLightFixture {
-    chunk_runtime: Arc<Runtime>,
     chunk_map: Arc<ChunkMap>,
     cache: Arc<ChunkHolderCache>,
     setup_stages: Vec<FullPipelineStage>,
@@ -534,10 +531,10 @@ fn bench_features(c: &mut Criterion, name: &str, generator_key: Identifier) {
             },
             |fixture| {
                 ChunkStatusTasks::generate_features(
-                    fixture.context,
+                    &fixture.context,
                     step,
                     &fixture.cache,
-                    fixture.target,
+                    &fixture.target,
                 );
             },
             criterion::BatchSize::SmallInput,
@@ -878,7 +875,6 @@ fn build_concurrent_full_pipeline_fixture(
         .collect();
 
     ConcurrentFullPipelineFixture {
-        chunk_runtime,
         chunk_map,
         cache,
         stages,
@@ -970,7 +966,6 @@ fn build_concurrent_light_fixture(
         .collect();
 
     ConcurrentLightFixture {
-        chunk_runtime,
         chunk_map,
         cache,
         setup_stages,
@@ -1004,7 +999,9 @@ fn bench_overworld_features_concurrent_overlap(c: &mut Criterion) {
                             let cache = Arc::clone(&fixture.cache);
                             let target = Arc::clone(target);
                             scope.spawn(move |_| {
-                                ChunkStatusTasks::generate_features(context, step, &cache, target);
+                                ChunkStatusTasks::generate_features(
+                                    &context, step, &cache, &target,
+                                );
                             });
                         }
                     });
@@ -1164,10 +1161,10 @@ fn prepare_spawn_stage(seed: i64, expect_materialized: bool) -> ConcurrentLightF
 
 fn run_spawn_stage(fixture: &ConcurrentLightFixture) {
     ChunkStatusTasks::generate_spawn(
-        Arc::clone(&fixture.chunk_map.world_gen_context),
+        &fixture.chunk_map.world_gen_context,
         GENERATION_PYRAMID.get_step_to(ChunkStatus::Spawn),
         &fixture.cache,
-        Arc::clone(&fixture.targets[0]),
+        &fixture.targets[0],
     );
 }
 
@@ -1224,7 +1221,7 @@ fn run_concurrent_feature_batch_profiled(fixture: ConcurrentFeatureFixture, step
             scope.spawn(move |_| {
                 let pos = target.get_pos();
                 let started_at = Instant::now();
-                ChunkStatusTasks::generate_features(context, step, &cache, target);
+                ChunkStatusTasks::generate_features(&context, step, &cache, &target);
                 task_times.lock().push(FeatureTaskWallTime {
                     pos,
                     elapsed: started_at.elapsed(),
@@ -1331,7 +1328,6 @@ fn run_concurrent_full_pipeline_batch(fixture: ConcurrentFullPipelineFixture) {
 
 fn run_full_pipeline_stage(fixture: &ConcurrentFullPipelineFixture, stage: &FullPipelineStage) {
     run_pipeline_stage(
-        &fixture.chunk_runtime,
         &fixture.chunk_map,
         &fixture.cache,
         &fixture.generation_pool,
@@ -1378,7 +1374,6 @@ fn run_concurrent_light_batch(fixture: ConcurrentLightFixture) {
 
 fn run_light_fixture_stage(fixture: &ConcurrentLightFixture, stage: &FullPipelineStage) {
     run_pipeline_stage(
-        &fixture.chunk_runtime,
         &fixture.chunk_map,
         &fixture.cache,
         &fixture.generation_pool,
@@ -1387,28 +1382,16 @@ fn run_light_fixture_stage(fixture: &ConcurrentLightFixture, stage: &FullPipelin
 }
 
 fn run_pipeline_stage(
-    chunk_runtime: &Arc<Runtime>,
     chunk_map: &Arc<ChunkMap>,
     cache: &Arc<ChunkHolderCache>,
     generation_pool: &Arc<rayon::ThreadPool>,
     stage: &FullPipelineStage,
 ) {
-    chunk_runtime.block_on(async {
-        let futures = stage
-            .holders
-            .iter()
-            .filter_map(|holder| {
-                holder.apply_step(stage.step, chunk_map, cache, Arc::clone(generation_pool))
-            })
-            .collect::<Vec<_>>();
-
-        let results = join_all(futures).await;
-        assert!(
-            results.iter().all(Result::is_ok),
-            "pipeline stage {:?} did not complete",
-            stage.step.target_status
-        );
-    });
+    assert!(
+        chunk_map.run_stage_batch_for_bench(stage.step, &stage.holders, cache, generation_pool),
+        "pipeline stage {:?} did not complete",
+        stage.step.target_status
+    );
 }
 
 fn log_full_pipeline_profile(batch_elapsed: Duration, stage_times: &[FullPipelineStageWallTime]) {
@@ -1543,11 +1526,11 @@ fn bench_end_structure_starts(c: &mut Criterion) {
 }
 
 /// No-op filler for `ChunkStep::task`; `generate_structure_references` never dispatches through it.
-fn noop_task(
-    _ctx: Arc<WorldGenContext>,
+const fn noop_task(
+    _ctx: &WorldGenContext,
     _step: &ChunkStep,
     _cache: &Arc<ChunkHolderCache>,
-    _holder: Arc<ChunkHolder>,
+    _holder: &Arc<ChunkHolder>,
 ) {
 }
 
@@ -1621,15 +1604,10 @@ fn bench_references(c: &mut Criterion, name: &str, context_fixture: ReferencesFi
                 let chunk = target
                     .try_chunk(ChunkStatus::StructureStarts)
                     .expect("target chunk missing");
-                chunk.structure_references_mut().clear();
+                chunk.clear_structure_references_for_benchmark();
             },
             |()| {
-                ChunkStatusTasks::generate_structure_references(
-                    Arc::clone(&context),
-                    &step,
-                    &cache,
-                    Arc::clone(&target),
-                );
+                ChunkStatusTasks::generate_structure_references(&context, &step, &cache, &target);
             },
             criterion::BatchSize::SmallInput,
         );

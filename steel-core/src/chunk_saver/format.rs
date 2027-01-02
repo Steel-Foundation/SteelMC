@@ -93,8 +93,8 @@ pub const TOTAL_HEADER_SIZE: usize = FILE_HEADER_SIZE + CHUNK_TABLE_SIZE;
 /// Header takes `ceil(TOTAL_HEADER_SIZE` / `SECTOR_SIZE`) = 3 sectors (8 + 8192 = 8200 bytes).
 pub const FIRST_DATA_SECTOR: u32 = 3;
 
-/// Maximum chunk size in bytes (16MB - should be plenty).
-pub const MAX_CHUNK_SIZE: usize = 16 * 1024 * 1024;
+/// Maximum chunk size in bytes (u24 max: 16 MiB - 1).
+pub const MAX_CHUNK_SIZE: usize = (1 << 24) - 1;
 
 /// Entry in the chunk location table.
 ///
@@ -249,10 +249,8 @@ impl RegionHeader {
     }
 
     /// Finds a contiguous range of free sectors for allocation.
-    ///
-    /// Returns the starting sector offset, or `None` if no suitable range exists.
     #[must_use]
-    pub fn find_free_sectors(&self, sectors_needed: u32, file_sectors: u32) -> u32 {
+    pub fn find_free_sectors(&self, sectors_needed: u32) -> u32 {
         if sectors_needed == 0 {
             return FIRST_DATA_SECTOR;
         }
@@ -264,20 +262,23 @@ impl RegionHeader {
             .filter(|e| e.exists())
             .map(|e| (e.sector_offset, e.sector_offset + e.sector_count()))
             .collect();
-        used_ranges.sort_by_key(|r| r.0);
+        used_ranges.sort_unstable_by_key(|r| r.0);
 
         // Try to find a gap between used ranges
         let mut current_sector = FIRST_DATA_SECTOR;
         for (start, end) in used_ranges {
-            if start >= current_sector + sectors_needed {
+            if current_sector
+                .checked_add(sectors_needed)
+                .is_some_and(|needed_end| start >= needed_end)
+            {
                 // Found a gap
                 return current_sector;
             }
             current_sector = current_sector.max(end);
         }
 
-        // No gap found, append at the end
-        current_sector.max(file_sectors)
+        // Reuse trailing freed sectors instead of skipping past EOF.
+        current_sector
     }
 }
 
@@ -1271,7 +1272,7 @@ mod tests {
     fn test_find_free_sectors_empty() {
         let header = RegionHeader::new();
         // Should return first data sector
-        assert_eq!(header.find_free_sectors(1, 3), FIRST_DATA_SECTOR);
+        assert_eq!(header.find_free_sectors(1), FIRST_DATA_SECTOR);
     }
 
     #[test]
@@ -1283,8 +1284,8 @@ mod tests {
         header.entries[1] = ChunkEntry::new(10, 8000, ChunkStatus::Full);
 
         // Should find gap at sector 5-9
-        assert_eq!(header.find_free_sectors(3, 12), 5);
+        assert_eq!(header.find_free_sectors(3), 5);
         // Needs more than gap, append at end
-        assert_eq!(header.find_free_sectors(6, 12), 12);
+        assert_eq!(header.find_free_sectors(6), 12);
     }
 }

@@ -111,7 +111,7 @@ impl Server {
         }
 
         for world in self.worlds.values() {
-            world.chunk_map.stop_generation_refill_loop();
+            world.chunk_map.stop_generation_scheduler();
             world.chunk_map.task_tracker.close();
             world.chunk_map.task_tracker.wait().await;
         }
@@ -705,7 +705,6 @@ impl Server {
                 readiness_candidate_count = scheduling.readiness_candidate_count,
                 ticking_snapshot_rebuild = ?scheduling.ticking_snapshot_rebuild,
                 rebuilt_ticking_chunk_count = scheduling.rebuilt_ticking_chunk_count,
-                schedule_generation = ?scheduling.schedule_generation,
                 scheduled_count = scheduling.scheduled_count,
                 run_generation = ?scheduling.run_generation,
                 process_unloads = ?scheduling.process_unloads,

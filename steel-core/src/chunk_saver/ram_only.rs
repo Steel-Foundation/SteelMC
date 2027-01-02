@@ -2,90 +2,61 @@ use std::{io, sync::Weak};
 
 use rustc_hash::FxHashMap;
 
-use steel_utils::{ChunkPos, locks::AsyncRwLock};
+use steel_utils::{ChunkPos, locks::SyncRwLock};
 
 use super::{ChunkStorage, ChunkStructureInfo, LoadedChunk, PreparedChunkSave};
 use crate::world::World;
 
-/// In-memory chunk storage.
-///
-/// This storage implementation doesn't
-/// persist any data to disk. It's designed for test worlds and minigame worlds:
-/// - It has chunk generation which can be disabled with `EmptyChunkGen`
-/// - It will save all the data so perfectly for minigames
-///
-/// TODO:
-/// Will later have the option to load a world from storage and clone it for easy world handling
+/// In-memory chunk storage for tests and ephemeral worlds.
 pub struct RamOnlyStorage {
-    /// This saves every chunk, and it saves the changes in the world to make it possible to run the server fully in memory
-    saved_chunks: AsyncRwLock<FxHashMap<ChunkPos, SimpleRAMChunk>>,
-}
-
-/// Represents a simple in-memory prepared chunk save.
-///
-/// This structure is used to manage the in-memory representation of a chunk in a system,
-/// including its saved data and current processing or usage status.
-pub struct SimpleRAMChunk {
-    /// A `PreparedChunkSave` instance that holds the saved state of the chunk.
-    pub prepared: PreparedChunkSave,
+    saved_chunks: SyncRwLock<FxHashMap<ChunkPos, PreparedChunkSave>>,
 }
 
 impl RamOnlyStorage {
-    pub(super) async fn read_structure_info(&self, pos: ChunkPos) -> Option<ChunkStructureInfo> {
-        self.saved_chunks.read().await.get(&pos).and_then(|saved| {
-            ChunkStructureInfo::from_persistent(&saved.prepared.persistent, saved.prepared.status)
-        })
+    pub(super) fn read_structure_info(&self, pos: ChunkPos) -> Option<ChunkStructureInfo> {
+        self.saved_chunks
+            .read()
+            .get(&pos)
+            .and_then(|saved| ChunkStructureInfo::from_persistent(&saved.persistent, saved.status))
     }
 
-    /// Creates a new RAM-only storage which can be used for minigames, etc.
-    ///
-    /// This should be used for a RAM storage solution of a map and every world generation should be supported
+    /// Creates an empty in-memory chunk store.
     #[must_use]
     pub fn empty_world() -> Self {
         Self {
-            saved_chunks: AsyncRwLock::new(FxHashMap::default()),
+            saved_chunks: SyncRwLock::new(FxHashMap::default()),
         }
     }
 
-    /// Loads a chunk from storage.
-    pub async fn load_chunk(
+    /// Loads a chunk synchronously from RAM storage.
+    pub fn load_chunk_sync(
         &self,
         pos: ChunkPos,
         min_y: i32,
         height: i32,
         level: Weak<World>,
     ) -> io::Result<Option<LoadedChunk>> {
-        if let Ok(true) = self.chunk_exists(pos).await {
-            if let Some(storage) = self.saved_chunks.read().await.get(&pos) {
-                Ok(Some(ChunkStorage::try_persistent_to_chunk(
-                    &storage.prepared.persistent,
-                    pos,
-                    storage.prepared.status,
-                    min_y,
-                    height,
-                    level,
-                )?))
-            } else {
-                Ok(None)
-            }
-        } else {
-            Ok(None)
-        }
+        let guard = self.saved_chunks.read();
+        let Some(saved) = guard.get(&pos) else {
+            return Ok(None);
+        };
+        Ok(Some(ChunkStorage::try_persistent_to_chunk(
+            &saved.persistent,
+            pos,
+            saved.status,
+            min_y,
+            height,
+            level,
+        )?))
     }
 
-    /// Saves prepared chunk data to storage.
-    pub async fn save_chunk_data(&self, prepared: PreparedChunkSave) -> io::Result<bool> {
-        // Just track that this chunk has been saved
-        // The actual data is in the live World/Chunk, not persisted
-        self.saved_chunks
-            .write()
-            .await
-            .insert(prepared.pos, SimpleRAMChunk { prepared });
-        Ok(true)
+    /// Saves prepared chunk data synchronously to RAM storage.
+    pub fn save_chunk_data_sync(&self, prepared: PreparedChunkSave) {
+        self.saved_chunks.write().insert(prepared.pos, prepared);
     }
 
-    /// Checks if a chunk exists in storage.
-    pub async fn chunk_exists(&self, pos: ChunkPos) -> io::Result<bool> {
-        Ok(self.saved_chunks.read().await.contains_key(&pos))
+    /// Checks synchronously if a chunk exists in RAM storage.
+    pub fn chunk_exists_sync(&self, pos: ChunkPos) -> bool {
+        self.saved_chunks.read().contains_key(&pos)
     }
 }
