@@ -107,33 +107,13 @@ impl ChunkMap {
     }
 
     pub(super) async fn flush_queued_light_changes_for_save(&self) {
-        self.flush_queued_light_changes_matching(None).await;
-    }
-
-    pub(super) async fn flush_queued_light_changes_touching_chunk_for_save(
-        &self,
-        chunk_pos: ChunkPos,
-    ) {
-        self.flush_queued_light_changes_matching(Some(chunk_pos))
-            .await;
-    }
-
-    async fn flush_queued_light_changes_matching(&self, chunk_filter: Option<ChunkPos>) {
         loop {
-            let next_center = match chunk_filter {
-                Some(chunk_pos) => self.next_pending_light_update_center_touching_chunk(chunk_pos),
-                None => self.next_pending_light_update_center(),
-            };
-            let Some(center) = next_center else {
-                let has_in_flight = || match chunk_filter {
-                    Some(chunk_pos) => self.has_in_flight_light_update_touching_chunk(chunk_pos),
-                    None => self.has_in_flight_light_updates(),
-                };
-                if !has_in_flight() {
+            let Some(center) = self.next_pending_light_update_center() else {
+                if !self.has_in_flight_light_updates() {
                     return;
                 }
                 self.light_updates_progress_notify
-                    .wait_for(|| !has_in_flight())
+                    .wait_for(|| !self.has_in_flight_light_updates())
                     .await;
                 continue;
             };
@@ -183,16 +163,6 @@ impl ChunkMap {
         self.light_updates.lock().pending.next_center()
     }
 
-    pub(super) fn next_pending_light_update_center_touching_chunk(
-        &self,
-        chunk_pos: ChunkPos,
-    ) -> Option<ChunkPos> {
-        self.light_updates
-            .lock()
-            .pending
-            .next_center_touching_chunk(chunk_pos)
-    }
-
     pub(super) fn drain_pending_light_update_for_center(
         &self,
         center: ChunkPos,
@@ -218,12 +188,6 @@ impl ChunkMap {
 
     pub(super) fn has_in_flight_light_updates(&self) -> bool {
         self.light_updates.lock().has_in_flight_updates()
-    }
-
-    pub(super) fn has_in_flight_light_update_touching_chunk(&self, chunk_pos: ChunkPos) -> bool {
-        self.light_updates
-            .lock()
-            .has_in_flight_update_touching_chunk(chunk_pos)
     }
 
     #[cfg(test)]

@@ -4,6 +4,8 @@
 
 #![feature(const_trait_impl, const_cmp, derive_const, array_try_from_fn)]
 
+#[cfg(not(target_family = "wasm"))]
+pub mod atomic_file;
 pub mod axis;
 /// Vanilla `BlockUtil` helpers.
 pub mod block_util;

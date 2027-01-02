@@ -4,7 +4,7 @@ use rustc_hash::FxHashMap;
 
 use steel_utils::{ChunkPos, locks::SyncRwLock};
 
-use super::{ChunkStorage, ChunkStructureInfo, LoadedChunk, PreparedChunkSave};
+use super::{ChunkStructureInfo, LoadedChunk, PreparedChunkSave};
 use crate::world::World;
 
 /// In-memory chunk storage for tests and ephemeral worlds.
@@ -37,21 +37,14 @@ impl RamOnlyStorage {
         level: Weak<World>,
     ) -> io::Result<Option<LoadedChunk>> {
         let guard = self.saved_chunks.read();
-        let Some(saved) = guard.get(&pos) else {
-            return Ok(None);
-        };
-        Ok(Some(ChunkStorage::try_persistent_to_chunk(
-            &saved.persistent,
-            pos,
-            saved.status,
-            min_y,
-            height,
-            level,
-        )?))
+        guard
+            .get(&pos)
+            .map(|saved| saved.to_chunk(min_y, height, level))
+            .transpose()
     }
 
-    /// Saves prepared chunk data synchronously to RAM storage.
-    pub fn save_chunk_data_sync(&self, prepared: PreparedChunkSave) {
+    /// Stores a chunk copy.
+    pub fn save(&self, prepared: PreparedChunkSave) {
         self.saved_chunks.write().insert(prepared.pos, prepared);
     }
 

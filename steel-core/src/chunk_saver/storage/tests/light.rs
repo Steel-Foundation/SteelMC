@@ -50,9 +50,9 @@ fn initialized_chunk_restores_incoming_light_before_activating_sources() {
 fn loaded_sky_light_fills_missing_sections_below_loaded_data_with_zero() {
     let persistent = PersistentLightData {
         block: Vec::new(),
-        sky: vec![PersistentLightSection::Initialized {
+        sky: vec![PersistentLightSection::VisibleHomogeneous {
             section_index: 2,
-            data: vec![0xFF; DATA_LAYER_SIZE],
+            value: 15,
         }],
     };
 
@@ -80,7 +80,7 @@ fn chunk_light_persistence_canonicalizes_visible_and_internal_sections() {
 
     assert_eq!(persistent.block.len(), 1);
     match &persistent.block[0] {
-        PersistentLightSection::Initialized {
+        PersistentLightSection::VisiblePacked {
             section_index,
             data,
         } => {
@@ -88,20 +88,23 @@ fn chunk_light_persistence_canonicalizes_visible_and_internal_sections() {
             assert_eq!(data.len(), DATA_LAYER_SIZE);
             assert_eq!(data[280], 0xC0);
         }
-        _ => panic!("block light should persist initialized data"),
+        _ => panic!("block light should persist packed data"),
     }
 
     assert_eq!(persistent.sky.len(), 2);
     assert!(matches!(
         persistent.sky[0],
-        PersistentLightSection::Internal {
+        PersistentLightSection::InternalHomogeneous {
             section_index: 0,
-            ..
+            value: 7,
         }
     ));
     assert!(matches!(
         persistent.sky[1],
-        PersistentLightSection::Uninitialized { section_index: 1 }
+        PersistentLightSection::VisibleHomogeneous {
+            section_index: 1,
+            value: 0,
+        }
     ));
 }
 
