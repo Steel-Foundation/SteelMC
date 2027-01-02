@@ -771,6 +771,11 @@ pub const fn is_pickable<E: Entity + ?Sized>(_entity: &E) -> bool {
     false
 }
 
+/// `Entity`'s [`EntityProps::get_pick_result`]: entities have none.
+pub const fn get_pick_result<E: Entity + ?Sized>(_entity: &E) -> Option<ItemStack> {
+    None
+}
+
 /// `Entity`'s [`EntityProps::is_pushable`].
 pub const fn is_pushable<E: Entity + ?Sized>(_entity: &E) -> bool {
     false

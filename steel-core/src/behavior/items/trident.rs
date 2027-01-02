@@ -48,7 +48,7 @@ impl ItemBehavior for TridentItem {
             return InteractionResult::Fail;
         }
 
-        context.player.start_using_item(context.hand);
+        context.player.living().start_using_item(context.hand);
         InteractionResult::Consume
     }
 
@@ -91,6 +91,7 @@ impl ItemBehavior for TridentItem {
             spawn_thrown_trident(stack, world, player, owner, sound);
         } else if riptide_strength > 0.0 {
             let hand = player
+                .living()
                 .active_item_use_hand()
                 .unwrap_or(InteractionHand::MainHand);
             start_riptide(stack, world, player, hand, riptide_strength, sound);

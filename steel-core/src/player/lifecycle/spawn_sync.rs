@@ -191,7 +191,7 @@ impl Player {
             if !world.add_player(Arc::clone(self), reason) {
                 return false;
             }
-            self.stop_using_item();
+            self.living().stop_using_item();
             log::info!(
                 "Player {} changed world to {}",
                 self.gameprofile.name(),

@@ -1,7 +1,7 @@
 use std::net::IpAddr;
 use std::ptr;
 
-use steel_protocol::packets::game::CUpdateRecipes;
+use steel_protocol::packets::game::{CRecipeBookAdd, CUpdateRecipes, RecipeBookAddEntry};
 use steel_registry::REGISTRY;
 
 use super::{
@@ -429,6 +429,19 @@ impl Server {
         player.send_packet(CUpdateRecipes {
             property_sets: &REGISTRY.recipe_property_sets,
             stonecutter_recipes: &REGISTRY.stonecutter_recipes,
+        });
+        player.send_packet(CRecipeBookAdd {
+            entries: REGISTRY
+                .recipe_displays
+                .entries()
+                .iter()
+                .map(|contents| RecipeBookAddEntry {
+                    contents,
+                    notification: false,
+                    highlight: false,
+                })
+                .collect(),
+            replace: true,
         });
     }
 
