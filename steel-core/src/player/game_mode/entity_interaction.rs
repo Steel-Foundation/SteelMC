@@ -89,9 +89,10 @@ impl Player {
         DVec3::new(position.x, self.eye_y(), position.z)
     }
 
-    /// Returns a copy of the current main-hand item.
     fn weapon_item(&self) -> ItemStack {
-        self.item_in_hand(InteractionHand::MainHand)
+        let mut weapon = None;
+        self.with_weapon_item(&mut |item| weapon = item.cloned());
+        weapon.unwrap_or_default()
     }
 
     /// Returns a copy of the item currently held in `hand`.
@@ -126,7 +127,7 @@ impl Player {
     pub(in crate::player) fn tick_attack_strength(&self) {
         self.tick_state.lock().advance_attack_strength_ticker();
 
-        let main_hand_item = self.weapon_item();
+        let main_hand_item = self.item_in_hand(InteractionHand::MainHand);
 
         let mut last_item = self.last_item_in_main_hand.lock();
         if ItemStack::matches(&last_item, &main_hand_item) {
@@ -534,14 +535,27 @@ impl Player {
             return false;
         }
 
+        let auto_spin_attack = self.living().is_auto_spin_attack();
         let attacking_item = self.weapon_item();
-        let (attack_damage, attack_speed, attack_knockback) = {
+        let attack_hand = if auto_spin_attack {
+            self.living_base
+                .auto_spin_attack_hand()
+                .unwrap_or(InteractionHand::MainHand)
+        } else {
+            InteractionHand::MainHand
+        };
+        let (attribute_damage, attack_speed, attack_knockback) = {
             let attributes = self.living_base.attributes().lock();
             (
                 attributes.required_value(vanilla_attributes::ATTACK_DAMAGE) as f32,
                 attributes.required_value(vanilla_attributes::ATTACK_SPEED),
                 attributes.required_value(vanilla_attributes::ATTACK_KNOCKBACK),
             )
+        };
+        let attack_damage = if auto_spin_attack {
+            self.living_base.auto_spin_attack_dmg()
+        } else {
+            attribute_damage
         };
         let attack_strength_delay = Self::attack_strength_delay_from_speed(attack_speed);
         let attack_strength_scale =
@@ -581,13 +595,10 @@ impl Player {
         if critical_attack {
             base_damage *= CRITICAL_ATTACK_DAMAGE_MULTIPLIER;
         }
+
         let total_damage = base_damage + magic_boost;
-        let sweep_attack = self.is_sweep_attack(
-            &attacking_item,
-            full_strength_attack,
-            critical_attack,
-            knockback_attack,
-        );
+        let sweep_attack =
+            self.is_sweep_attack(full_strength_attack, critical_attack, knockback_attack);
 
         let old_entity_living_health = entity
             .cast::<Living<'_>>()
@@ -613,13 +624,7 @@ impl Player {
                 AttackVisualKind::melee(critical_attack, sweep_attack, full_strength_attack);
             self.attack_visual_effects(entity, visual_kind, magic_boost);
             self.living().set_last_hurt_mob(Some(target));
-            self.item_attack_interaction(
-                InteractionHand::MainHand,
-                target,
-                attacking_item,
-                &damage_source,
-                true,
-            );
+            self.item_attack_interaction(attack_hand, target, attacking_item, &damage_source, true);
             self.damage_stats_and_hearts(entity, old_entity_living_health);
             self.cause_food_exhaustion(food_constants::EXHAUSTION_ATTACK);
         } else {
@@ -648,7 +653,6 @@ impl Player {
 
     fn is_sweep_attack(
         &self,
-        main_hand_item: &ItemStack,
         full_strength_attack: bool,
         critical_attack: bool,
         knockback_attack: bool,
@@ -666,10 +670,12 @@ impl Player {
             .required_value(vanilla_attributes::MOVEMENT_SPEED);
         let max_speed_for_sweep_attack =
             f64::from(movement_speed as f32) * MAX_SWEEP_SPEED_MOVEMENT_SPEED_FACTOR;
+
         approximate_speed_sq < max_speed_for_sweep_attack * max_speed_for_sweep_attack
-            && REGISTRY
-                .items
-                .is_in_tag(main_hand_item.item(), ItemTag::SWORDS)
+            && REGISTRY.items.is_in_tag(
+                self.inventory.lock().get_selected_item().item(),
+                ItemTag::SWORDS,
+            )
     }
 
     fn do_sweep_attack(
@@ -789,17 +795,21 @@ impl Player {
         let parent = entity.cast::<dyn PartEntity>().and_then(PartEntity::parent);
         let hurt_target = parent.as_deref().unwrap_or(entity);
         let post_attack_context = EnchantmentPostAttackContext::new(target, damage_source);
-        let item_hurt_enemy = {
+
+        // TODO: apply riptide hit durability to the original stack after slot/hand swaps
+        let matches_attacking_item =
+            |stack: &ItemStack| !stack.is_empty() && stack.item() == attacking_item.item();
+        let (source_item, item_hurt_enemy) = {
             let mut inventory = self.inventory.lock();
             inventory.mutate_item_in_hand(hand, |stack| {
-                if stack.is_empty() {
-                    return false;
+                if !matches_attacking_item(stack) {
+                    return (attacking_item.clone(), false);
                 }
                 let behavior = ITEM_BEHAVIORS.get_behavior(stack.item());
                 if let Some(living_target) = hurt_target.cast::<Living<'_>>() {
                     behavior.hurt_enemy(stack, &living_target, &self.living());
                 }
-                stack.get_weapon().is_some()
+                (stack.clone(), stack.get_weapon().is_some())
             })
         };
 
@@ -808,7 +818,7 @@ impl Player {
             enchantment_helper::do_post_attack_effects_with_item_source(
                 &world,
                 entity,
-                Some(attacking_item),
+                Some(source_item),
                 &post_attack_context,
             );
         }
@@ -823,7 +833,7 @@ impl Player {
         let has_infinite_materials = self.has_infinite_materials();
         let mut inventory = self.inventory.lock();
         inventory.mutate_item_in_hand(hand, |stack| {
-            if stack.is_empty() {
+            if !matches_attacking_item(stack) {
                 return;
             }
             let behavior = ITEM_BEHAVIORS.get_behavior(stack.item());
@@ -920,7 +930,7 @@ impl Player {
             return;
         }
 
-        let main_hand_item = self.weapon_item();
+        let main_hand_item = self.item_in_hand(InteractionHand::MainHand);
 
         if !self.is_within_attack_range_with_buffer(
             &main_hand_item,

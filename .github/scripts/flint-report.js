@@ -1,7 +1,9 @@
 // Data processing for .github/workflows/flint.yml, called through actions/github-script.
 const fs = require("fs");
+const path = require("path");
 
 const SUMMARY = "steel-flint/log/flint_summary.json";
+const TESTS_DIR = "FlintBenchmark/tests";
 const BASELINE = "baseline/flint_baseline.json";
 const BASE_IMPLEMENTED = "baseline/implemented.txt";
 const IMPLEMENTED = "implemented.txt";
@@ -15,6 +17,19 @@ const readLines = (path) =>
   fs.existsSync(path) ? fs.readFileSync(path, "utf8").split("\n").filter(Boolean) : null;
 const sorted = (iterable) => [...iterable].sort();
 const names = (entries) => entries.map((e) => e.name);
+
+/** Names of every test in the FlintBenchmark checkout, whether or not it was selected for this run. */
+function readTestNames(dir) {
+  const files = fs
+    .readdirSync(dir, { recursive: true })
+    .filter((file) => file.toLowerCase().endsWith(".json") && path.basename(file) !== "index.json");
+  // An empty set would drop the whole baseline.
+  if (files.length === 0) throw new Error(`No Flint tests found in ${dir}`);
+  return new Set(files.map((file) => readJson(path.join(dir, file)).name));
+}
+
+/** Drops baseline entries whose test was deleted (or renamed) in FlintBenchmark. */
+const withoutDeleted = (base, testNames) => base.filter((e) => testNames.has(e.name));
 
 /** Tests that passed in the baseline but do not pass now (`missing`: absent from the results). */
 function findRegressions(base, curr) {
@@ -144,11 +159,13 @@ function prReport({ core, context }) {
 function mergeBaselineStep() {
   const curr = readJson(SUMMARY);
   const base = readJson(BASELINE);
-  const merged = base ? mergeBaseline(base, curr) : curr;
+  const merged = base ? mergeBaseline(withoutDeleted(base, readTestNames(TESTS_DIR)), curr) : curr;
   fs.writeFileSync(MERGED_BASELINE, JSON.stringify(merged, null, 2));
 }
 
 module.exports = {
+  readTestNames,
+  withoutDeleted,
   findRegressions,
   mergeBaseline,
   newIds,
