@@ -1,7 +1,14 @@
+use glam::DVec3;
+
+use steel_registry::vanilla_entities;
+
 use super::*;
 use crate::chunk::chunk_generation_scheduler::ReadyStep;
 use crate::chunk::chunk_pyramid::GENERATION_PYRAMID;
-use crate::test_support::advance_test_game_time_to;
+use crate::entity::entities::BlazeEntity;
+use crate::entity::prelude::*;
+use crate::entity::{Entity, RemovalReason, next_entity_id};
+use crate::test_support::{advance_test_game_time_to, tick_test_world};
 
 #[test]
 fn ticket_changes_move_the_same_holder_only_at_boundary_commit() {
@@ -443,6 +450,68 @@ fn full_publications_drive_block_and_entity_readiness_incrementally() {
         TickingReadiness::Unready,
         "r1 must be revoked before the contributor's lifecycle mutation"
     );
+}
+
+#[test]
+fn mob_despawn_runs_outside_simulation_range_in_entity_ready_chunks() {
+    init_vanilla_registry();
+    init_behaviors();
+    let world_fixture = fresh_test_world("mob_despawn_outside_simulation");
+    let world = &world_fixture.world;
+    let chunk = ChunkPos::new(0, 0);
+    for z in -2..=2 {
+        for x in -2..=2 {
+            let pos = ChunkPos::new(x, z);
+            let load_level = if pos == chunk {
+                ChunkTicketLevel::ENTITY_TICKING_CHUNK
+            } else {
+                ChunkTicketLevel::FULL_CHUNK
+            };
+            let holder = insert_active_full_holder(world, pos, load_level, Vec::new());
+            holder.set_simulation_level(None);
+        }
+    }
+    world
+        .chunk_map
+        .reconcile_ticking_readiness(&[])
+        .expect("5x5 Full neighborhood should become entity ready");
+    assert!(!world.chunk_map.in_entity_ticking_range(chunk));
+
+    let mob_pos = DVec3::new(1.0, 64.0, 1.0);
+    let distance = f64::from(vanilla_entities::BLAZE.mob_category.despawn_distance()) + 1.0;
+    let player =
+        TestPlayerBuilder::new(Arc::clone(world), "DespawnPlayer", next_entity_id()).build();
+    player.snap_to(mob_pos + DVec3::X * distance, 0.0, 0.0);
+    assert!(world.players.insert(Arc::clone(&player)));
+
+    let blaze = BlazeEntity::new(
+        &vanilla_entities::BLAZE,
+        next_entity_id(),
+        mob_pos,
+        Arc::downgrade(world),
+    );
+    let persistent = BlazeEntity::new(
+        &vanilla_entities::BLAZE,
+        next_entity_id(),
+        mob_pos,
+        Arc::downgrade(world),
+    );
+    persistent.mob().set_persistence_required();
+    world
+        .try_add_entity(Arc::<BlazeEntity>::clone(&blaze))
+        .expect("register blaze");
+    world
+        .try_add_entity(Arc::<BlazeEntity>::clone(&persistent))
+        .expect("register persistent blaze");
+
+    tick_test_world(world, 1, true);
+
+    assert_eq!(blaze.removal_reason(), Some(RemovalReason::Discarded));
+    assert!(world.get_entity_by_id(blaze.id()).is_none());
+    assert!(!persistent.is_removed());
+    assert_eq!(persistent.tick_count(), 0);
+
+    assert!(world.players.remove_player_sync(&player).is_some());
 }
 
 #[test]

@@ -1074,7 +1074,6 @@ impl ChunkMap {
     }
 
     fn apply_simulation_changes(&self, changes: &[SimulationLevelChange]) -> bool {
-        let world = self.world_gen_context.world();
         let mut snapshot_changed = false;
         for change in changes {
             let Some(holder) = self
@@ -1089,18 +1088,11 @@ impl ChunkMap {
             }
 
             let readiness = holder.ticking_readiness_snapshot().readiness();
-            let previous_visibility = holder.entity_visibility();
             holder.set_simulation_level(change.new_level);
             self.generation_scheduler.refresh_priority(change.pos);
             let previous_membership = Self::ticking_snapshot_membership(readiness, previous_level);
             let current_membership = Self::ticking_snapshot_membership(readiness, change.new_level);
             snapshot_changed |= previous_membership != current_membership;
-            let new_visibility = holder.entity_visibility();
-            if previous_visibility != new_visibility
-                && holder.try_chunk(ChunkStatus::Empty).is_some()
-            {
-                world.update_entity_chunk_visibility(change.pos, new_visibility);
-            }
         }
         snapshot_changed
     }
@@ -1248,7 +1240,10 @@ impl ChunkMap {
     /// Returns whether the chunk is full and currently allows entity ticks.
     pub fn is_entity_ticking_full_chunk_loaded(&self, pos: ChunkPos) -> bool {
         self.chunks
-            .read_sync(&pos, |_, holder| holder.entity_visibility().is_ticking())
+            .read_sync(&pos, |_, holder| {
+                is_entity_ticking(holder.simulation_level())
+                    && holder.entity_visibility().is_ticking()
+            })
             .unwrap_or(false)
     }
 
