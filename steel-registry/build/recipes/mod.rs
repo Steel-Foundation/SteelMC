@@ -7,6 +7,7 @@ use quote::quote;
 use serde::Deserialize;
 use serde_json::Value;
 
+mod brewing;
 mod cooking;
 mod crafting;
 mod serializer;
@@ -15,7 +16,7 @@ mod smithing;
 mod stonecutting;
 
 use serializer::RecipeSerializer;
-use shared::{recipe_ident, string_field};
+use shared::{recipe_ident, string_field, vanilla_ident};
 
 type RecipeGenerator = fn(&Value) -> TokenStream;
 
@@ -33,14 +34,11 @@ pub(crate) fn slot_display_types() -> TokenStream {
 
     const SOURCE: &str = "build_assets/slot_display_types.json";
     let entries: Vec<Entry> = crate::generator_functions::read_json_asset(SOURCE);
-    let Some(item_stack) = entries
-        .iter()
-        .find(|entry| entry.key == "minecraft:item_stack")
-    else {
-        panic!("{SOURCE} is missing the item stack slot display");
-    };
-    let id = item_stack.id;
-    quote! { pub const ITEM_STACK: i32 = #id; }
+    let constants = entries.iter().map(|Entry { id, key }| {
+        let name = vanilla_ident(key);
+        quote! { pub const #name: i32 = #id; }
+    });
+    quote! { #(#constants)* }
 }
 
 pub(crate) fn build() -> TokenStream {
@@ -48,8 +46,6 @@ pub(crate) fn build() -> TokenStream {
     println!("cargo:rerun-if-changed={}", recipe_dir.display());
 
     let mut recipes = read_recipes(recipe_dir);
-    // TODO: generate `minecraft:brewing` recipes once brewing stands are implemented.
-    recipes.retain(|recipe| string_field(&recipe.value, "type") != "minecraft:brewing");
     recipes.sort_by(|left, right| left.name.cmp(&right.name));
 
     let declarations: Vec<_> = recipes.iter().map(generate_declaration).collect();
@@ -67,11 +63,12 @@ pub(crate) fn build() -> TokenStream {
         use steel_utils::Identifier;
 
         use crate::{
+            data_component_predicate::PotionsPredicate,
             data_components::{DataComponentPatch, vanilla_components},
             item_stack_template::ItemStackTemplate,
             recipe::*,
-            RegistryReference, vanilla_items, vanilla_mob_effects, vanilla_potions,
-            vanilla_trim_patterns,
+            RegistryHolderSet, RegistryReference, vanilla_items, vanilla_mob_effects,
+            vanilla_potions, vanilla_trim_patterns,
         };
         use crate::data_components::vanilla_components::{
             FireworkExplosionShape, PotionContents, SuspiciousStewEffect, SuspiciousStewEffects,

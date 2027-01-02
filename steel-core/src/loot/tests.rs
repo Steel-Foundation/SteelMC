@@ -204,7 +204,7 @@ fn copy_tool_components_respects_inclusion_and_exclusion() {
 }
 
 #[test]
-fn name_and_head_modifiers_use_live_or_captured_entity_data() {
+fn name_and_head_modifiers_use_live_entity_data() {
     use std::sync::Arc;
 
     use text_components::TextComponent;
@@ -225,10 +225,7 @@ fn name_and_head_modifiers_use_live_or_captured_entity_data() {
     let world = &fixture.world;
     let _holder = insert_ready_full_chunk(world, ChunkPos::new(0, 0));
     let player = TestPlayerBuilder::new(Arc::clone(world), "LootTester", 1).build();
-    let name = TextComponent::const_plain("Captured name");
-    player.set_custom_name(Some(name.clone()));
-    let snapshot = LootEntitySnapshot::capture(player.as_ref());
-    player.set_custom_name(None);
+    let name = TextComponent::const_plain("Player name");
     let expected_profile = ResolvableProfile::from(player.gameprofile.clone());
     let pos = BlockPos::new(8, 70, 8);
     assert!(world.set_block(
@@ -242,10 +239,9 @@ fn name_and_head_modifiers_use_live_or_captured_entity_data() {
     barrel.set(CUSTOM_NAME, barrel_name.clone());
     block_entity.apply_components_from_item_stack(&barrel);
     let tables = tables();
-    for (entity, expected_name) in [
-        (entity_loot_ref(player.as_ref(), None), None),
-        (snapshot.as_ref(), Some(&name)),
-    ] {
+    for expected_name in [None, Some(&name)] {
+        player.set_custom_name(expected_name.cloned());
+        let entity = entity_loot_ref(player.as_ref(), None);
         let mut rng = random(0);
         let mut context = LootContext::new(&mut rng)
             .with_this_entity(entity)

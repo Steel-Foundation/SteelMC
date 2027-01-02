@@ -11,6 +11,7 @@ pub mod registry_cache;
 /// Reloadable server resources.
 pub mod resources;
 mod run_loop;
+pub(crate) mod save;
 mod service_keys;
 mod tick_overload;
 /// The tick rate manager for the server.
@@ -34,14 +35,13 @@ use rustc_hash::FxHashMap;
 use text_components::{Modifier, TextComponent, format::Color};
 use tokio::{
     runtime::Runtime,
-    sync::Notify,
     task::{JoinSet, spawn_blocking},
     time::sleep,
 };
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use steel_crypto::{key_store::KeyStore, signature::ProfileKeyValidator};
+use steel_crypto::{session::SessionKeyStore, signature::ProfileKeyValidator};
 use steel_protocol::packet_traits::{ClientPacket, EncodedPacket};
 use steel_protocol::packets::game::{
     CCommandSuggestions, CEntityEvent, CLogin, CPlayerInfoUpdate, CRemovePlayerInfo,
@@ -57,10 +57,11 @@ use steel_registry::{
 };
 use steel_utils::{
     BlockPos, ChunkPos, Identifier,
-    locks::{AsyncMutex, SyncMutex, SyncRwLock},
+    locks::{AsyncMutex, AsyncNotify, SyncMutex, SyncRwLock},
     text::DisplayResolutor,
     threading::{DEBUG_STACK_SIZE, available_worker_threads},
     translations,
+    types::GameType,
 };
 
 use crate::bootstrap::init_globals;
@@ -105,7 +106,7 @@ use crate::player::connection::ScheduledPlayPacket;
 use crate::player::player_data::{
     PersistentEnderPearl, PersistentPlayerData, PersistentRootVehicle,
 };
-use crate::player::player_data_storage::{GlobalPlayerData, PlayerDataStorage};
+use crate::player::player_data_storage::{PlayerDataStorage, PlayerSaveTicket};
 use crate::player::player_inventory::MenuRemovalStatus;
 use crate::player::{
     DomainResidenceToken, GameProfile, KnownPlayer, KnownPlayerNameLookup, KnownPlayers, Player,
@@ -157,18 +158,6 @@ impl TabListTickStats {
     }
 }
 
-/// Results from saving domain persistent data, including loot random sequences.
-pub struct CommandDataSaveResults {
-    /// Number of dirty domain scoreboards written, or the save error.
-    pub scoreboards: io::Result<usize>,
-    /// Number of dirty domain command-storage values written, or the save error.
-    pub storage: io::Result<usize>,
-    /// Number of dirty domain random-sequence collections written, or the save error.
-    pub random_sequences: io::Result<usize>,
-    /// Number of dirty map images written, or the save error.
-    pub maps: io::Result<usize>,
-}
-
 mod known_players;
 
 use known_players::KnownPlayerCacheState;
@@ -179,12 +168,25 @@ const CHUNK_SENDING_TPS: u64 = 20;
 /// Work duration at which background chunk work is considered slow.
 const SLOW_CHUNK_TICK_THRESHOLD: Duration = Duration::from_millis(50);
 
+const AUTO_CHUNK_ENCODING_DIVISOR: usize = 4;
+const MIN_AUTO_CHUNK_ENCODING_THREADS: usize = 2;
+const MAX_AUTO_CHUNK_ENCODING_THREADS: usize = 8;
+
 fn configured_chunk_generation_threads(configured_threads: Option<usize>) -> Option<usize> {
     cap_positive_thread_count(configured_threads, available_worker_threads())
 }
 
-fn configured_chunk_encoding_threads(configured_threads: Option<usize>) -> Option<usize> {
-    cap_positive_thread_count(configured_threads, available_worker_threads())
+fn configured_chunk_encoding_threads(configured_threads: Option<usize>) -> usize {
+    let available = available_worker_threads().max(1);
+    if let Some(capped) = cap_positive_thread_count(configured_threads, available) {
+        return capped;
+    }
+    (available / AUTO_CHUNK_ENCODING_DIVISOR)
+        .clamp(
+            MIN_AUTO_CHUNK_ENCODING_THREADS,
+            MAX_AUTO_CHUNK_ENCODING_THREADS,
+        )
+        .min(available)
 }
 
 fn cap_positive_thread_count(
@@ -265,22 +267,19 @@ pub async fn test_server_with_worlds_and_config(
     }
 
     let jobs = Arc::new(ServerJobQueue::new());
-    maps.bind_jobs(&jobs);
-    for world in worlds.values() {
-        *world.loot_jobs.write() = Arc::downgrade(&jobs);
-    }
+    maps.bind_jobs(&worlds, &jobs);
     let server = Arc::new(Server {
         damage_history,
         config,
         permissions: permission_groups,
         cancel_token: CancellationToken::new(),
-        key_store: KeyStore::create(),
+        session_keys: SessionKeyStore::create(),
         registry_cache,
         worlds,
         online_players: PlayerMap::new(),
         player_admissions: SyncMutex::new(FxHashMap::default()),
-        player_admission_changed: Notify::new(),
-        server_tick_changed: Notify::new(),
+        player_admission_changed: AsyncNotify::new(),
+        server_tick_changed: AsyncNotify::new(),
         tick_rate_manager: SyncRwLock::new(TickRateManager::new()),
         perf: PerfRecorder::new(),
         scoreboards,
@@ -297,7 +296,7 @@ pub async fn test_server_with_worlds_and_config(
         player_permission_states: SyncRwLock::new(player_permission_states),
         player_permission_updates: AsyncMutex::new(()),
         known_players: SyncMutex::new(KnownPlayerCacheState::new(KnownPlayers::new())),
-        known_player_save_idle: Notify::new(),
+        known_player_save_idle: AsyncNotify::new(),
         profile_lookup_client: reqwest::Client::new(),
         service_keys: Arc::new(service_keys),
         pending_player_joins: PlayerJoinQueue::new(),
@@ -305,7 +304,9 @@ pub async fn test_server_with_worlds_and_config(
         pending_world_changes: SyncMutex::new(Vec::new()),
         pending_domain_switches: SyncMutex::new(Vec::new()),
         player_idle_timeout: AtomicI32::new(0),
-        access_control: AccessControl::new(),
+        access_control: AccessControl::transient(),
+        save_lock: Arc::new(AsyncMutex::new(false)),
+        build_commit: "test",
     });
     server.bind_worlds();
     Ok(server)
@@ -426,6 +427,19 @@ struct DomainPlayerState {
     spawn_chunk_request: ChunkRequestHandle,
 }
 
+impl DomainPlayerState {
+    fn game_modes(&self) -> (GameType, Option<GameType>) {
+        match &self.data {
+            DomainPlayerData::SavedRestored { data }
+            | DomainPlayerData::SavedWithoutLocation { data, .. } => (
+                data.game_mode.into(),
+                data.prev_game_mode.map(GameType::from),
+            ),
+            DomainPlayerData::FirstVisit { .. } => (self.world.default_gamemode(), None),
+        }
+    }
+}
+
 struct UnpreparedDomainPlayerState {
     world: Arc<World>,
     explicit_target: bool,
@@ -510,8 +524,8 @@ pub struct Server {
     pub permissions: PermissionManager,
     /// The cancellation token for graceful shutdown.
     pub cancel_token: CancellationToken,
-    /// The key store for the server.
-    pub key_store: KeyStore,
+    /// The key pair for encrypted connections.
+    pub session_keys: SessionKeyStore,
     /// The registry cache for the server.
     pub registry_cache: RegistryCache,
     /// A list of all the worlds on the server.
@@ -521,9 +535,9 @@ pub struct Server {
     /// UUIDs reserved by a join or disconnect/save lifecycle transition.
     player_admissions: SyncMutex<FxHashMap<Uuid, PlayerAdmissionState>>,
     /// Wakes verified logins waiting for an older session with the same UUID to leave.
-    player_admission_changed: Notify,
+    player_admission_changed: AsyncNotify,
     /// Wakes connection lifecycle work waiting for a specific server tick.
-    server_tick_changed: Notify,
+    server_tick_changed: AsyncNotify,
     /// The tick rate manager for the server.
     pub tick_rate_manager: SyncRwLock<TickRateManager>,
     /// Tick-phase recorder behind `/perf`.
@@ -558,7 +572,7 @@ pub struct Server {
     /// Player identities and coalesced persistence state.
     known_players: SyncMutex<KnownPlayerCacheState>,
     /// Wakes shutdown when the single known-player save worker becomes idle.
-    known_player_save_idle: Notify,
+    known_player_save_idle: AsyncNotify,
     /// HTTP client used by online-mode name-to-profile lookups.
     profile_lookup_client: reqwest::Client,
     /// Cached Mojang service keys used to validate player-key certificates.
@@ -573,6 +587,11 @@ pub struct Server {
     pending_domain_switches: SyncMutex<Vec<DomainSwitchRequest>>,
     /// Control the connections of player with a whitelist / ban system.
     pub access_control: AccessControl,
+    /// Allows one full server save at a time; stores `true` once shutdown closes storage so
+    /// late async save tasks cannot reopen closed stores.
+    save_lock: Arc<AsyncMutex<bool>>,
+    /// Short hash of the commit the server binary was built from.
+    pub(crate) build_commit: &'static str,
 }
 
 struct GameTickTaskGuard {
@@ -611,17 +630,9 @@ impl Server {
 
     /// Waits until the server reaches `target_tick`.
     pub async fn wait_until_tick(&self, target_tick: u64) {
-        loop {
-            let tick_changed = self.server_tick_changed.notified();
-            tokio::pin!(tick_changed);
-            tick_changed.as_mut().enable();
-
-            if self.current_tick() >= target_tick {
-                return;
-            }
-
-            tick_changed.await;
-        }
+        self.server_tick_changed
+            .wait_for(|| self.current_tick() >= target_tick)
+            .await;
     }
 
     pub(crate) fn permission_rule_suggestions(&self) -> Vec<String> {
@@ -660,12 +671,15 @@ impl Server {
     }
 
     /// Creates a new server with only Steel's built-in commands.
+    ///
+    /// `build_commit` is the short commit hash `/version` reports.
     pub async fn new(
         chunk_runtime: Arc<Runtime>,
         cancel_token: CancellationToken,
         config: RuntimeConfig,
         worlds_config: WorldsConfig,
         permissions: PermissionManager,
+        build_commit: &'static str,
     ) -> Result<Self, String> {
         Self::new_with_commands(
             chunk_runtime,
@@ -674,22 +688,74 @@ impl Server {
             worlds_config,
             permissions,
             CommandRegistry::new(),
+            build_commit,
         )
         .await
     }
 
     /// Creates a new server and atomically merges startup command extensions after built-ins.
+    pub async fn new_with_commands(
+        chunk_runtime: Arc<Runtime>,
+        cancel_token: CancellationToken,
+        config: RuntimeConfig,
+        worlds_config: WorldsConfig,
+        permissions: PermissionManager,
+        command_registry: CommandRegistry,
+        build_commit: &'static str,
+    ) -> Result<Self, String> {
+        Self::new_inner(
+            chunk_runtime,
+            cancel_token,
+            config,
+            worlds_config,
+            permissions,
+            command_registry,
+            AccessControl::new(),
+            build_commit,
+        )
+        .await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn new_with_access_control(
+        chunk_runtime: Arc<Runtime>,
+        cancel_token: CancellationToken,
+        config: RuntimeConfig,
+        worlds_config: WorldsConfig,
+        permissions: PermissionManager,
+        access_control: AccessControl,
+        build_commit: &'static str,
+    ) -> Result<Self, String> {
+        Self::new_inner(
+            chunk_runtime,
+            cancel_token,
+            config,
+            worlds_config,
+            permissions,
+            CommandRegistry::new(),
+            access_control,
+            build_commit,
+        )
+        .await
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "server initialization takes explicit dependencies rather than global config"
+    )]
     #[expect(
         clippy::too_many_lines,
         reason = "server initialization is a single cohesive flow"
     )]
-    pub async fn new_with_commands(
+    async fn new_inner(
         chunk_runtime: Arc<Runtime>,
         cancel_token: CancellationToken,
         config: RuntimeConfig,
         worlds_config: WorldsConfig,
         mut permissions: PermissionManager,
         command_registry: CommandRegistry,
+        access_control: AccessControl,
+        build_commit: &'static str,
     ) -> Result<Self, String> {
         validate_login_security(
             config.online_mode,
@@ -737,14 +803,11 @@ impl Server {
                 .map_err(|e| format!("failed to create generation thread pool: {e}"))?
         });
         let chunk_encoding_pool = Arc::new({
-            let mut builder =
-                ThreadPoolBuilder::new().thread_name(|i| format!("rayon-chunk-encode-{i}"));
-            if let Some(chunk_encoding_threads) =
-                configured_chunk_encoding_threads(config.chunk_encoding_threads)
-            {
-                builder = builder.num_threads(chunk_encoding_threads);
-            }
-            builder
+            let chunk_encoding_threads =
+                configured_chunk_encoding_threads(config.chunk_encoding_threads);
+            ThreadPoolBuilder::new()
+                .thread_name(|i| format!("rayon-chunk-encode-{i}"))
+                .num_threads(chunk_encoding_threads)
                 .build()
                 .map_err(|e| format!("failed to create chunk encoding thread pool: {e}"))?
         });
@@ -796,7 +859,7 @@ impl Server {
                 )
                 .map_err(|e| format!("failed to create generator for {}: {e}", world_entry.key))?;
             let generation_settings = generation_settings_for_world(world_entry, &generator_output);
-            let world = World::new_with_config_and_encoding_pool(
+            let world = World::new_with_config(
                 Arc::clone(&chunk_runtime),
                 world_entry.key.clone(),
                 generator_output.dimension_type,
@@ -820,7 +883,6 @@ impl Server {
                     difficulty: world_entry.difficulty,
                 },
                 Arc::clone(&generation_pool),
-                Arc::clone(&chunk_encoding_pool),
             )
             .await
             .map_err(|e| format!("failed to create world {}: {e}", world_entry.key))?;
@@ -865,6 +927,11 @@ impl Server {
         let random_sequences = DomainRandomSequences::load(&worlds)
             .await
             .map_err(|error| format!("failed to load domain random sequences: {error}"))?;
+        let maps = DomainMaps::load(&worlds)
+            .await
+            .map_err(|error| format!("Failed to load map data: {error}"))?;
+        let jobs = Arc::new(ServerJobQueue::new());
+        maps.bind_jobs(&worlds, &jobs);
         // Spawn chunk postprocessing can evaluate loot. Bind domain services first,
         // then initialize spawns in primary-first construction order.
         for world in spawn_worlds {
@@ -883,16 +950,6 @@ impl Server {
             .map(ToString::to_string)
             .collect::<Vec<_>>();
 
-        let maps = DomainMaps::load(&worlds)
-            .await
-            .map_err(|error| format!("Failed to load map data: {error}"))?;
-        let jobs = Arc::new(ServerJobQueue::new());
-        maps.bind_jobs(&jobs);
-        for world in worlds.values() {
-            *world.loot_jobs.write() = Arc::downgrade(&jobs);
-        }
-
-        let access_control = AccessControl::new();
         access_control.load_all();
 
         // Steel finishes the initial attempt before opening its listener, except offline,
@@ -906,12 +963,12 @@ impl Server {
             config,
             permissions,
             cancel_token,
-            key_store: KeyStore::create(),
+            session_keys: SessionKeyStore::create(),
             worlds,
             online_players: PlayerMap::new(),
             player_admissions: SyncMutex::new(FxHashMap::default()),
-            player_admission_changed: Notify::new(),
-            server_tick_changed: Notify::new(),
+            player_admission_changed: AsyncNotify::new(),
+            server_tick_changed: AsyncNotify::new(),
             registry_cache,
             tick_rate_manager: SyncRwLock::new(TickRateManager::new()),
             perf: PerfRecorder::new(),
@@ -930,7 +987,7 @@ impl Server {
             player_permission_states: SyncRwLock::new(player_permission_states),
             player_permission_updates: AsyncMutex::new(()),
             known_players: SyncMutex::new(KnownPlayerCacheState::new(known_players)),
-            known_player_save_idle: Notify::new(),
+            known_player_save_idle: AsyncNotify::new(),
             profile_lookup_client: reqwest::Client::new(),
             service_keys,
             pending_player_joins: PlayerJoinQueue::new(),
@@ -938,6 +995,8 @@ impl Server {
             pending_world_changes: SyncMutex::new(vec![]),
             pending_domain_switches: SyncMutex::new(vec![]),
             access_control,
+            save_lock: Arc::new(AsyncMutex::new(false)),
+            build_commit,
         })
     }
 
@@ -952,21 +1011,6 @@ impl Server {
         self.config.enforce_secure_chat
             && self.config.uses_authentication()
             && self.profile_key_signature_validator().is_some()
-    }
-
-    /// Saves all dirty domain command storage through domain default worlds.
-    pub async fn save_command_storage(&self) -> io::Result<usize> {
-        self.command_storage.save(&self.worlds).await
-    }
-
-    /// Saves domain command data and loot streams, allowing each data set to fail independently.
-    pub async fn save_command_data(&self) -> CommandDataSaveResults {
-        CommandDataSaveResults {
-            scoreboards: self.scoreboards.save(&self.worlds).await,
-            storage: self.save_command_storage().await,
-            random_sequences: self.random_sequences.save(&self.worlds).await,
-            maps: self.maps.save(&self.worlds).await,
-        }
     }
 
     /// Queues a command for execution at the start of the next game tick.

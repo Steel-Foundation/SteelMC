@@ -2,13 +2,12 @@
 
 use glam::Vec3Swizzles;
 
-use steel_registry::Tag;
-use steel_registry::fluid::Fluid;
-
 use super::*;
 use crate::entity::block_effects;
 use crate::entity::layer::PathfinderLayer;
 use crate::player::Player;
+
+const JUMP_DELAY_TICKS: i32 = 10;
 
 impl Living<'_> {
     /// Returns the small or big fall sound based on `damage`.
@@ -34,12 +33,7 @@ impl Living<'_> {
             return;
         }
 
-        let sound_type = state.get_block().config.sound_type;
-        self.play_sound(
-            sound_type.fall_sound,
-            sound_type.volume * 0.5,
-            sound_type.pitch * 0.75,
-        );
+        self.play_fall_on_block_sound(state);
     }
 
     /// Sends the vanilla landing burst when the fall was powerful enough.
@@ -321,42 +315,30 @@ impl Living<'_> {
         self.set_velocity(self.velocity() + DVec3::new(0.0, f64::from(-0.04_f32), 0.0));
     }
 
-    /// Applies upward velocity to jump out of the given liquid.
-    pub fn jump_in_liquid(&self, _fluid_tag: &Tag<Fluid>) {
+    /// Applies upward velocity to swim up in a liquid.
+    pub fn jump_in_liquid(&self) {
         self.set_velocity(self.velocity() + DVec3::new(0.0, f64::from(0.04_f32), 0.0));
     }
 
-    /// Handles jump input each AI step: jumps from the ground when clear of
-    /// jump delay, or jumps within water/lava when only partially submerged.
+    /// Handles jump input each AI step: swims up in a fluid that is deep enough,
+    /// or jumps from the ground when clear of jump delay.
     pub fn handle_living_jump(&self) {
         if !self.is_jumping() || !self.is_affected_by_fluids() {
             self.set_no_jump_delay(0);
             return;
         }
 
-        let fluid_height = if self.is_in_lava() {
-            self.fluid_contact().lava_height()
+        let min_fluid_height = if self.on_ground() {
+            self.fluid_jump_threshold()
         } else {
-            self.fluid_contact().water_height()
+            0.0
         };
-        let in_water_and_has_fluid_height = self.is_in_water() && fluid_height > 0.0;
-        let fluid_jump_threshold = self.fluid_jump_threshold();
-        if !in_water_and_has_fluid_height
-            || self.on_ground() && fluid_height <= fluid_jump_threshold
-        {
-            if !self.is_in_lava() || self.on_ground() && fluid_height <= fluid_jump_threshold {
-                if (self.on_ground()
-                    || in_water_and_has_fluid_height && fluid_height <= fluid_jump_threshold)
-                    && self.no_jump_delay() == 0
-                {
-                    self.jump_from_ground();
-                    self.set_no_jump_delay(10);
-                }
-            } else {
-                self.jump_in_liquid(vanilla_fluid_tags::FluidTag::LAVA);
-            }
-        } else {
-            self.jump_in_liquid(vanilla_fluid_tags::FluidTag::WATER);
+        let contact = self.fluid_contact();
+        if contact.water_height().max(contact.lava_height()) > min_fluid_height {
+            self.jump_in_liquid();
+        } else if self.on_ground() && self.no_jump_delay() == 0 {
+            self.jump_from_ground();
+            self.set_no_jump_delay(JUMP_DELAY_TICKS);
         }
     }
 
@@ -668,29 +650,21 @@ pub fn cause_fall_damage<E: Parts>(
 
 /// `LivingEntity`'s [`EntityProps::check_fall_damage`].
 ///
-/// `LivingEntity.checkFallDamage`: refreshes fluid contact and sends the
-/// landing burst before the entity fall-damage step.
+/// `LivingEntity.checkFallDamage`: sends the landing burst before the entity
+/// fall-damage step.
 pub fn check_fall_damage<E: Parts>(
     entity: &E,
-    vertical_movement: f64,
     on_ground: bool,
     on_state: BlockStateId,
     pos: BlockPos,
     world: &Arc<World>,
 ) {
     let living = &entity.living();
-    // Vanilla refreshes its fluid interaction when the cached state is not
-    // already water. Steel refreshes contact during movement, so the last
-    // interaction result is the vanilla check.
-    if !living.base().was_touching_water() {
-        living.update_fluid_interaction();
-    }
-
     if on_ground && living.fall_distance() > 0.0 {
         living.send_landing_particles(world, on_state, pos);
     }
 
-    entity::check_fall_damage(entity, vertical_movement, on_ground, on_state, pos, world);
+    entity::check_fall_damage(entity, on_ground, on_state, pos, world);
     if on_ground {
         living.set_last_climbable_pos(None);
     }
@@ -826,6 +800,7 @@ pub fn ai_step<E: Parts>(entity: &E) -> Option<MoveResult> {
         f64::from(input.vertical()),
         f64::from(input.forward()),
     );
+    let before_travel_box = living.bounding_box();
     let result = if living.is_alive()
         && let Some(controller_entity) = living.controlling_passenger()
         && let Some(controller) = controller_entity.cast::<Player>()
@@ -839,6 +814,7 @@ pub fn ai_step<E: Parts>(entity: &E) -> Option<MoveResult> {
 
     living.apply_effects_from_blocks();
     living.tick_freezing();
+    living.tick_auto_spin_attack(before_travel_box);
     living.push_entities();
     if living.entity_type().flags.is_sensitive_to_water
         && living.is_in_water_or_rain()
@@ -858,6 +834,9 @@ pub fn push_entities<E: Parts>(entity: &E) {
     let living = &entity.living();
     EntityPush::push_entities(living);
 }
+
+/// Only players deal the hit.
+pub const fn do_auto_attack_on_touch<E: Parts>(_entity: &E, _target: &SharedEntity) {}
 
 /// `LivingEntity`'s [`LivingProps::can_randomly_teleport_to`].
 pub const fn can_randomly_teleport_to<E: Parts>(_: &E, _x: f64, _y: f64, _z: f64) -> bool {

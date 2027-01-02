@@ -14,13 +14,14 @@ mod connection;
 pub mod forwarding;
 mod handlers;
 mod pre_play_state;
+mod read_timeout;
 mod tcp_client;
 
 // Authentication
 // Type re-exports from steel-core
 pub use steel_core::player::{ClientInformation, GameProfile, is_valid_player_name, offline_uuid};
 
-pub use authentication::{AuthError, TextureError, mojang_authenticate, signed_bytes_be_to_hex};
+pub use authentication::{AuthError, TextureError, mojang_authenticate};
 // Connection types
 pub use connection::JavaConnection;
 pub use tcp_client::{ConnectionUpdate, JavaTcpClient, ServerConnectionSession};

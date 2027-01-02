@@ -8,13 +8,13 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use simdnbt::owned::NbtCompound;
 use text_components::TextComponent;
 
 use steel_registry::damage_type::DamageTypeRef;
 use steel_registry::data_components::vanilla_components::SwingAnimationType;
-use steel_registry::mob_effect::MobEffectRef;
+use steel_registry::particle_type::ParticleData;
 use steel_registry::{
     enchantment::EnchantmentRef, entity_type::EntityTypeRef, item_stack::ItemStack,
     timeline::TimelineRef, world_clock::WorldClockRef,
@@ -24,8 +24,8 @@ use steel_utils::{DowncastType, Identifier, nbt::NbtPath, translations, types::G
 use super::{
     BiomeOrTag, BlockInput, BlockPredicate, ChainModifiers, CommandResultSuspension, CommandSource,
     Coordinates, ExecutionCommandSource, ExecutionControl, GameProfileArgument, IntRange,
-    ItemPredicate, PermissionCollectionName, PermissionGroupName, PoiOrTag, ScoreHolderArgument,
-    ScoreHolderWildcard, SteelArgumentType, StructureOrTagKey, WorldArgument,
+    ItemPredicate, MobEffectOrTag, PermissionCollectionName, PermissionGroupName, PoiOrTag,
+    ScoreHolderArgument, ScoreHolderWildcard, SteelArgumentType, StructureOrTag, WorldArgument,
     argument::{
         AdvancementValue, ComponentValue, CoordinateAxes, DamageTypeValue, DomainValue,
         EnchantmentValue, EntityTypeValue, GameModeValue, IdentifierValue, ItemStackValue,
@@ -39,7 +39,7 @@ use crate::command::brigadier::{
     ArgumentSuggestionContext, CommandContext, CommandNodeBuilder, CommandRedirectTarget,
     CommandRuntime, CommandSyntaxError, ContextChain,
 };
-use crate::command::execution::argument::{CompoundTagValue, DurationValue, MobEffectValue};
+use crate::command::execution::argument::{CompoundTagValue, DurationValue, ParticleDataValue};
 use crate::command::incorrectly_typed_argument;
 use crate::{
     chunk::heightmap::HeightmapType,
@@ -251,7 +251,7 @@ where
     }
 
     /// Returns a parsed duration
-    pub(crate) fn duration(&self, name: &str) -> Result<DateTime<Utc>, CommandSyntaxError> {
+    pub(crate) fn duration(&self, name: &str) -> Result<Timestamp, CommandSyntaxError> {
         self.typed_argument::<DurationValue>(name)
             .map(|value| value.0)
     }
@@ -306,10 +306,10 @@ where
         self.typed_argument(name)
     }
 
-    pub(crate) fn structure_or_tag_key(
+    pub(crate) fn structure_or_tag(
         &self,
         name: &str,
-    ) -> Result<&StructureOrTagKey, CommandSyntaxError> {
+    ) -> Result<&StructureOrTag, CommandSyntaxError> {
         self.typed_argument(name)
     }
 
@@ -355,9 +355,16 @@ where
             .map(|value| value.0)
     }
 
-    pub(crate) fn mob_effect(&self, name: &str) -> Result<MobEffectRef, CommandSyntaxError> {
-        self.typed_argument::<MobEffectValue>(name)
-            .map(|value| value.0)
+    pub(crate) fn mob_effect_or_tag(
+        &self,
+        name: &str,
+    ) -> Result<&MobEffectOrTag, CommandSyntaxError> {
+        self.typed_argument(name)
+    }
+
+    pub(crate) fn particle_data(&self, name: &str) -> Result<&ParticleData, CommandSyntaxError> {
+        self.typed_argument::<ParticleDataValue>(name)
+            .map(|value| &value.0)
     }
 
     pub(crate) fn item_stack(&self, name: &str) -> Result<&ItemStack, CommandSyntaxError> {

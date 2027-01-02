@@ -28,6 +28,7 @@ simdnbt.workspace = true
 thiserror.workspace = true
 
 # Data structures
+bitflags.workspace = true
 glam.workspace = true
 rustc-hash.workspace = true
 
@@ -47,6 +48,10 @@ flate2.workspace = true
 # Utilities
 replace_with.workspace = true
 text_components.workspace = true
+
+[[bench]]
+name = "packet_codec"
+harness = false
 
 [lints]
 workspace = true

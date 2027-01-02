@@ -77,11 +77,9 @@ impl Compiler {
             .iter()
             .map(|entry| self.entry(entry, EntryDestination::Pool).into_statements())
             .collect::<Vec<_>>();
-        let modifier = self.modifier(pool.modifier.as_ref());
         let name = self.name("pool");
-        let select = self.call(quote! { LootCandidate::select(&candidates, ctx, output) });
         let body = self.decorated_output(
-            &modifier,
+            pool.modifier.as_ref(),
             quote! {
                         let rolls = #rolls;
                         let bonus = #bonus;
@@ -89,7 +87,7 @@ impl Compiler {
                         for _ in 0..rolls {
                             let mut candidates = Vec::new();
                             #(#entries)*
-                            #select?;
+                            LootCandidate::select(&candidates, ctx, output)?;
                         }
                         Ok(())
             },
@@ -116,10 +114,10 @@ impl Compiler {
             (None, _) => entry.compile_expansion(self, destination),
             (Some(modifier), EntryDestination::Pool) => {
                 let expansion = entry.compile_expansion(self, destination);
-                expansion.with_modifier(&self.modifier(Some(modifier)))
+                expansion.with_modifier(&self.modifier(modifier))
             }
             (Some(modifier), EntryDestination::Contents(outer)) => {
-                let modifiers = self.modifier(Some(modifier));
+                let modifiers = self.modifier(modifier);
                 let modifiers = [std::slice::from_ref(&modifiers), outer].concat();
                 entry.compile_expansion(self, EntryDestination::Contents(&modifiers))
             }
@@ -136,17 +134,11 @@ impl Compiler {
     }
 
     fn push_candidate(
-        &self,
         weight: i32,
         quality: i32,
         create: TokenStream,
         destination: EntryDestination<'_>,
     ) -> TokenStream {
-        let create = if self.resumable {
-            quote! { Box::new(#create) }
-        } else {
-            create
-        };
         match destination {
             EntryDestination::Pool => {
                 quote! { candidates.push(LootCandidate::new(#weight, #quality, ctx.luck, #create)); }
@@ -156,11 +148,10 @@ impl Compiler {
                     .iter()
                     .map(|modifier| quote! { candidate.add_modifier(#modifier); });
                 let mutability = (!modifiers.is_empty()).then_some(quote! { mut });
-                let emit = self.call(quote! { candidate.create_items(ctx, output) });
                 quote! {{
                     let #mutability candidate = LootCandidate::new(#weight, #quality, ctx.luck, #create);
                     #(#decorate)*
-                    #emit?;
+                    candidate.create_items(ctx, output)?;
                 }}
             }
         }

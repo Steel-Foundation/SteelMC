@@ -11,78 +11,97 @@ fn tables() -> LootTableBehaviorRegistry {
 }
 
 #[test]
-fn contents_modifiers_split_stacks_preserve_slots_and_apply_component_rules() {
-    use futures::executor::block_on;
+fn all_vanilla_chest_tables_generate_with_a_container_context() {
+    use steel_registry::RegistryExt;
+    use steel_utils::{BlockPos, ChunkPos};
 
+    use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
+
+    crate::bootstrap::init_globals();
+    let fixture = fresh_test_world("all_chest_loot_tables");
+    let world = &fixture.world;
+    let _holder = insert_ready_full_chunk(world, ChunkPos::new(0, 0));
+    let origin = BlockPos::new(8, 70, 8).get_center();
+    let tables = (0..LOOT_TABLES.len())
+        .filter_map(|id| LOOT_TABLES.by_id(id))
+        .filter(|table| table.param_set == Identifier::vanilla_static("chest"))
+        .collect::<Vec<_>>();
+    assert!(!tables.is_empty());
+    for table in tables {
+        for seed in 0..64 {
+            let mut rng = LegacyRandom::from_seed(seed);
+            let mut context = LootContext::new(&mut rng)
+                .with_world(world)
+                .with_origin(origin);
+            table
+                .get_random_items(&mut context)
+                .unwrap_or_else(|error| panic!("{} seed {seed}: {error}", table.key));
+        }
+    }
+}
+
+#[test]
+fn contents_modifiers_split_stacks_preserve_slots_and_apply_component_rules() {
     use steel_registry::data_components::vanilla_components::{
         BUNDLE_CONTENTS, CHARGED_PROJECTILES, CONTAINER,
     };
 
     let tables = tables();
-    for resumable in [false, true] {
-        let mut rng = LegacyRandom::from_seed(42);
-        let mut ctx = LootContext::new(&mut rng);
-        ctx.tables = Some(&tables);
-        let table = &fixtures::CONTAINER_CONTENT_MODIFIERS;
-        let items = if resumable {
-            block_on(table.get_random_items_async(&mut ctx))
-        } else {
-            table.get_random_items(&mut ctx)
-        }
-        .expect("container loot");
-        let [chest, bundle, crossbow] = items.as_slice() else {
-            panic!("expected chest, bundle and crossbow");
-        };
-        let slots = chest.get(CONTAINER).expect("chest contents").items();
-        let [
-            Some(diamond_full),
-            Some(diamond_remainder),
-            None,
-            Some(copper),
-        ] = slots
-        else {
-            panic!("expected two diamond stacks, a gap and a copper ingot");
-        };
-        assert_eq!(diamond_full.item(), &*vanilla_items::DIAMOND);
-        assert_eq!((diamond_full.count(), diamond_remainder.count()), (64, 1));
-        assert_eq!(copper.item(), &*vanilla_items::COPPER_INGOT);
-        let items = bundle
-            .get(BUNDLE_CONTENTS)
-            .expect("bundle contents")
-            .items();
-        let [diamond, iron] = items else {
-            panic!("expected two bundle stacks");
-        };
-        assert_eq!(
-            (diamond.item(), diamond.count()),
-            (&*vanilla_items::DIAMOND, 48)
-        );
-        assert_eq!(
-            (iron.item(), iron.count()),
-            (&*vanilla_items::IRON_INGOT, 16)
-        );
-        let items = crossbow
-            .get(CHARGED_PROJECTILES)
-            .expect("crossbow projectiles")
-            .items();
-        assert_eq!(
-            items
-                .iter()
-                .map(|item| (item.item(), item.count()))
-                .collect::<Vec<_>>(),
-            [
-                (&*vanilla_items::SPECTRAL_ARROW, 64),
-                (&*vanilla_items::ARROW, 64)
-            ]
-        );
-        assert_eq!(rng.next_i64(), LegacyRandom::from_seed(42).next_i64());
-    }
+    let mut rng = LegacyRandom::from_seed(42);
+    let mut ctx = LootContext::new(&mut rng);
+    ctx.tables = Some(&tables);
+    let table = &fixtures::CONTAINER_CONTENT_MODIFIERS;
+    let items = table.get_random_items(&mut ctx).expect("container loot");
+    let [chest, bundle, crossbow] = items.as_slice() else {
+        panic!("expected chest, bundle and crossbow");
+    };
+    let slots = chest.get(CONTAINER).expect("chest contents").items();
+    let [
+        Some(diamond_full),
+        Some(diamond_remainder),
+        None,
+        Some(copper),
+    ] = slots
+    else {
+        panic!("expected two diamond stacks, a gap and a copper ingot");
+    };
+    assert_eq!(diamond_full.item(), &*vanilla_items::DIAMOND);
+    assert_eq!((diamond_full.count(), diamond_remainder.count()), (64, 1));
+    assert_eq!(copper.item(), &*vanilla_items::COPPER_INGOT);
+    let items = bundle
+        .get(BUNDLE_CONTENTS)
+        .expect("bundle contents")
+        .items();
+    let [diamond, iron] = items else {
+        panic!("expected two bundle stacks");
+    };
+    assert_eq!(
+        (diamond.item(), diamond.count()),
+        (&*vanilla_items::DIAMOND, 48)
+    );
+    assert_eq!(
+        (iron.item(), iron.count()),
+        (&*vanilla_items::IRON_INGOT, 16)
+    );
+    let items = crossbow
+        .get(CHARGED_PROJECTILES)
+        .expect("crossbow projectiles")
+        .items();
+    assert_eq!(
+        items
+            .iter()
+            .map(|item| (item.item(), item.count()))
+            .collect::<Vec<_>>(),
+        [
+            (&*vanilla_items::SPECTRAL_ARROW, 64),
+            (&*vanilla_items::ARROW, 64)
+        ]
+    );
+    assert_eq!(rng.next_i64(), LegacyRandom::from_seed(42).next_i64());
 }
 
 #[test]
 fn set_contents_creates_each_entry_before_expanding_the_next() {
-    use futures::executor::block_on;
-
     use steel_registry::data_components::vanilla_components::CONTAINER;
 
     let tables = tables();
@@ -91,44 +110,33 @@ fn set_contents_creates_each_entry_before_expanding_the_next() {
         let count = vanilla.next_i32_bounded(64) + 1;
         let has_iron = vanilla.next_f32() < 0.5;
         let next = vanilla.next_i64();
-        for resumable in [false, true] {
-            let mut rng = LegacyRandom::from_seed(seed);
-            let mut ctx = LootContext::new(&mut rng);
-            ctx.tables = Some(&tables);
-            let table = &fixtures::SET_CONTENTS_ENTRY_ORDER;
-            let items = if resumable {
-                block_on(table.get_random_items_async(&mut ctx))
-            } else {
-                table.get_random_items(&mut ctx)
-            }
+        let mut rng = LegacyRandom::from_seed(seed);
+        let mut ctx = LootContext::new(&mut rng);
+        ctx.tables = Some(&tables);
+        let table = &fixtures::SET_CONTENTS_ENTRY_ORDER;
+        let items = table
+            .get_random_items(&mut ctx)
             .expect("container contents");
-            let slots = items[0].get(CONTAINER).expect("chest contents").items();
-            assert_eq!(slots.len(), 1 + usize::from(has_iron));
-            assert_eq!(slots[0].as_ref().expect("diamonds").count(), count);
-            assert_eq!(rng.next_i64(), next);
-        }
+        let slots = items[0].get(CONTAINER).expect("chest contents").items();
+        assert_eq!(slots.len(), 1 + usize::from(has_iron));
+        assert_eq!(slots[0].as_ref().expect("diamonds").count(), count);
+        assert_eq!(rng.next_i64(), next);
     }
 }
 
 #[test]
-fn nested_container_modifiers_propagate_resumption_requirements() {
-    use futures::executor::block_on;
-
+fn nested_container_modifiers_preserve_maps_without_an_origin() {
     use steel_registry::data_components::vanilla_components::CONTAINER;
 
     let tables = tables();
     for table in [
-        &fixtures::SET_CONTENTS_RESUMPTION,
-        &fixtures::MODIFY_CONTENTS_RESUMPTION,
+        &fixtures::SET_CONTENTS_EXPLORATION_MAP,
+        &fixtures::MODIFY_CONTENTS_EXPLORATION_MAP,
     ] {
         let mut rng = LegacyRandom::from_seed(42);
         let mut ctx = LootContext::new(&mut rng);
         ctx.tables = Some(&tables);
-        assert!(matches!(
-            table.get_random_items(&mut ctx),
-            Err(OperationError::RequiresResumption(_))
-        ));
-        let items = block_on(table.get_random_items_async(&mut ctx)).expect("resumable contents");
+        let items = table.get_random_items(&mut ctx).expect("nested contents");
         let [Some(map)] = items[0].get(CONTAINER).expect("chest contents").items() else {
             panic!("expected one map");
         };
@@ -169,7 +177,7 @@ fn set_custom_data_merges_nested_compounds_and_preserves_exact_number_types() {
 }
 
 #[test]
-fn copy_custom_data_uses_captured_entity_nbt_and_all_path_strategies() {
+fn copy_custom_data_uses_entity_nbt_and_all_path_strategies() {
     use std::sync::Arc;
 
     use simdnbt::owned::NbtTag;
@@ -178,7 +186,7 @@ fn copy_custom_data_uses_captured_entity_nbt_and_all_path_strategies() {
     use steel_utils::nbt::{nbt_list_values, parse_snbt_compound};
 
     use crate::{
-        entity::Entity,
+        entity::{Entity, entity_loot_ref},
         test_support::{TestPlayerBuilder, fresh_test_world},
     };
 
@@ -188,11 +196,10 @@ fn copy_custom_data_uses_captured_entity_nbt_and_all_path_strategies() {
     player.set_custom_data(
         parse_snbt_compound("{values:[1,2],objects:[{a:1b},{a:2b,b:3b}]}").expect("source NBT"),
     );
-    let snapshot = LootEntitySnapshot::capture(player.as_ref());
-    player.set_custom_data(parse_snbt_compound("{values:[99]}").expect("new entity data"));
 
     let mut rng = LegacyRandom::from_seed(42);
-    let mut ctx = LootContext::new(&mut rng).with_this_entity(snapshot.as_ref());
+    let mut ctx =
+        LootContext::new(&mut rng).with_this_entity(entity_loot_ref(player.as_ref(), None));
     ctx.tables = Some(&tables);
     let items = fixtures::COPY_ENTITY_CUSTOM_DATA
         .get_random_items(&mut ctx)
@@ -259,8 +266,8 @@ fn copy_custom_data_reads_block_metadata_and_domain_command_storage() {
         .with_world(world)
         .with_block_entity(block_entity.as_ref());
     ctx.tables = Some(&tables);
-    let items = runtime
-        .block_on(fixtures::COPY_EXTERNAL_CUSTOM_DATA.get_random_items_async(&mut ctx))
+    let items = fixtures::COPY_EXTERNAL_CUSTOM_DATA
+        .get_random_items(&mut ctx)
         .expect("copied data");
     let block = items[0].get(CUSTOM_DATA).expect("block data").as_compound();
     assert_eq!(
@@ -342,7 +349,7 @@ fn text_modifiers_compile_styles_interactions_and_filtered_pages() {
 }
 
 #[test]
-fn copy_components_matches_live_and_captured_entity_sources() {
+fn copy_components_respects_entity_inclusion_and_exclusion() {
     use std::sync::Weak;
 
     use glam::DVec3;
@@ -361,30 +368,23 @@ fn copy_components_matches_live_and_captured_entity_sources() {
     let name = TextComponent::const_plain("Named sheep");
     sheep.set_custom_name(Some(name.clone()));
     sheep.set_color(DyeColor::Pink);
-    let snapshot = LootEntitySnapshot::capture(sheep.as_ref());
-    sheep.set_color(DyeColor::Brown);
-    for (entity, color) in [
-        (entity_loot_ref(sheep.as_ref(), None), DyeColor::Brown),
-        (snapshot.as_ref(), DyeColor::Pink),
-    ] {
-        let mut rng = LegacyRandom::from_seed(42);
-        let mut ctx = LootContext::new(&mut rng).with_this_entity(entity);
-        ctx.tables = Some(&tables);
-        let items = fixtures::COPY_ENTITY_COMPONENTS
-            .get_random_items(&mut ctx)
-            .expect("entity components");
-        let egg = &items[0];
-        assert_eq!(egg.get(SHEEP_COLOR), Some(&color));
-        assert_eq!(egg.get(CUSTOM_NAME), Some(&name));
-        assert!(!egg.has(CUSTOM_DATA));
-    }
+    let mut rng = LegacyRandom::from_seed(42);
+    let mut ctx =
+        LootContext::new(&mut rng).with_this_entity(entity_loot_ref(sheep.as_ref(), None));
+    ctx.tables = Some(&tables);
+    let items = fixtures::COPY_ENTITY_COMPONENTS
+        .get_random_items(&mut ctx)
+        .expect("entity components");
+    let egg = &items[0];
+    assert_eq!(egg.get(SHEEP_COLOR), Some(&DyeColor::Pink));
+    assert_eq!(egg.get(CUSTOM_NAME), Some(&name));
+    assert!(!egg.has(CUSTOM_DATA));
 }
 
 #[test]
-fn loot_resolves_text_using_the_captured_actor_and_the_loot_domain() {
+fn loot_resolves_text_using_the_actor_and_the_loot_domain() {
     use std::sync::Arc;
 
-    use glam::DVec3;
     use simdnbt::owned::NbtCompound;
     use text_components::{TextComponent, content::Content};
     use tokio::runtime::Builder;
@@ -518,27 +518,11 @@ fn loot_resolves_text_using_the_captured_actor_and_the_loot_domain() {
     );
     assert_eq!(random.next_i64(), LegacyRandom::from_seed(47).next_i64());
 
-    let params = LootParams {
-        world: Some(Arc::clone(world)),
-        this_entity: Some(LootEntitySnapshot::capture(player.as_ref())),
-        ..LootParams::default()
-    };
-    player
-        .base()
-        .set_position_local(DVec3::new(32.0, 80.0, 32.0));
-    player.set_custom_data(custom_data("changed after capture"));
-    let mut random = LegacyRandom::from_seed(47);
-    let mut ctx = params.context(&mut random);
-    ctx.tables = Some(&tables);
-    let deferred = runtime
-        .block_on(table.get_random_items_async(&mut ctx))
-        .expect("deferred text resolution");
-    assert_eq!(read(&deferred), live);
-    assert_eq!(random.next_i64(), LegacyRandom::from_seed(47).next_i64());
-
     spawn_chicken(world, "Second local bird");
     let mut random = LegacyRandom::from_seed(47);
-    let mut ctx = params.context(&mut random);
+    let mut ctx = LootContext::new(&mut random)
+        .with_world(world)
+        .with_this_entity(entity_loot_ref(player.as_ref(), None));
     ctx.tables = Some(&tables);
     let items = fixtures::LOOT_TEXT_RESOLUTION_ERROR
         .get_random_items(&mut ctx)

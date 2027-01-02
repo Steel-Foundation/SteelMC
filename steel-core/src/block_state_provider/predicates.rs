@@ -7,7 +7,8 @@ use steel_utils::BlockPos;
 
 use super::BlockStateProviderEvaluator;
 use crate::{
-    behavior::BLOCK_BEHAVIORS, fluid::state::get_fluid_state_from_block, world::LevelReader,
+    behavior::BLOCK_BEHAVIORS, chunk::heightmap::HeightmapType,
+    fluid::state::get_fluid_state_from_block, world::LevelReader,
 };
 
 impl BlockStateProviderEvaluator {
@@ -36,10 +37,15 @@ impl BlockStateProviderEvaluator {
                 let state = level.get_block_state(Self::offset(origin, offset));
                 blocks.0.contains(&state.get_block())
             }
-            BlockPredicate::MatchingFluids { fluids, offset } => {
+            BlockPredicate::MatchingFluids {
+                fluids,
+                offset,
+                source,
+            } => {
                 let state = level.get_block_state(Self::offset(origin, offset));
                 let fluid_state = get_fluid_state_from_block(state);
                 fluids.0.contains(&fluid_state.fluid_id)
+                    && source.is_none_or(|source| source == fluid_state.is_source())
             }
             BlockPredicate::Solid { offset } => level
                 .get_block_state(Self::offset(origin, offset))
@@ -57,6 +63,10 @@ impl BlockStateProviderEvaluator {
                 level
                     .get_block_state(position)
                     .is_face_sturdy_at(position, *direction)
+            }
+            BlockPredicate::BelowHeightmap { heightmap } => {
+                let heightmap = HeightmapType::from(*heightmap);
+                origin.y() < level.height_at(heightmap, origin.x(), origin.z())
             }
             BlockPredicate::InsideWorldBounds { offset } => {
                 let position = Self::offset(origin, offset);

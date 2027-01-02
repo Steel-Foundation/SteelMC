@@ -3,7 +3,7 @@ use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{
     BlockStateProperties, Direction, DoubleBlockHalf, EnumProperty,
 };
-use steel_registry::fluid::{FluidRef, FluidState, FluidStateExt as _};
+use steel_registry::fluid::{FluidState, FluidStateExt as _};
 use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_blocks;
@@ -129,7 +129,7 @@ impl BlockBehavior for TallSeagrassBlock {
         false
     }
 
-    fn can_place_liquid(&self, _state: BlockStateId, _fluid: FluidRef) -> bool {
+    fn can_place_liquid(&self, _state: BlockStateId, _fluid_state: FluidState) -> bool {
         false
     }
 }

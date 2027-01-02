@@ -2,7 +2,7 @@
 
 use std::{borrow::Cow, ptr, sync::Arc};
 
-use simdnbt::owned::{NbtCompound, NbtTag};
+use simdnbt::owned::NbtTag;
 use text_components::{
     TextComponent,
     content::{Content, NbtSource, Object, Resolvable},
@@ -220,17 +220,15 @@ impl NameResolutionActor {
 }
 
 /// Read-only, domain-bound component resolution using an actual entity source.
-pub(crate) struct NameResolutionSource<'a> {
+pub(crate) struct NameResolutionSource {
     command: CommandSource,
-    actor: Cow<'a, NameResolutionActor>,
-    captured_nbt: Option<&'a NbtCompound>,
+    actor: NameResolutionActor,
 }
 
-impl<'a> NameResolutionSource<'a> {
+impl NameResolutionSource {
     pub(crate) fn new(
         world: &World,
-        actor: Cow<'a, NameResolutionActor>,
-        captured_nbt: Option<&'a NbtCompound>,
+        actor: NameResolutionActor,
     ) -> Result<Self, CommandSyntaxError> {
         if actor
             .domain
@@ -261,11 +259,7 @@ impl<'a> NameResolutionSource<'a> {
             actor.position.position,
             actor.position.rotation,
         );
-        Ok(Self {
-            command,
-            actor,
-            captured_nbt,
-        })
+        Ok(Self { command, actor })
     }
 
     pub(crate) fn resolve(
@@ -283,7 +277,7 @@ impl<'a> NameResolutionSource<'a> {
     }
 }
 
-impl CommandTextResolutionSource for NameResolutionSource<'_> {
+impl CommandTextResolutionSource for NameResolutionSource {
     fn selector_display_names(
         &self,
         selector: &str,
@@ -333,16 +327,7 @@ impl CommandTextResolutionSource for NameResolutionSource<'_> {
         Ok(self
             .select(&parse_entity_selector_text(selector)?)?
             .into_iter()
-            .map(|entity| {
-                let captured = self
-                    .captured_nbt
-                    .filter(|_| Arc::ptr_eq(&entity, &self.actor.entity));
-                NbtTag::Compound(
-                    captured
-                        .cloned()
-                        .unwrap_or_else(|| entity.nbt_for_data_compare()),
-                )
-            })
+            .map(|entity| NbtTag::Compound(entity.nbt_for_data_compare()))
             .collect())
     }
 }

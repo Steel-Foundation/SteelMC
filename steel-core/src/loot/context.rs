@@ -9,9 +9,7 @@ use steel_registry::{
 use steel_utils::{BlockStateId, Identifier, random::Random};
 
 use super::visitation::LootVisitation;
-use super::{
-    DynamicDrops, LootTableBehaviorRegistry, LootTextActor, OperationError, OperationResult,
-};
+use super::{DynamicDrops, LootTableBehaviorRegistry, OperationError, OperationResult};
 use crate::entity::EntityCast;
 use crate::entity::EntityPersistence;
 use crate::entity::Living;
@@ -109,14 +107,6 @@ pub struct EntityRef<'a> {
     pub equipment: Option<EntityEquipmentRef<'a>>,
     /// Entity name (for `copy_name` function).
     pub custom_name: Option<&'a TextComponent>,
-    /// Player profile captured for player head loot.
-    pub player_profile: Option<&'a GameProfile>,
-    /// NBT captured for modifiers that copy entity data.
-    pub nbt: Option<&'a NbtCompound>,
-    /// Entity data components captured for a deferred loot operation.
-    pub item_components: Option<&'a DataComponentMap>,
-    /// Captured command-source actor for an owned loot context.
-    pub text_actor: Option<&'a LootTextActor>,
     /// Vanilla `minecraft:components.sheep/color` entity data component.
     pub sheep_color: Option<DyeColor>,
     /// Vanilla `minecraft:type_specific/sheep.sheared`. `None` when the entity is
@@ -142,24 +132,18 @@ impl<'a> EntityRef<'a> {
     /// The profile of a player in this loot context.
     #[must_use]
     pub fn player_profile(self) -> Option<&'a GameProfile> {
-        self.player_profile.or_else(|| {
-            self.entity
-                .and_then(EntityCast::cast::<Player>)
-                .map(|player| &player.gameprofile)
-        })
+        self.entity
+            .and_then(EntityCast::cast::<Player>)
+            .map(|player| &player.gameprofile)
     }
 
     /// Serializes the same entity data used by predicates and command data access.
     pub(super) fn nbt_for_data_compare(self) -> Option<NbtCompound> {
-        self.nbt
-            .cloned()
-            .or_else(|| self.entity.map(EntityPersistence::nbt_for_data_compare))
+        self.entity.map(EntityPersistence::nbt_for_data_compare)
     }
 
     pub(super) fn item_components(self) -> Option<DataComponentMap> {
-        self.item_components
-            .cloned()
-            .or_else(|| self.entity.map(EntityPersistence::collect_item_components))
+        self.entity.map(EntityPersistence::collect_item_components)
     }
 }
 

@@ -1,5 +1,6 @@
 //! `ServerPlayer`'s overrides of the living properties.
 
+use steel_registry::data_components::components::KineticWeapon;
 use steel_utils::TICKS_PER_SECOND;
 
 use super::*;
@@ -21,6 +22,14 @@ impl Player {
             entity_id: self.id(),
             yaw: hurt_dir as f32,
         });
+    }
+
+    fn living_do_auto_attack_on_touch(&self, target: &SharedEntity) {
+        // `attack` needs the canonical `Arc<Player>`.
+        let Some(player) = self.get_world().players.get_by_entity_id(self.id()) else {
+            return;
+        };
+        let _ = player.attack(target);
     }
 
     pub(super) fn tick_player(&self) {
@@ -56,6 +65,9 @@ impl Player {
         self.reset_vehicle_movement_for_tick();
 
         self.base_tick();
+        self.living_base.decrement_invulnerable_time();
+        self.living().tick_mob_effects();
+        self.living().updating_using_item();
         self.living().tick_stuck_arrow_count();
         self.living().detect_equipment_updates();
         if self.tick_count() % TICKS_PER_SECOND == 0 {
@@ -76,9 +88,6 @@ impl Player {
 
         self.tick_ack_block_changes();
 
-        self.living_base.decrement_invulnerable_time();
-        self.living().tick_mob_effects();
-        self.tick_active_item_use();
         self.tick_stats();
 
         if self.living().health() <= 0.0 {
@@ -134,8 +143,28 @@ impl Player {
         self.connection.tick();
     }
 
-    fn living_is_using_item(&self) -> bool {
-        self.living_base.is_using_item()
+    fn living_tick_kinetic_weapon(
+        &self,
+        kinetic_weapon: &KineticWeapon,
+        stack: &ItemStack,
+        hand: InteractionHand,
+        ticks_used: i32,
+    ) {
+        let world = self.get_world();
+        if let Some(player) = world.players.get_by_entity_id(self.id()) {
+            player.kinetic_damage_entities(kinetic_weapon, stack, hand, ticks_used);
+        }
+    }
+
+    fn living_complete_using_item(&self) {
+        if self.living_base.use_item().is_empty() || !self.living().is_using_item() {
+            return;
+        }
+        self.send_packet(CEntityEvent {
+            entity_id: self.id(),
+            event: EntityStatus::UseItemComplete,
+        });
+        living_entity::complete_using_item(self);
     }
 
     fn living_block_using_item(
@@ -219,11 +248,6 @@ impl Player {
                 .into_iter()
                 .filter(|slot| *slot != EquipmentSlot::MainHand),
         );
-    }
-
-    fn living_with_equipment_slot(&self, slot: EquipmentSlot, visitor: &mut dyn FnMut(&ItemStack)) {
-        let inventory = self.inventory.lock();
-        visitor(inventory.get_ref(slot));
     }
 
     fn living_with_equipment_slot_mut(
@@ -318,7 +342,6 @@ impl Player {
 
         self.living()
             .on_equip_item(slot, &ItemStack::empty(), &equipped);
-        // TODO: Emit EQUIP game event once game-event dispatch is implemented.
         InteractionResult::Success
     }
 
@@ -471,6 +494,7 @@ impl LivingTable for Player {
         jump_from_ground: Self::living_jump_from_ground,
         ai_step: Self::living_ai_step,
         travel: Self::living_travel,
+        do_auto_attack_on_touch: Self::living_do_auto_attack_on_touch,
         default_dimensions: |_, pose| Player::dimensions_for_pose(pose),
         hurt_sound: |_, source| Some(source.damage_type.effects.sound()),
         does_emit_equip_event: |_, slot| slot.slot_type() == EquipmentSlotType::HumanoidArmor,
@@ -484,8 +508,8 @@ impl LivingTable for Player {
             ]
         },
         indicate_damage: Self::living_indicate_damage,
-        is_using_item: Self::living_is_using_item,
-        stop_using_item: Self::stop_using_item,
+        tick_kinetic_weapon: Self::living_tick_kinetic_weapon,
+        complete_using_item: Self::living_complete_using_item,
         block_using_item: Self::living_block_using_item,
         luck: Self::living_get_luck,
         hurt_armor: Self::living_hurt_armor,
@@ -495,7 +519,6 @@ impl LivingTable for Player {
         hurt_broadcast_chunk: Self::living_hurt_broadcast_chunk,
         die: Self::living_die,
         tick_equipment: Self::living_tick_equipment,
-        with_equipment_slot: Self::living_with_equipment_slot,
         with_equipment_slot_mut: Self::living_with_equipment_slot_mut,
         interact_living_entity_with_equippable: Self::living_interact_living_entity_with_equippable,
         has_infinite_materials: Self::living_has_infinite_materials,

@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use proc_macro2::TokenStream;
 use quote::quote;
 use reqwest::blocking::{self, Response};
@@ -425,10 +425,12 @@ fn build_version_constants(manifest_dir: &str) -> TokenStream {
     );
     let data_pack_version =
         format_pack_version(info.pack_version.data_major, info.pack_version.data_minor);
-    let build_time = DateTime::parse_from_rfc3339(&info.build_time)
+
+    let build_time = info
+        .build_time
+        .parse::<Timestamp>()
         .unwrap_or_else(|e| panic!("Failed to parse build_time {:?}: {e}", info.build_time))
-        .with_timezone(&Utc)
-        .format("%a %b %d %H:%M:%S UTC %Y")
+        .strftime("%a %b %d %H:%M:%S UTC %Y")
         .to_string();
 
     let VersionInfo {

@@ -1,26 +1,28 @@
 use std::{fmt, sync::Arc};
 
-use chrono::{DateTime, Utc};
 use glam::DVec3;
+use jiff::Timestamp;
 use simdnbt::owned::NbtCompound;
 use text_components::TextComponent;
 
-use steel_math::round_f32;
+use steel_math::round_f64;
 use steel_protocol::packets::game::{
     ArgumentStringTypeBehavior, ArgumentType as ProtocolArgumentType,
     SuggestionType as ProtocolSuggestionType,
 };
 use steel_registry::advancement::Advancement;
 use steel_registry::damage_type::DamageTypeRef;
-use steel_registry::mob_effect::MobEffectRef;
+use steel_registry::particle_type::ParticleData;
 use steel_registry::{
-    DAMAGE_TYPE_REGISTRY, ENCHANTMENT_REGISTRY, ENTITY_TYPE_REGISTRY, MOB_EFFECT_REGISTRY,
-    REGISTRY, RegistryExt as _, TIMELINE_REGISTRY, WORLD_CLOCK_REGISTRY,
-    enchantment::EnchantmentRef, entity_type::EntityTypeRef, item_stack::ItemStack,
-    timeline::TimelineRef, world_clock::WorldClockRef,
+    ADVANCEMENT_REGISTRY, BIOMES_REGISTRY, DAMAGE_TYPE_REGISTRY, ENCHANTMENT_REGISTRY,
+    ENTITY_TYPE_REGISTRY, MOB_EFFECT_REGISTRY, POI_TYPE_REGISTRY, REGISTRY, RegistryExt as _,
+    STRUCTURE_REGISTRY, TIMELINE_REGISTRY, WORLD_CLOCK_REGISTRY, enchantment::EnchantmentRef,
+    entity_type::EntityTypeRef, item_stack::ItemStack, timeline::TimelineRef,
+    world_clock::WorldClockRef,
 };
 use steel_utils::{
-    Downcast as _, DowncastType, DowncastTypeKey, ErasedType, Identifier,
+    Downcast as _, DowncastType, DowncastTypeKey, ErasedType, Identifier, TICKS_PER_DAY,
+    TICKS_PER_SECOND,
     nbt::{NbtPath, parse_snbt_argument},
     translations,
     types::GameType,
@@ -28,8 +30,7 @@ use steel_utils::{
 
 use super::{
     BiomeOrTag, BlockInput, BlockPredicate, CommandArgumentSource, Coordinates, IntRange,
-    ItemPredicate, PoiOrTag, ScoreHolderArgument, StructureOrTagKey, WorldArgument,
-    biome::{parse_biome_or_tag, suggest_biomes},
+    ItemPredicate, MobEffectOrTag, PoiOrTag, ScoreHolderArgument, StructureOrTag, WorldArgument,
     block::{parse_block_input, parse_block_predicate, suggest_block_inputs, suggest_blocks},
     coordinates::{
         parse_block_pos, parse_rotation, parse_vec2, parse_vec3, suggest_coordinates, suggest_vec2,
@@ -42,11 +43,10 @@ use super::{
         PermissionCollectionMemberParser, PermissionCollectionParser, PermissionGroupParser,
         PermissionGroupRuleParser, PermissionMetadataParser, PermissionRuleParser,
     },
-    poi::{parse_poi_or_tag, suggest_pois},
     profile::{GameProfileParser, GameProfileSuggestionMode},
+    resource_or_tag::{parse_resource_or_tag, suggest_resource_or_tag},
     score::{parse_int_range, parse_score_holder, suggest_score_holders},
     selector::{EntitySelector, parse_entity_selector, suggest_entity_selector},
-    structure::{parse_structure_or_tag_key, suggest_structures},
     suggestions::{matches_substring_ignore_case, suggest_resources},
     swing_animation::SwingAnimationParser,
     text::validate_component_syntax,
@@ -60,6 +60,7 @@ use crate::command::brigadier::{
 };
 use crate::command::execution::compound_tag::parse_compound_tag;
 use crate::command::execution::duration::{parse_duration, suggest_duration_units};
+use crate::command::execution::particle_type::parse_particle;
 use crate::command::incorrectly_typed_argument;
 use crate::command::protocol::protocol_argument_type;
 use crate::entity::{ENTITIES, EntityAnchor};
@@ -194,7 +195,13 @@ impl SteelArgumentType {
     }
 
     pub(crate) fn time(minimum: i32) -> Self {
-        Self::new(TimeParser { minimum })
+        Self::new(TimeParser {
+            minimum: Some(minimum),
+        })
+    }
+
+    pub(crate) fn unbounded_time() -> Self {
+        Self::new(TimeParser { minimum: None })
     }
 
     pub(crate) fn duration() -> Self {
@@ -367,8 +374,8 @@ impl SteelArgumentType {
         Self::new(PoiOrTagParser)
     }
 
-    pub(crate) fn structure_or_tag_key() -> Self {
-        Self::new(StructureOrTagKeyParser)
+    pub(crate) fn structure_or_tag() -> Self {
+        Self::new(StructureOrTagParser)
     }
 
     pub(crate) fn block_predicate() -> Self {
@@ -402,8 +409,12 @@ impl SteelArgumentType {
     pub(crate) fn damage_type() -> Self {
         Self::new(DamageTypeParser)
     }
-    pub(crate) fn mob_effect() -> Self {
-        Self::new(MobEffectParser)
+    pub(crate) fn mob_effect_or_tag() -> Self {
+        Self::new(MobEffectOrTagParser)
+    }
+
+    pub(crate) fn particle_data() -> Self {
+        Self::new(ParticleDataParser)
     }
 
     pub(crate) fn item_stack() -> Self {
@@ -596,10 +607,8 @@ impl_downcast_type!(ScoreHolderArgument, "steel:command/value/score_holder");
 impl_downcast_type!(IntRange, "steel:command/value/int_range");
 impl_downcast_type!(BiomeOrTag, "steel:command/value/biome_or_tag");
 impl_downcast_type!(PoiOrTag, "steel:command/value/poi_or_tag");
-impl_downcast_type!(
-    StructureOrTagKey,
-    "steel:command/value/structure_or_tag_key"
-);
+impl_downcast_type!(StructureOrTag, "steel:command/value/structure_or_tag");
+impl_downcast_type!(MobEffectOrTag, "steel:command/value/mob_effect_or_tag");
 impl_downcast_type!(BlockPredicate, "steel:command/value/block_predicate");
 impl_downcast_type!(BlockInput, "steel:command/value/block_input");
 impl_downcast_type!(WorldArgument, "steel:command/value/world");
@@ -615,7 +624,7 @@ macro_rules! argument_value_wrapper {
 }
 
 argument_value_wrapper!(TimeValue(i32), "steel:command/value/time");
-argument_value_wrapper!(DurationValue(DateTime<Utc>), "steel:command/value/duration");
+argument_value_wrapper!(DurationValue(Timestamp), "steel:command/value/duration");
 argument_value_wrapper!(ObjectiveValue(Box<str>), "steel:command/value/objective");
 argument_value_wrapper!(GameModeValue(GameType), "steel:command/value/game_mode");
 argument_value_wrapper!(DomainValue(Box<str>), "steel:command/value/domain");
@@ -628,16 +637,16 @@ argument_value_wrapper!(
     "steel:command/value/enchantment"
 );
 argument_value_wrapper!(
+    ParticleDataValue(ParticleData),
+    "steel:command/value/particle_data"
+);
+argument_value_wrapper!(
     AdvancementValue(Identifier),
     "steel:command/value/advancement"
 );
 argument_value_wrapper!(
     DamageTypeValue(DamageTypeRef),
     "steel:command/value/damage_type"
-);
-argument_value_wrapper!(
-    MobEffectValue(MobEffectRef),
-    "steel:command/value/mob_effect"
 );
 argument_value_wrapper!(ItemStackValue(ItemStack), "steel:command/value/item_stack");
 argument_value_wrapper!(
@@ -754,7 +763,7 @@ impl SteelArgumentParser for PrimitiveParser {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct TimeParser {
-    minimum: i32,
+    minimum: Option<i32>,
 }
 
 impl_downcast_type!(TimeParser, "steel:command/parser/time");
@@ -779,7 +788,13 @@ impl SteelArgumentParser for TimeParser {
     }
 
     fn protocol_argument(&self) -> (ProtocolArgumentType, Option<ProtocolSuggestionType>) {
-        (ProtocolArgumentType::Time { min: self.minimum }, None)
+        (
+            ProtocolArgumentType::Time {
+                min: self.minimum,
+                max: None,
+            },
+            None,
+        )
     }
 }
 
@@ -841,7 +856,12 @@ impl SteelArgumentParser for Vec3Parser {
     }
 
     fn protocol_argument(&self) -> (ProtocolArgumentType, Option<ProtocolSuggestionType>) {
-        (ProtocolArgumentType::Vec3, None)
+        (
+            ProtocolArgumentType::Vec3 {
+                center_correct: self.center_integers,
+            },
+            None,
+        )
     }
 }
 
@@ -872,7 +892,12 @@ impl SteelArgumentParser for Vec2Parser {
     }
 
     fn protocol_argument(&self) -> (ProtocolArgumentType, Option<ProtocolSuggestionType>) {
-        (ProtocolArgumentType::Vec2, None)
+        (
+            ProtocolArgumentType::Vec2 {
+                center_correct: self.center_integers,
+            },
+            None,
+        )
     }
 }
 
@@ -1038,7 +1063,7 @@ impl SteelArgumentParser for ScoreHolderParser {
     fn protocol_argument(&self) -> (ProtocolArgumentType, Option<ProtocolSuggestionType>) {
         (
             ProtocolArgumentType::ScoreHolder {
-                flags: u8::from(self.multiple),
+                multiple: self.multiple,
             },
             Some(ProtocolSuggestionType::AskServer),
         )
@@ -1083,16 +1108,16 @@ unit_argument_parser!(
     "steel:command/parser/biome_or_tag",
     BiomeOrTag,
     parse | reader,
-    _source | { parse_biome_or_tag(reader) },
+    _source | { parse_resource_or_tag(reader, &REGISTRY.biomes, &BIOMES_REGISTRY) },
     suggest | _context,
     builder | {
-        suggest_biomes(builder);
+        suggest_resource_or_tag(builder, &REGISTRY.biomes);
     },
     protocol(
         ProtocolArgumentType::ResourceOrTag {
             identifier: "minecraft:worldgen/biome",
         },
-        Some(ProtocolSuggestionType::AskServer),
+        None,
     )
 );
 unit_argument_parser!(
@@ -1100,33 +1125,33 @@ unit_argument_parser!(
     "steel:command/parser/poi_or_tag",
     PoiOrTag,
     parse | reader,
-    _source | { parse_poi_or_tag(reader) },
+    _source | { parse_resource_or_tag(reader, &REGISTRY.poi_types, &POI_TYPE_REGISTRY) },
     suggest | _context,
     builder | {
-        suggest_pois(builder);
+        suggest_resource_or_tag(builder, &REGISTRY.poi_types);
     },
     protocol(
         ProtocolArgumentType::ResourceOrTag {
             identifier: "minecraft:point_of_interest_type",
         },
-        Some(ProtocolSuggestionType::AskServer),
+        None,
     )
 );
 unit_argument_parser!(
-    StructureOrTagKeyParser,
-    "steel:command/parser/structure_or_tag_key",
-    StructureOrTagKey,
+    StructureOrTagParser,
+    "steel:command/parser/structure_or_tag",
+    StructureOrTag,
     parse | reader,
-    _source | { parse_structure_or_tag_key(reader) },
+    _source | { parse_resource_or_tag(reader, &REGISTRY.structures, &STRUCTURE_REGISTRY) },
     suggest | _context,
     builder | {
-        suggest_structures(builder);
+        suggest_resource_or_tag(builder, &REGISTRY.structures);
     },
     protocol(
-        ProtocolArgumentType::ResourceOrTagKey {
+        ProtocolArgumentType::ResourceOrTag {
             identifier: "minecraft:worldgen/structure",
         },
-        Some(ProtocolSuggestionType::AskServer),
+        None,
     )
 );
 unit_argument_parser!(
@@ -1286,33 +1311,39 @@ unit_argument_parser!(
     )
 );
 unit_argument_parser!(
-    MobEffectParser,
-    "steel:command/parser/mob_effect",
-    MobEffectValue,
+    MobEffectOrTagParser,
+    "steel:command/parser/mob_effect_or_tag",
+    MobEffectOrTag,
     parse | reader,
-    _source | {
-        let key = parse_identifier(reader)?;
-        REGISTRY.mob_effects.by_key(&key).map_or_else(
-            || Err(unknown_resource(reader, &key, &MOB_EFFECT_REGISTRY)),
-            |mob_effect| Ok(MobEffectValue(mob_effect)),
-        )
-    },
+    _source | { parse_resource_or_tag(reader, &REGISTRY.mob_effects, &MOB_EFFECT_REGISTRY) },
     suggest | _context,
     builder | {
-        suggest_resources(
-            REGISTRY
-                .mob_effects
-                .iter()
-                .map(|(_, mob_effect)| &mob_effect.key),
-            builder,
-        );
+        suggest_resource_or_tag(builder, &REGISTRY.mob_effects);
     },
     protocol(
-        ProtocolArgumentType::Resource {
+        ProtocolArgumentType::ResourceOrTag {
             identifier: "minecraft:mob_effect",
         },
         None,
     )
+);
+unit_argument_parser!(
+    ParticleDataParser,
+    "steel:command/parser/particle_data",
+    ParticleDataValue,
+    parse | reader,
+    _source | { parse_particle(reader).map(ParticleDataValue) },
+    suggest | _context,
+    builder | {
+        suggest_resources(
+            REGISTRY
+                .particle_types
+                .iter()
+                .map(|(_, particle_type)| &particle_type.key),
+            builder,
+        );
+    },
+    protocol(ProtocolArgumentType::Particle, None,)
 );
 unit_argument_parser!(
     AdvancementParser,
@@ -1326,8 +1357,10 @@ unit_argument_parser!(
         suggest_resources(snap.advancements().map(Advancement::key), builder);
     },
     protocol(
-        ProtocolArgumentType::ResourceLocation,
-        Some(ProtocolSuggestionType::AskServer),
+        ProtocolArgumentType::Resource {
+            identifier: "minecraft:advancement",
+        },
+        None,
     )
 );
 unit_argument_parser!(
@@ -1738,7 +1771,16 @@ fn parse_summonable_entity(
 }
 
 fn parse_advancement(reader: &mut StringReader<'_>) -> Result<Identifier, CommandSyntaxError> {
-    parse_identifier(reader)
+    let key = parse_identifier(reader)?;
+    if REGISTRY
+        .advancements
+        .snapshot()
+        .get_idx_by_key(&key)
+        .is_none()
+    {
+        return Err(unknown_resource(reader, &key, &ADVANCEMENT_REGISTRY));
+    }
+    Ok(key)
 }
 
 fn can_summon(entity_type: EntityTypeRef) -> bool {
@@ -1824,27 +1866,42 @@ where
     suggest_resources(keys.iter(), builder);
 }
 
-fn parse_time(reader: &mut StringReader<'_>, minimum: i32) -> Result<i32, CommandSyntaxError> {
-    let value = reader.read_float()?;
+fn parse_time(
+    reader: &mut StringReader<'_>,
+    minimum: Option<i32>,
+) -> Result<i32, CommandSyntaxError> {
+    let value = reader.read_double()?;
     let unit = reader.read_unquoted_string();
+
     let factor = match unit {
-        "d" => 24_000.0,
-        "s" => 20.0,
-        "t" | "" => 1.0,
+        "d" => TICKS_PER_DAY,
+        "s" => TICKS_PER_SECOND,
+        "t" | "" => 1,
         _ => {
             return Err(reader.error(CommandSyntaxErrorKind::Dynamic(Box::new(
                 TextComponent::from(&translations::ARGUMENT_TIME_INVALID_UNIT),
             ))));
         }
     };
-    let ticks = round_f32(value * factor);
-    if ticks < minimum {
+
+    let ticks = round_f64(value * f64::from(factor));
+    let minimum = minimum.unwrap_or(i32::MIN);
+
+    if ticks < i64::from(minimum) {
         let message = translations::ARGUMENT_TIME_TICK_COUNT_TOO_LOW
             .message([minimum.to_string(), ticks.to_string()])
             .component();
+
         return Err(reader.error(CommandSyntaxErrorKind::Dynamic(Box::new(message))));
     }
-    Ok(ticks)
+
+    i32::try_from(ticks).map_err(|_| {
+        let message = translations::ARGUMENT_TIME_TICK_COUNT_TOO_HIGH
+            .message([i32::MAX.to_string(), ticks.to_string()])
+            .component();
+
+        reader.error(CommandSyntaxErrorKind::Dynamic(Box::new(message)))
+    })
 }
 
 fn suggest_time_units(builder: &mut SuggestionsBuilder<'_>) {

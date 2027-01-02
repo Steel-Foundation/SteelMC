@@ -12,7 +12,7 @@ use quote::{format_ident, quote};
 use serde::de::DeserializeOwned;
 
 use crate::DATAPACK_ROOT;
-use model::LootTable;
+use model::{LootTable, Modifier};
 
 mod conditions;
 mod entries;
@@ -26,16 +26,13 @@ mod nbt;
 mod number_registries;
 mod numbers;
 mod predicates;
-mod requirements;
 mod tagged;
 mod test_tables;
 
 /// Build-time compiler state. No JSON or executable AST is shipped to the server.
 #[derive(Default)]
 struct Compiler {
-    resumable: bool,
-    direct_definitions: TokenStream,
-    resumable_definitions: TokenStream,
+    definitions: TokenStream,
     cached_values: BTreeMap<(String, String), Ident>,
     cached_definitions: TokenStream,
     next_id: usize,
@@ -43,46 +40,10 @@ struct Compiler {
 }
 
 impl Compiler {
-    fn call(&self, expression: TokenStream) -> TokenStream {
-        if self.resumable {
-            quote! { #expression.await }
-        } else {
-            expression
-        }
-    }
-
-    fn continuation(&self, body: TokenStream) -> TokenStream {
-        if self.resumable {
-            quote! { Box::pin(async move { #body }) }
-        } else {
-            quote! {{ #body }}
-        }
-    }
-
-    fn emit(&self, item: TokenStream) -> TokenStream {
-        if self.resumable {
-            quote! { output.emit(ctx, #item).await }
-        } else {
-            quote! { output(ctx, #item) }
-        }
-    }
-
     fn output_function(&mut self, name: &Ident, body: TokenStream) {
-        let definition = if self.resumable {
-            quote! { pub(super) fn #name<'a>(ctx: &'a mut LootContext<'_>, output: &'a mut dyn LootOutput) -> LootFuture<'a> { Box::pin(async move { #body }) } }
-        } else {
-            quote! { fn #name(ctx: &mut LootContext<'_>, output: &mut LootOutput<'_>) -> OperationResult<()> { #body } }
-        };
-        self.define(definition);
-    }
-
-    fn define(&mut self, definition: TokenStream) {
-        let definitions = if self.resumable {
-            &mut self.resumable_definitions
-        } else {
-            &mut self.direct_definitions
-        };
-        definitions.extend(definition);
+        self.definitions.extend(quote! {
+            fn #name(ctx: &mut LootContext<'_>, output: &mut LootOutput<'_>) -> OperationResult<()> { #body }
+        });
     }
 
     fn cache_modifier_value(&mut self, ty: TokenStream, expression: TokenStream) -> TokenStream {
@@ -101,17 +62,14 @@ impl Compiler {
         reference
     }
 
-    fn decorated_output(&self, modifier: &Ident, body: TokenStream) -> TokenStream {
-        if self.resumable {
-            quote! {
-                let modifiers: [LootModifier; 1] = [#modifier];
-                let mut modified = ModifiedLootOutput::new(output, &modifiers);
-                let output: &mut dyn LootOutput = &mut modified;
-                #body
-            }
-        } else {
-            quote! { with_modifier(ctx, output, #modifier, |ctx, output| { #body }) }
-        }
+    fn decorated_output(&mut self, modifier: Option<&Modifier>, body: TokenStream) -> TokenStream {
+        let Some(modifier) = modifier else {
+            return body;
+        };
+
+        let modifier = self.modifier(modifier);
+
+        quote! { with_modifier(ctx, output, #modifier, |ctx, output| { #body }) }
     }
 
     fn read_input<T: DeserializeOwned>(path: &Path) -> T {
@@ -162,28 +120,23 @@ impl Compiler {
             .iter()
             .map(|pool| self.pool(pool))
             .collect::<Vec<_>>();
-        let modifier = self.modifier(table.modifier.as_ref());
         let name = self.name("table");
         let calls = pools
             .iter()
-            .map(|pool| self.call(quote! { #pool(ctx, output) }))
+            .map(|pool| quote! { #pool(ctx, output) })
             .collect::<Vec<_>>();
+
         let body = self.decorated_output(
-            &modifier,
+            table.modifier.as_ref(),
             quote! {
                 let _ = (&ctx, &output);
                 #(#calls?;)*
                 Ok(())
             },
         );
-        self.output_function(&name, body);
-        name
-    }
 
-    fn resumable_table(&mut self, table: &LootTable) -> Ident {
-        self.resumable = true;
-        let name = self.table(table);
-        self.resumable = false;
+        self.output_function(&name, body);
+
         name
     }
 }
@@ -208,23 +161,14 @@ pub(crate) fn build() -> TokenStream {
         })
         .collect::<Vec<_>>();
     let mut compiler = Compiler::default();
-    let mut paired_registrations = Vec::new();
-    let mut async_registrations = Vec::new();
+    let mut registrations = Vec::new();
     for ((key, table), path) in inputs.iter().zip(paths.iter()) {
         let identity = ident(key);
         catch_unwind(AssertUnwindSafe(|| {
-            if requirements::requires_resumption(table, &inputs) {
-                let function = compiler.resumable_table(table);
-                async_registrations.push(quote! {
-                    registry.register_async(&vanilla_loot_tables::#identity, #function);
-                });
-            } else {
-                let direct_fn = compiler.table(table);
-                let async_fn = compiler.resumable_table(table);
-                paired_registrations.push(quote! {
-                    registry.register_pair(&vanilla_loot_tables::#identity, #direct_fn, super::resumable::#async_fn);
-                });
-            }
+            let function = compiler.table(table);
+            registrations.push(quote! {
+                registry.register(&vanilla_loot_tables::#identity, #function);
+            });
         }))
         .unwrap_or_else(|error| {
             eprintln!("While compiling loot table {}", path.display());
@@ -233,10 +177,9 @@ pub(crate) fn build() -> TokenStream {
     }
     let metadata = metadata::build(&inputs);
     let number_registries = number_registries::build(&mut compiler);
-    let direct_definitions = compiler.direct_definitions;
-    let resumable_definitions = compiler.resumable_definitions;
+    let definitions = compiler.definitions;
     let cached_definitions = compiler.cached_definitions;
-    let test_tables = test_tables::build(&inputs);
+    let test_tables = test_tables::build();
     quote! {
         use steel_registry::{REGISTRY, RegistryExt, TaggedRegistryExt, item_stack::ItemStack, vanilla_items};
         use steel_registry::blocks::block_state_ext::BlockStateExt;
@@ -245,24 +188,14 @@ pub(crate) fn build() -> TokenStream {
         pub mod vanilla_loot_tables { #metadata }
         #number_registries
         #cached_definitions
-        mod direct {
+        mod tables {
             use super::{LootContext, ItemStack, vanilla_items, RegistryExt, BlockStateExt, REGISTRY, TaggedRegistryExt, LootContextEntity, vanilla_loot_tables, LootTableBehaviorRegistry};
             use crate::loot::{LootCandidate, LootOutput, OperationResult, with_modifier};
-            const fn identity(_: &mut LootContext<'_>, _: &mut ItemStack) -> OperationResult<()> { Ok(()) }
-            #direct_definitions
-            pub(super) fn register(registry: &mut LootTableBehaviorRegistry) { #(#paired_registrations)* }
-        }
-        mod resumable {
-            use super::{LootContext, ItemStack, vanilla_items, RegistryExt, BlockStateExt, REGISTRY, TaggedRegistryExt, LootContextEntity, vanilla_loot_tables, LootTableBehaviorRegistry};
-            use crate::loot::{AsyncLootCandidate as LootCandidate, LootAsyncModifier as LootModifier,
-                LootAsyncOutput as LootOutput, ModifiedAsyncLootOutput as ModifiedLootOutput, LootFuture};
-            fn identity<'a>(_: &'a mut LootContext<'_>, _: &'a mut ItemStack) -> LootFuture<'a> { Box::pin(async { Ok(()) }) }
-            #resumable_definitions
-            pub(super) fn register(registry: &mut LootTableBehaviorRegistry) { #(#async_registrations)* }
+            #definitions
+            pub(super) fn register(registry: &mut LootTableBehaviorRegistry) { #(#registrations)* }
         }
         pub(super) fn register(registry: &mut LootTableBehaviorRegistry) {
-            direct::register(registry);
-            resumable::register(registry);
+            tables::register(registry);
         }
         #test_tables
     }

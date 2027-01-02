@@ -74,6 +74,8 @@ struct DimensionAttributes {
     fog_end_distance: Option<f32>,
     #[serde(rename = "minecraft:visual/default_dripstone_particle")]
     default_dripstone_particle: Option<DripstoneParticleJson>,
+    #[serde(rename = "minecraft:visual/has_sky_occluder")]
+    has_sky_occluder: Option<bool>,
 
     // New gameplay attributes
     #[serde(rename = "minecraft:gameplay/fast_lava")]
@@ -452,6 +454,8 @@ pub(crate) fn build() -> TokenStream {
             },
         );
 
+        let has_sky_occluder = dimension_type.attributes.has_sky_occluder.unwrap_or(false);
+
         // Gameplay attributes
         let respawn_anchor_works = dimension_type
             .attributes
@@ -534,6 +538,7 @@ pub(crate) fn build() -> TokenStream {
                 fog_start_distance: #fog_start_distance,
                 fog_end_distance: #fog_end_distance,
                 default_dripstone_particle: #default_dripstone_particle,
+                has_sky_occluder: #has_sky_occluder,
                 respawn_anchor_works: #respawn_anchor_works,
                 can_start_raid: #can_start_raid,
                 fast_lava: #fast_lava,

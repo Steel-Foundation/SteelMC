@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use super::{Compiler, TokenStream, identifier, model::LootTable, nbt::test_literal as nbt, quote};
+use super::{Compiler, TokenStream, identifier, nbt::test_literal as nbt, quote};
 
 fn inputs() -> impl IntoIterator<Item = (&'static str, serde_json::Value)> {
     [
@@ -220,11 +220,10 @@ fn exploration_inputs() -> impl IntoIterator<Item = (&'static str, serde_json::V
     ]
 }
 
-pub(super) fn build(vanilla_tables: &[(String, LootTable)]) -> TokenStream {
+pub(super) fn build() -> TokenStream {
     let mut compiler = Compiler::default();
     let mut declarations = Vec::new();
     let mut registrations = Vec::new();
-    let mut async_registrations = Vec::new();
     for (name, table) in inputs()
         .into_iter()
         .chain(enchanting_inputs())
@@ -239,9 +238,7 @@ pub(super) fn build(vanilla_tables: &[(String, LootTable)]) -> TokenStream {
         )])
     {
         let table = serde_json::from_str(&table).unwrap_or_else(|e| panic!("Fixture {name}: {e}"));
-        let function = (!super::requirements::requires_resumption(&table, vanilla_tables))
-            .then(|| compiler.table(&table));
-        let async_function = compiler.resumable_table(&table);
+        let function = compiler.table(&table);
         let symbol = super::ident(name);
         let key = identifier(&format!("steel:test/{}", name.to_lowercase()));
         declarations.push(quote! {
@@ -251,40 +248,24 @@ pub(super) fn build(vanilla_tables: &[(String, LootTable)]) -> TokenStream {
                 random_sequence: None,
             };
         });
-        if let Some(function) = function {
-            registrations.push(quote! { registry.register_pair(&#symbol, #function, super::resumable::#async_function); });
-        } else {
-            async_registrations
-                .push(quote! { registry.register_async(&#symbol, #async_function); });
-        }
+        registrations.push(quote! { registry.register(&#symbol, #function); });
     }
-    let direct_definitions = compiler.direct_definitions;
-    let resumable_definitions = compiler.resumable_definitions;
+    let definitions = compiler.definitions;
     let cached_definitions = compiler.cached_definitions;
     quote! {
         #[cfg(test)]
         pub(super) mod fixtures {
-            use super::{LootContext, ItemStack, vanilla_items, REGISTRY, RegistryExt, TaggedRegistryExt, LootContextEntity, vanilla_loot_tables, LootTableBehaviorRegistry};
+            use super::{LootContext, ItemStack, vanilla_items, BlockStateExt, REGISTRY, RegistryExt, TaggedRegistryExt, LootContextEntity, vanilla_loot_tables, LootTableBehaviorRegistry};
             #(#declarations)*
             #cached_definitions
-            mod direct {
+            mod tables {
                 use super::*;
                 use crate::loot::{LootCandidate, LootOutput, OperationResult, with_modifier};
-                const fn identity(_: &mut LootContext<'_>, _: &mut ItemStack) -> OperationResult<()> { Ok(()) }
-                #direct_definitions
+                #definitions
                 pub(super) fn register(registry: &mut LootTableBehaviorRegistry) { #(#registrations)* }
             }
-            mod resumable {
-                use super::*;
-                use crate::loot::{AsyncLootCandidate as LootCandidate, LootAsyncModifier as LootModifier,
-                    LootAsyncOutput as LootOutput, ModifiedAsyncLootOutput as ModifiedLootOutput, LootFuture};
-                fn identity<'a>(_: &'a mut LootContext<'_>, _: &'a mut ItemStack) -> LootFuture<'a> { Box::pin(async { Ok(()) }) }
-                #resumable_definitions
-                pub(super) fn register(registry: &mut LootTableBehaviorRegistry) { #(#async_registrations)* }
-            }
             pub(crate) fn register(registry: &mut LootTableBehaviorRegistry) {
-                direct::register(registry);
-                resumable::register(registry);
+                tables::register(registry);
             }
         }
     }

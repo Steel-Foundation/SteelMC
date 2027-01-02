@@ -246,7 +246,7 @@ impl StructureTemplate {
             if let Some(mut nbt) = processed.nbt {
                 let block_entity_type =
                     Self::block_entity_type_for_nbt_or_state(registry, final_state, &nbt);
-                if Self::should_reseed_template_loot(block_entity_type, &nbt) {
+                if Self::should_reseed_template_loot(block_entity_type) {
                     nbt.insert("LootTableSeed", NbtTag::Long(random.next_i64()));
                 }
                 Self::place_block_entity(
@@ -715,10 +715,8 @@ impl StructureTemplate {
 
     pub(super) fn should_reseed_template_loot(
         block_entity_type: Option<BlockEntityTypeRef>,
-        nbt: &NbtCompound,
     ) -> bool {
-        nbt.contains("LootTable")
-            && block_entity_type.is_some_and(Self::is_randomizable_container_block_entity)
+        block_entity_type.is_some_and(Self::is_randomizable_container_block_entity)
     }
 
     pub(super) fn is_randomizable_container_block_entity(
@@ -728,6 +726,7 @@ impl StructureTemplate {
         key == &vanilla_block_entity_types::BARREL.key
             || key == &vanilla_block_entity_types::CHEST.key
             || key == &vanilla_block_entity_types::TRAPPED_CHEST.key
+            || key == &vanilla_block_entity_types::DECORATED_POT.key
             || key == &vanilla_block_entity_types::DISPENSER.key
             || key == &vanilla_block_entity_types::DROPPER.key
             || key == &vanilla_block_entity_types::HOPPER.key

@@ -9,20 +9,14 @@ use steel_registry::{
     vanilla_map_colors::{self as colors, brightness},
 };
 use steel_utils::{BlockPos, ChunkPos, locks::SyncMutex};
-use steel_worldgen::biomes::obfuscate_biome_seed;
 
 use super::{HALF_MAP_SIZE, MAP_SIZE, MapItemSavedData, chunk_io::MapChunk};
 use crate::{
-    chunk::{
-        paletted_container::{BiomePalette, BlockPalette},
-        status::ChunkStatus,
-    },
+    chunk::status::ChunkStatus,
     world::{LevelReader, World},
-    worldgen::{ChunkGenerator, generator::vanilla::fuzzed_biome_quart_position},
+    worldgen::{ChunkGenerator, biome_zoom::fuzzed_biome_quart_position},
 };
 
-const QUARTS_PER_SECTION_BITS: u32 = BiomePalette::SIZE.ilog2();
-const BLOCKS_PER_QUART_BITS: u32 = (BlockPalette::SIZE / BiomePalette::SIZE).ilog2();
 const OPEN_WATER_NEIGHBOR_THRESHOLD: i32 = 7;
 const NORMAL_WATER_NEIGHBOR_THRESHOLD: i32 = 5;
 const LOW_WATER_NEIGHBOR_THRESHOLD: i32 = 1;
@@ -72,7 +66,7 @@ impl MapItemSavedData {
         start_z: i32,
         scale: i32,
     ) -> io::Result<Vec<(u8, u8, u8)>> {
-        let seed = obfuscate_biome_seed(world.seed());
+        let seed = world.obfuscated_seed();
         let mut watery = Box::new([false; MAP_SIZE * MAP_SIZE]);
         let mut cached: Option<MapChunk> = None;
         let mut cached_pos = None;
@@ -86,11 +80,7 @@ impl MapItemSavedData {
                     world.sea_level(),
                     start_z.wrapping_add(row as i32).wrapping_mul(scale),
                 );
-                let quart = fuzzed_biome_quart_position(seed, sample);
-                let chunk_pos = ChunkPos::new(
-                    quart.x >> QUARTS_PER_SECTION_BITS,
-                    quart.z >> QUARTS_PER_SECTION_BITS,
-                );
+                let chunk_pos = ChunkPos::from_block_pos(sample);
                 if cached_pos != Some(chunk_pos) {
                     cached =
                         MapChunk::load_if_present(world, chunk_pos, ChunkStatus::Biomes).await?;
@@ -100,19 +90,7 @@ impl MapItemSavedData {
                     .as_ref()
                     .and_then(|chunk| chunk.holder.try_chunk(ChunkStatus::Biomes))
                 {
-                    let sections = &chunk.sections().sections;
-                    if sections.is_empty() {
-                        return Err(io::Error::other("map biome chunk has no sections"));
-                    }
-                    let relative_y = (i64::from(quart.y)
-                        - i64::from(chunk.min_y() >> BLOCKS_PER_QUART_BITS))
-                    .clamp(0, sections.len() as i64 * BiomePalette::SIZE as i64 - 1)
-                        as usize;
-                    let biome_id = sections[relative_y / BiomePalette::SIZE].read().biomes.get(
-                        (quart.x & (BiomePalette::SIZE as i32 - 1)) as usize,
-                        relative_y & (BiomePalette::SIZE - 1),
-                        (quart.z & (BiomePalette::SIZE as i32 - 1)) as usize,
-                    );
+                    let biome_id = chunk.biome_id(sample);
                     let Some(biome) = REGISTRY.biomes.by_id(usize::from(biome_id)) else {
                         return Err(io::Error::other(format!(
                             "map sample has unregistered biome {biome_id}"
@@ -121,7 +99,7 @@ impl MapItemSavedData {
                     biome
                 } else {
                     // Repeated positions can update the biome hint.
-                    generated_positions.push(quart);
+                    generated_positions.push(fuzzed_biome_quart_position(seed, sample));
                     generated_pixels.push(pixel);
                     continue;
                 };

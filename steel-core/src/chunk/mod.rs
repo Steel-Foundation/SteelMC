@@ -1,8 +1,9 @@
 //! This module contains all the chunk related structures and logic.
 
 mod block_entity_listener;
-pub mod chunk_generation_task;
+mod chunk_generation_scheduler;
 pub mod chunk_holder;
+pub mod chunk_holder_cache;
 /// The chunk map manages chunk loading, generation, and lifecycle.
 pub mod chunk_map;
 pub mod chunk_pyramid;
@@ -20,6 +21,7 @@ pub(crate) mod full_chunk_readiness;
 pub(crate) mod gameplay_chunk_lookup_cache;
 pub mod heightmap;
 pub mod light;
+pub mod noise_biomes;
 /// Tracks the chunks that are visible to a player.
 pub mod player_chunk_view;
 mod player_ticket_tracker;

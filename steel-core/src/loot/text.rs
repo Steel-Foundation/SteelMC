@@ -1,28 +1,21 @@
-use std::borrow::Cow;
-
 use text_components::TextComponent;
 
-use super::{LootContext, LootContextEntity, LootTextActor};
-use crate::command::execution::NameResolutionSource;
+use super::{LootContext, LootContextEntity};
+use crate::command::execution::{NameResolutionActor, NameResolutionSource};
 
-pub(super) struct LootTextResolver<'a>(Option<NameResolutionSource<'a>>);
+pub(super) struct LootTextResolver(Option<NameResolutionSource>);
 
-impl<'a> LootTextResolver<'a> {
-    pub(super) fn new(ctx: &LootContext<'a>, target: LootContextEntity) -> Self {
+impl LootTextResolver {
+    pub(super) fn new(ctx: &LootContext<'_>, target: LootContextEntity) -> Self {
         let Some(entity) = ctx.get_entity(target) else {
             return Self(None);
         };
-        let actor = entity.text_actor.map(Cow::Borrowed).or_else(|| {
-            entity
-                .entity
-                .and_then(LootTextActor::capture)
-                .map(Cow::Owned)
-        });
+        let actor = entity.entity.and_then(NameResolutionActor::capture);
         let (Some(world), Some(actor)) = (ctx.world, actor) else {
             log::warn!("Failed to resolve loot text: no world or shared entity for {target:?}");
             return Self(None);
         };
-        match NameResolutionSource::new(world, actor, entity.nbt) {
+        match NameResolutionSource::new(world, actor) {
             Ok(source) => Self(Some(source)),
             Err(error) => {
                 log::warn!("Failed to resolve loot text: {error}");

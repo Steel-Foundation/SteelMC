@@ -42,21 +42,14 @@ impl CompileModifier for SetContents {
     fn compile(&self, compiler: &mut Compiler) -> TokenStream {
         let component = self.component.compile();
         let generate = compiler.contents(&self.entries);
-        let output = if compiler.resumable {
-            quote! { let output: &mut dyn LootOutput = &mut contents; }
-        } else {
-            quote! {
-                let output: &mut LootOutput<'_> = &mut |_, stack| {
-                    contents.push(stack);
-                    Ok(())
-                };
-            }
-        };
         quote! {
             if !item.is_empty() {
                 let mut contents = crate::loot::output::StackSplitter::default();
                 {
-                    #output
+                    let output: &mut LootOutput<'_> = &mut |_, stack| {
+                        contents.push(stack);
+                        Ok(())
+                    };
                     let _ = &output;
                     #generate
                 }
@@ -77,13 +70,12 @@ pub struct ModifyContents {
 impl CompileModifier for ModifyContents {
     fn compile(&self, compiler: &mut Compiler) -> TokenStream {
         let component = self.component.compile();
-        let modifier = compiler.modifier(Some(&self.modifier));
-        let apply = compiler.call(quote! { #modifier(ctx, stack) });
+        let modifier = compiler.modifier(&self.modifier);
         quote! {
             if !item.is_empty() && let Some(mut contents) = #component.item_copies(item) {
                 for stack in &mut contents {
                     if !stack.is_empty() {
-                        #apply?;
+                        #modifier(ctx, stack)?;
                         stack.set_count(stack.count().min(stack.max_stack_size()));
                     }
                 }

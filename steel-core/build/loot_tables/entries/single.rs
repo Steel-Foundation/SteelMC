@@ -22,7 +22,7 @@ pub struct ItemEntry {
 impl CompileEntry for ItemEntry {
     fn compile_expansion(
         &self,
-        compiler: &mut Compiler,
+        _compiler: &mut Compiler,
         destination: EntryDestination<'_>,
     ) -> EntryExpansion {
         let Self {
@@ -32,9 +32,8 @@ impl CompileEntry for ItemEntry {
             ..
         } = self;
         let item = ident(name);
-        let emit = compiler.emit(quote! { ItemStack::new(&vanilla_items::#item) });
-        let create = compiler.continuation(emit);
-        EntryExpansion::Statements(compiler.push_candidate(
+        let create = quote! { output(ctx, ItemStack::new(&vanilla_items::#item)) };
+        EntryExpansion::Statements(Compiler::push_candidate(
             *weight,
             *quality,
             quote! { |ctx, output| #create },
@@ -58,7 +57,7 @@ pub struct DynamicEntry {
 impl CompileEntry for DynamicEntry {
     fn compile_expansion(
         &self,
-        compiler: &mut Compiler,
+        _compiler: &mut Compiler,
         destination: EntryDestination<'_>,
     ) -> EntryExpansion {
         let Self {
@@ -68,14 +67,13 @@ impl CompileEntry for DynamicEntry {
             ..
         } = self;
         let name = identifier(name);
-        let emit = compiler.emit(quote! { item });
-        let create = compiler.continuation(quote! {
+        let create = quote! {{
             for item in ctx.dynamic_items(&#name) {
-                #emit?;
+                output(ctx, item)?;
             }
             Ok(())
-        });
-        EntryExpansion::Statements(compiler.push_candidate(
+        }};
+        EntryExpansion::Statements(Compiler::push_candidate(
             *weight,
             *quality,
             quote! { |ctx, output| #create },
@@ -111,19 +109,14 @@ impl CompileEntry for LootTableEntry {
         let create = match value {
             Holder::Reference(key) => {
                 let table = ident(key);
-                if compiler.resumable {
-                    quote! { vanilla_loot_tables::#table.emit_raw_async(ctx, output).await }
-                } else {
-                    quote! { vanilla_loot_tables::#table.emit_raw(ctx, output) }
-                }
+                quote! { vanilla_loot_tables::#table.emit_raw(ctx, output) }
             }
             Holder::Inline(table) => {
                 let function = compiler.table(table);
-                compiler.call(quote! { #function(ctx, output) })
+                quote! { #function(ctx, output) }
             }
         };
-        let create = compiler.continuation(create);
-        EntryExpansion::Statements(compiler.push_candidate(
+        EntryExpansion::Statements(Compiler::push_candidate(
             *weight,
             *quality,
             quote! { |ctx, output| #create },
@@ -146,14 +139,13 @@ pub struct EmptyEntry {
 impl CompileEntry for EmptyEntry {
     fn compile_expansion(
         &self,
-        compiler: &mut Compiler,
+        _compiler: &mut Compiler,
         destination: EntryDestination<'_>,
     ) -> EntryExpansion {
-        let create = compiler.continuation(quote! { Ok(()) });
-        EntryExpansion::Statements(compiler.push_candidate(
+        EntryExpansion::Statements(Compiler::push_candidate(
             self.weight,
             self.quality,
-            quote! { |_, _| #create },
+            quote! { |_, _| Ok(()) },
             destination,
         ))
     }
@@ -177,7 +169,7 @@ pub struct TagEntry {
 impl CompileEntry for TagEntry {
     fn compile_expansion(
         &self,
-        compiler: &mut Compiler,
+        _compiler: &mut Compiler,
         destination: EntryDestination<'_>,
     ) -> EntryExpansion {
         let Self {
@@ -194,13 +186,11 @@ impl CompileEntry for TagEntry {
         };
         let tag = identifier(tag_name);
         let missing_tag = format!("minecraft:tag entry: item tag '{items}' is not registered");
-        let emit = compiler.emit(quote! { ItemStack::new(item) });
         if *expand {
-            let create = compiler.continuation(emit);
-            let push = compiler.push_candidate(
+            let push = Compiler::push_candidate(
                 *weight,
                 *quality,
-                quote! { move |ctx, output| #create },
+                quote! { move |ctx, output| output(ctx, ItemStack::new(item)) },
                 destination,
             );
             EntryExpansion::Statements(quote! {{
@@ -208,12 +198,12 @@ impl CompileEntry for TagEntry {
                 for item in items { #push }
             }})
         } else {
-            let create = compiler.continuation(quote! {
+            let create = quote! {{
                 let Some(items) = REGISTRY.items.get_tag(&#tag) else { return ctx.unsupported(#missing_tag); };
-                for item in items { #emit?; }
+                for item in items { output(ctx, ItemStack::new(item))?; }
                 Ok(())
-            });
-            EntryExpansion::Statements(compiler.push_candidate(
+            }};
+            EntryExpansion::Statements(Compiler::push_candidate(
                 *weight,
                 *quality,
                 quote! { |ctx, output| #create },

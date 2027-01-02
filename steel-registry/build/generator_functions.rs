@@ -54,6 +54,37 @@ pub fn generate_sound_event_ref(resource: &Identifier) -> TokenStream {
     quote! { &crate::sound_events::#ident }
 }
 
+/// A sound event, either referenced by key or defined inline.
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum SoundEventHolderJson {
+    Reference(Identifier),
+    Direct {
+        sound_id: Identifier,
+        range: Option<f32>,
+    },
+}
+
+/// Generates a `SoundEventHolder` expression.
+pub fn generate_sound_event_holder(sound: &SoundEventHolderJson) -> TokenStream {
+    match sound {
+        SoundEventHolderJson::Reference(key) => {
+            let sound = generate_sound_event_ref(key);
+            quote! { crate::sound_event::SoundEventHolder::Registry(#sound) }
+        }
+        SoundEventHolderJson::Direct { sound_id, range } => {
+            let (namespace, path) = (sound_id.namespace.as_ref(), sound_id.path.as_ref());
+            let range = generate_option(range, |range| quote! { #range });
+            quote! {
+                crate::sound_event::SoundEventHolder::Direct {
+                    sound_id: steel_utils::Identifier::new_static(#namespace, #path),
+                    fixed_range: #range,
+                }
+            }
+        }
+    }
+}
+
 pub fn generate_option<T, F>(opt: &Option<T>, f: F) -> TokenStream
 where
     F: FnOnce(&T) -> TokenStream,
@@ -179,27 +210,7 @@ fn generate_rgb_text_color(color: &str) -> TokenStream {
 }
 
 pub fn read_variants_from_dir<T: DeserializeOwned>(subdir: &str) -> Vec<(String, T)> {
-    let dir = format!("../steel-utils/build_assets/builtin_datapacks/minecraft/{subdir}");
-    println!("cargo:rerun-if-changed={dir}/");
-    let mut out = Vec::new();
-    for entry in fs::read_dir(&dir).unwrap_or_else(|e| panic!("Failed to read {dir}: {e}")) {
-        let path = entry
-            .unwrap_or_else(|e| panic!("Failed to read entry in {dir}: {e}"))
-            .path();
-        if path.extension().and_then(|s| s.to_str()) != Some("json") {
-            continue;
-        }
-        let name = path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .unwrap_or_else(|| panic!("Invalid variant file name in {dir}: {}", path.display()))
-            .to_string();
-        let content = fs::read_to_string(&path)
-            .unwrap_or_else(|e| panic!("Failed to read {}: {e}", path.display()));
-        let value: T = serde_json::from_str(&content)
-            .unwrap_or_else(|e| panic!("Failed to parse {name}: {e}"));
-        out.push((name, value));
-    }
+    let mut out = read_sorted_from_dir(subdir);
     let order = extracted_variant_order(subdir);
     out.sort_by_key(|(name, _)| {
         order
@@ -214,6 +225,33 @@ pub fn read_variants_from_dir<T: DeserializeOwned>(subdir: &str) -> Vec<(String,
         order.len(),
         out.len()
     );
+    out
+}
+
+/// Reads every JSON file directly inside a builtin datapack directory, sorted by name.
+pub fn read_sorted_from_dir<T: DeserializeOwned>(subdir: &str) -> Vec<(String, T)> {
+    let dir = format!("../steel-utils/build_assets/builtin_datapacks/minecraft/{subdir}");
+    println!("cargo:rerun-if-changed={dir}/");
+    let mut out = Vec::new();
+    for entry in fs::read_dir(&dir).unwrap_or_else(|e| panic!("Failed to read {dir}: {e}")) {
+        let path = entry
+            .unwrap_or_else(|e| panic!("Failed to read entry in {dir}: {e}"))
+            .path();
+        if path.extension().and_then(|s| s.to_str()) != Some("json") {
+            continue;
+        }
+        let name = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or_else(|| panic!("Invalid file name in {dir}: {}", path.display()))
+            .to_string();
+        let content = fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("Failed to read {}: {e}", path.display()));
+        let value: T = serde_json::from_str(&content)
+            .unwrap_or_else(|e| panic!("Failed to parse {name}: {e}"));
+        out.push((name, value));
+    }
+    out.sort_by(|(a, _), (b, _)| a.cmp(b));
     out
 }
 

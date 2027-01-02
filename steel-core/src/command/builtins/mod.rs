@@ -28,6 +28,7 @@ mod msg;
 mod operator;
 mod pardon;
 mod pardon_ip;
+mod particle;
 mod perf;
 mod perms;
 mod playsound;
@@ -35,6 +36,7 @@ mod position;
 mod reload;
 mod return_command;
 mod ride;
+mod save_all;
 mod say;
 mod seed;
 mod setblock;
@@ -125,12 +127,14 @@ pub(crate) fn create_registered_dispatcher(
     builder.register(operator::op_registration())?;
     builder.register(pardon::registration())?;
     builder.register(pardon_ip::registration())?;
+    builder.register(particle::registration())?;
     builder.register(perf::registration())?;
     builder.register(perms::registration())?;
     builder.register(playsound::registration())?;
     builder.register(reload::registration())?;
     builder.register(return_command::registration())?;
     builder.register(ride::registration())?;
+    builder.register(save_all::registration())?;
     builder.register(say::registration())?;
     builder.register(seed::registration())?;
     builder.register(setblock::registration())?;
@@ -238,12 +242,14 @@ mod tests {
                 "op",
                 "pardon",
                 "pardon-ip",
+                "particle",
                 "perf",
                 "perms",
                 "playsound",
                 "reload",
                 "return",
                 "ride",
+                "save-all",
                 "say",
                 "seed",
                 "setblock",

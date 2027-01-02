@@ -39,7 +39,6 @@ pub struct CLevelParticles {
 
 #[cfg(test)]
 mod tests {
-
     use steel_registry::init_vanilla_registry;
     use steel_registry::{RegistryEntry, vanilla_particle_types};
     use steel_utils::{codec::VarInt, serial::WriteTo};

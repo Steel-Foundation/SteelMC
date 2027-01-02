@@ -150,7 +150,7 @@ fn default_behavior_preserves_unported_simple_waterlogged_blocks() {
     );
     let behavior = DefaultBlockBehavior::new(&vanilla_blocks::LADDER);
     assert!(behavior.is_liquid_container(dry_ladder));
-    assert!(behavior.can_place_liquid(dry_ladder, &vanilla_fluids::WATER));
+    assert!(behavior.can_place_liquid(dry_ladder, FluidState::source(&vanilla_fluids::WATER),));
     assert!(behavior.place_liquid(
         &level,
         BlockPos::ZERO,

@@ -60,8 +60,8 @@ pub trait EntityPersistence: Entity {
             NbtTag::Short(fire_freeze.remaining_fire_ticks() as i16),
         );
         nbt.insert("Air", NbtTag::Short(self.air_supply() as i16));
-        nbt.insert("OnGround", nbt_bool(self.on_ground()));
-        nbt.insert("Invulnerable", nbt_bool(self.is_invulnerable()));
+        nbt.insert("OnGround", self.on_ground());
+        nbt.insert("Invulnerable", self.is_invulnerable());
         nbt.insert("PortalCooldown", self.portal_cooldown());
         nbt.insert(
             "UUID",
@@ -72,22 +72,22 @@ pub trait EntityPersistence: Entity {
             nbt.insert("CustomName", custom_name.to_codec_nbt());
         }
         if self.is_custom_name_visible() {
-            nbt.insert("CustomNameVisible", nbt_bool(true));
+            nbt.insert("CustomNameVisible", true);
         }
         if self.is_silent() {
-            nbt.insert("Silent", nbt_bool(true));
+            nbt.insert("Silent", true);
         }
         if self.is_no_gravity() {
-            nbt.insert("NoGravity", nbt_bool(true));
+            nbt.insert("NoGravity", true);
         }
         if self.has_glowing_tag() {
-            nbt.insert("Glowing", nbt_bool(true));
+            nbt.insert("Glowing", true);
         }
         if fire_freeze.ticks_frozen() > 0 {
             nbt.insert("TicksFrozen", fire_freeze.ticks_frozen());
         }
         if fire_freeze.has_visual_fire() {
-            nbt.insert("HasVisualFire", nbt_bool(true));
+            nbt.insert("HasVisualFire", true);
         }
 
         let tags = self.tags();
@@ -152,11 +152,7 @@ pub trait EntityPersistence: Entity {
         item: ItemStack,
         y_offset: f64,
     ) -> Option<Arc<entities::ItemEntity>> {
-        let world = self.level()?;
-        let pos = self.position();
-        let entity = world.spawn_item(DVec3::new(pos.x, pos.y + y_offset, pos.z), item)?;
-        entity.set_default_pickup_delay();
-        Some(entity)
+        self.spawn_at_location_with_offset(item, DVec3::new(0.0, y_offset, 0.0))
     }
 
     /// Spawns an item at this entity's location plus a vanilla attachment offset.
@@ -165,6 +161,9 @@ pub trait EntityPersistence: Entity {
         item: ItemStack,
         offset: DVec3,
     ) -> Option<Arc<entities::ItemEntity>> {
+        if item.is_broken() {
+            return None;
+        }
         let world = self.level()?;
         let entity = world.spawn_item(self.position() + offset, item)?;
         entity.set_default_pickup_delay();

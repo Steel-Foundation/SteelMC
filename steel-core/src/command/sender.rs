@@ -4,8 +4,6 @@ use std::{fmt, sync::Arc};
 use text_components::TextComponent;
 use uuid::Uuid;
 
-use steel_registry::vanilla_game_rules::SEND_COMMAND_FEEDBACK;
-
 use crate::{
     player::{DomainResidenceToken, Player},
     server::Server,
@@ -124,7 +122,7 @@ impl CommandSender {
     /// Whether command-result feedback should reach this sender.
     pub(crate) fn accepts_command_feedback(&self) -> bool {
         self.get_player()
-            .is_none_or(|player| player.get_world().get_game_rule(&SEND_COMMAND_FEEDBACK))
+            .is_none_or(|player| player.accepts_command_feedback())
     }
 
     /// Returns the player if the sender is a player.

@@ -88,7 +88,7 @@ pub(super) fn inputs() -> impl IntoIterator<Item = (&'static str, Value)> {
             ]}),
         ),
         (
-            "SET_CONTENTS_RESUMPTION",
+            "SET_CONTENTS_EXPLORATION_MAP",
             json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:chest","modifier":
                 {"type":"minecraft:set_contents","component":"minecraft:container","entries":[
                     {"type":"minecraft:item","name":"minecraft:map","modifier":{"type":"minecraft:exploration_map","destination":"minecraft:buried_treasure"}}
@@ -96,7 +96,7 @@ pub(super) fn inputs() -> impl IntoIterator<Item = (&'static str, Value)> {
             }]}]}),
         ),
         (
-            "MODIFY_CONTENTS_RESUMPTION",
+            "MODIFY_CONTENTS_EXPLORATION_MAP",
             json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:chest","modifier":[
                 {"type":"minecraft:set_contents","component":"minecraft:container","entries":[
                     {"type":"minecraft:item","name":"minecraft:map"}
