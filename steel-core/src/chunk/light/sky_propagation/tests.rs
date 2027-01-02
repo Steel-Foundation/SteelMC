@@ -9,7 +9,9 @@ use crate::chunk::{
     Chunk,
     chunk_holder::ChunkHolder,
     chunk_ticket_manager::ChunkTicketLevel,
-    light::{LightCacheSetupRadius, LightSection, LightSectionData, LightSectionRange},
+    light::{
+        LightCacheSetupRadius, LightChunkAccess, LightSection, LightSectionData, LightSectionRange,
+    },
     section::{ChunkSection, Sections},
     status::ChunkStatus,
 };
@@ -251,7 +253,13 @@ fn sky_light_chunk_without_edge_checks_keeps_sealed_roof_dark() {
                 find_holder(&neighbors, pos)
             }
         },
-        |cached_chunk, _, _| (true, cached_chunk.chunk_pos == center),
+        |cached_chunk, _, _| {
+            if cached_chunk.chunk_pos == center {
+                LightChunkAccess::Sources
+            } else {
+                LightChunkAccess::Sections
+            }
+        },
     ) else {
         panic!("relaxed setup should accept missing neighbors");
     };

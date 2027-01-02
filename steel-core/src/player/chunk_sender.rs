@@ -56,7 +56,7 @@ struct ChunkBatchPacing {
     /// Starts at one batch; the first ACK opens the full send window.
     max_unacknowledged_batches: u16,
     /// Accepted ACK rates in arrival order, bounded by the outstanding batch count.
-    accepted_feedback: SmallVec<[f32; MAX_UNACKNOWLEDGED_BATCHES as usize]>,
+    accepted_feedback: SmallVec<f32, { MAX_UNACKNOWLEDGED_BATCHES as usize }>,
 }
 
 impl ChunkBatchPacing {

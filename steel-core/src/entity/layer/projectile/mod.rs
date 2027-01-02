@@ -1,19 +1,16 @@
-//! Vanilla `Projectile`: entities with an owner that resolve hits along
-//! their movement.
-//!
-//! State lives in the [`ProjectileBase`] component and behavior on the
-//! [`Projectile`] view; per-type properties are [`ProjectileProps`]. The
-//! `ThrowableProjectile`, `ThrowableItemProjectile` and
-//! `AbstractThrownPotion` layers are the [`throwable`], [`throwable_item`] and
-//! [`thrown_potion`] modules.
-//!
-//! The block + entity move-vector raycast mirrors `ProjectileUtil`.
+//! Vanilla `Projectile`. Owned entities that resolve hits along their movement.
+
+#![expect(
+    missing_docs,
+    reason = "internal projectile layer. Function names mirror their vanilla methods"
+)]
 
 pub mod arrow;
 mod component;
 pub mod fireball;
 pub mod hurting;
 pub mod throwable;
+pub(crate) mod throwable_ball;
 pub mod throwable_item;
 pub mod thrown_potion;
 pub mod wind_charge;
@@ -30,10 +27,11 @@ use steel_math::{trig, vector};
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::data_components::vanilla_components::CAN_BREAK;
 use steel_registry::item_stack::ItemStack;
+use steel_registry::items::ItemRef;
 use steel_registry::vanilla_entity_type_tags::EntityTypeTag;
 use steel_registry::vanilla_game_rules::{MOB_GRIEFING, PROJECTILES_CAN_BREAK_BLOCKS};
 use steel_registry::{REGISTRY, TaggedRegistryExt as _, vanilla_damage_types, vanilla_game_events};
-use steel_utils::types::GameType;
+use steel_utils::types::{GameType, InteractionHand};
 use steel_utils::{BlockPos, WorldAabb};
 
 use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext};
@@ -48,6 +46,7 @@ use crate::entity::{
     BUBBLE_COLUMN_INSIDE_UP_ACCELERATION,
 };
 use crate::entity::{Entity, EntityProps, EntityReference, EntityTable, Living, SharedEntity};
+use crate::inventory::equipment::EquipmentSlot;
 use crate::player::Player;
 use crate::player::game_mode::predicate_matches;
 use crate::world::game_event::GameEventContext;
@@ -59,6 +58,8 @@ pub use hurting::{HurtingProjectileBase, INITIAL_ACCELERATION_POWER};
 pub use thrown_potion::{SPLASH_HORIZONTAL_REACH, SPLASH_RANGE_SQ, SPLASH_VERTICAL_REACH};
 pub use wind_charge::AbstractWindCharge;
 
+/// Air drag shared by arrows and throwable projectiles.
+const PROJECTILE_AIR_DRAG: f32 = 0.99;
 const WORLD_BORDER_REVERSE_POWER: DVec3 = DVec3::splat(0.2);
 /// Per-axis spread scale in `Projectile.shoot` (`0.0172275 * uncertainty`).
 const SHOOT_INACCURACY_SCALE: f64 = 0.0172_275;
@@ -82,6 +83,29 @@ mod reverse_deflection {
 #[must_use]
 pub fn triangle_random(mode: f64, deviation: f64) -> f64 {
     mode + deviation * (rand::random::<f64>() - rand::random::<f64>())
+}
+
+const THROW_SOUND_PITCH_NUMERATOR: f32 = 0.4;
+const THROW_SOUND_PITCH_DIVISOR_MIN: f32 = 0.8;
+const THROW_SOUND_PITCH_VARIATION: f32 = 0.4;
+
+/// Pitch variation shared by projectile throws and ice ball impacts
+pub(crate) fn throw_sound_pitch() -> f32 {
+    THROW_SOUND_PITCH_NUMERATOR
+        / (rand::random::<f32>() * THROW_SOUND_PITCH_VARIATION + THROW_SOUND_PITCH_DIVISOR_MIN)
+}
+
+/// Returns the hand holding `weapon_item`, preferring the main hand.
+pub fn get_weapon_holding_hand(living: &Living<'_>, weapon_item: ItemRef) -> InteractionHand {
+    let mut main_hand_holds = false;
+    living.with_equipment_slot(EquipmentSlot::MainHand, &mut |stack| {
+        main_hand_holds = stack.item() == weapon_item;
+    });
+    if main_hand_holds {
+        InteractionHand::MainHand
+    } else {
+        InteractionHand::OffHand
+    }
 }
 
 /// Result of a projectile move-vector raycast (vanilla `HitResult`).
@@ -276,8 +300,6 @@ impl<E: ProjectileTable> Parts for E {
     }
 }
 
-/// `Projectile`'s [`EntityProps::tick`].
-///
 /// `Projectile.tick` around its `super.tick()`: announces the shot once
 /// and tracks leaving the owner.
 pub fn tick<E: Parts>(entity: &E) {
@@ -295,8 +317,6 @@ pub fn tick<E: Parts>(entity: &E) {
     projectile.state().left_owner_checked = false;
 }
 
-/// `Projectile`'s [`EntityProps::hurt`].
-///
 /// `Projectile.hurtServer`: marks hurt unless invulnerable to the base
 /// checks, but never takes damage.
 pub fn hurt<E: Parts>(entity: &E, _: &World, source: &DamageSource, _: f32) -> bool {
@@ -307,7 +327,6 @@ pub fn hurt<E: Parts>(entity: &E, _: &World, source: &DamageSource, _: f32) -> b
     false
 }
 
-/// `Projectile`'s [`EntityProps::is_pickable`].
 pub fn is_pickable<E: Parts>(projectile: &E) -> bool {
     REGISTRY.entity_types.is_in_tag(
         projectile.entity_type(),
@@ -315,30 +334,25 @@ pub fn is_pickable<E: Parts>(projectile: &E) -> bool {
     )
 }
 
-/// `Projectile`'s [`EntityProps::dimension_changing_delay`].
 #[must_use]
 pub const fn dimension_changing_delay<E: Parts>(_: &E) -> i32 {
     2
 }
 
-/// `Projectile`'s [`EntityProps::may_interact`].
 pub fn may_interact<E: Parts>(projectile: &E, world: &World, pos: BlockPos) -> bool {
     projectile.projectile().may_interact(world, pos)
 }
 
-/// `Projectile`'s [`EntityProps::on_above_bubble_column`].
 pub fn on_above_bubble_column<E: Parts>(projectile: &E, drag_down: bool, pos: BlockPos) {
     projectile
         .projectile()
         .on_above_bubble_column(drag_down, pos);
 }
 
-/// `Projectile`'s [`EntityProps::on_inside_bubble_column`].
 pub fn on_inside_bubble_column<E: Parts>(projectile: &E, drag_down: bool) {
     projectile.projectile().on_inside_bubble_column(drag_down);
 }
 
-/// `Projectile`'s [`EntityProps::spawn_data`].
 pub fn spawn_data<E: Parts>(projectile: &E) -> i32 {
     projectile
         .projectile()
@@ -346,7 +360,6 @@ pub fn spawn_data<E: Parts>(projectile: &E) -> i32 {
         .map_or(0, |owner| owner.id())
 }
 
-/// `Projectile`'s [`EntityProps::restore_owner_reference`].
 pub fn restore_owner_reference<E: Parts>(projectile: &E, owner: &SharedEntity) {
     projectile.projectile().cache_owner(owner);
 }
@@ -441,27 +454,31 @@ impl<'a> Projectile<'a> {
     }
 
     /// Returns whether this projectile may break the block at `pos`: it must be an
-    /// impact projectile, `projectilesCanBreakBlocks` must be on, and adventure
-    /// rules must allow it.
+    /// impact projectile, `projectilesCanBreakBlocks` must be on, and its owner
+    /// must be allowed to break the block.
     #[must_use]
     pub fn may_break(&self, world: &World, pos: BlockPos) -> bool {
         REGISTRY
             .entity_types
             .is_in_tag(self.entity_type(), EntityTypeTag::IMPACT_PROJECTILES)
             && world.get_game_rule(&PROJECTILES_CAN_BREAK_BLOCKS)
-            && self.can_break_block_in_adventure_mode(world, pos)
+            && self.owner_can_break_block(world, pos)
     }
 
-    /// Projectiles owned by an adventure player or a non-player, or ownerless in an
-    /// adventure-default world, only break blocks matched by their `can_break` predicate.
-    fn can_break_block_in_adventure_mode(&self, world: &World, pos: BlockPos) -> bool {
-        let owner = self.owner();
-        let restricted = (owner.is_some() || world.default_gamemode() == GameType::Adventure)
-            && owner
-                .as_ref()
-                .and_then(|owner| owner.cast::<Player>())
-                .is_none_or(|player| player.game_mode() == GameType::Adventure);
-        !restricted || self.can_break_block(world, pos)
+    /// A matching `can_break` predicate always allows breaking. Otherwise players need
+    /// a mode other than adventure, other owners need `mobGriefing`, and ownerless
+    /// projectiles follow the default game mode.
+    fn owner_can_break_block(&self, world: &World, pos: BlockPos) -> bool {
+        if self.can_break_block(world, pos) {
+            return true;
+        }
+        let Some(owner) = self.owner() else {
+            return world.default_gamemode() != GameType::Adventure;
+        };
+        owner.cast::<Player>().map_or_else(
+            || world.get_game_rule(&MOB_GRIEFING),
+            |player| player.game_mode() != GameType::Adventure,
+        )
     }
 
     /// Tests only the `can_break` predicate copied from the spawn stack,
@@ -527,7 +544,7 @@ impl<'a> Projectile<'a> {
             }
             visited.push(entity_id);
 
-            if entity.is_pickable() && aabb.intersects(entity.bounding_box()) {
+            if aabb.intersects(entity.bounding_box()) {
                 return false;
             }
             to_check.extend(entity.passengers());
@@ -704,7 +721,6 @@ impl<'a> Projectile<'a> {
     }
 }
 
-/// `Projectile`'s [`ProjectileProps::horizontal_hurt_knockback_direction`].
 pub fn horizontal_hurt_knockback_direction<E: Parts>(
     entity: &E,
     _hurt_entity: &Living<'_>,
@@ -715,10 +731,8 @@ pub fn horizontal_hurt_knockback_direction<E: Parts>(
     (movement.x, movement.z)
 }
 
-/// `Projectile`'s [`ProjectileProps::on_hit_entity`]: vanilla's does nothing.
 pub const fn on_hit_entity<E: Parts>(_entity: &E, _target: &SharedEntity, _location: DVec3) {}
 
-/// `Projectile`'s [`ProjectileProps::can_hit_entity`].
 pub fn can_hit_entity<E: Parts>(entity: &E, target: &dyn Entity) -> bool {
     let projectile = &entity.projectile();
     if !target.can_be_hit_by_projectile() {
@@ -746,15 +760,12 @@ pub fn deflect_with_power<E: Parts>(
     true
 }
 
-/// `Projectile`'s [`ProjectileProps::on_deflection`].
 pub const fn on_deflection<E: Parts>(_entity: &E, _by_attack: bool) {}
 
-/// `Projectile`'s [`ProjectileProps::should_bounce_on_world_border`].
 pub const fn should_bounce_on_world_border<E: Parts>(_entity: &E) -> bool {
     false
 }
 
-/// `Projectile`'s [`ProjectileProps::on_hit`].
 pub fn on_hit<E: Parts>(this: &E, hit: &ProjectileHit) {
     let projectile = &this.projectile();
     let world = projectile.level();
@@ -797,7 +808,6 @@ pub fn on_hit<E: Parts>(this: &E, hit: &ProjectileHit) {
     }
 }
 
-/// `Projectile`'s [`ProjectileProps::on_hit_block`].
 pub fn on_hit_block<E: Parts>(entity: &E, hit: &ClipHitResult) {
     let projectile = &entity.projectile();
     let Some(world) = projectile.level() else {
@@ -809,12 +819,10 @@ pub fn on_hit_block<E: Parts>(entity: &E, hit: &ClipHitResult) {
         .on_projectile_hit(state, &world, hit, projectile);
 }
 
-/// `Projectile`'s [`ProjectileProps::set_owner`].
 pub fn set_owner<E: Parts>(entity: &E, owner: Option<&SharedEntity>) {
     entity.projectile().state().owner = owner.map(EntityReference::from_entity);
 }
 
-/// `Projectile`'s [`ProjectileProps::shoot`].
 pub fn shoot<E: Parts>(entity: &E, direction: DVec3, power: f32, uncertainty: f32) {
     let projectile = &entity.projectile();
     let movement = Projectile::movement_to_shoot(direction, power, uncertainty);
@@ -828,7 +836,6 @@ pub fn shoot<E: Parts>(entity: &E, direction: DVec3, power: f32, uncertainty: f3
     projectile.base().set_old_rotation_to_current();
 }
 
-/// `Projectile`'s [`ProjectileProps::apply_on_projectile_spawned`].
 pub fn apply_on_projectile_spawned<E: Parts>(
     entity: &E,
     world: &World,
@@ -843,7 +850,6 @@ pub fn apply_on_projectile_spawned<E: Parts>(
     );
 }
 
-/// `Projectile`'s [`ProjectileProps::on_item_break`].
 pub const fn on_item_break<E: Parts>(_entity: &E, _item: &ItemStack) {}
 
 /// Spawns a throwable-item projectile from the source's eye along its look
@@ -946,7 +952,7 @@ pub fn spawn_projectile(
     };
     shoot(projectile_capability);
 
-    if let Err(error) = world.try_add_entity_or_defer(Arc::clone(&projectile)) {
+    if let Err(error) = world.try_add_entity(Arc::clone(&projectile)) {
         log::debug!("failed to spawn projectile: {error}");
         return None;
     }

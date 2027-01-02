@@ -10,7 +10,7 @@
 use steel_registry::menu_type::MenuTypeRef;
 use steel_registry::vanilla_menu_types;
 
-use crate::inventory::menu::GRID_WIDTH;
+use crate::inventory::menu::{GRID_WIDTH, OpenedContainers};
 use crate::inventory::prelude::*;
 use crate::player::player_inventory::PlayerInventory;
 
@@ -98,8 +98,8 @@ unsafe impl steel_utils::DowncastType for Generic9xKind {
 }
 
 impl MenuKind for Generic9xKind {
-    fn opened_containers(&self) -> smallvec::SmallVec<[ContainerId; 2]> {
-        smallvec::smallvec![self.container.container_id()]
+    fn opened_containers(&self) -> OpenedContainers {
+        OpenedContainers::from([self.container.container_id()])
     }
 
     /// Returns true if the backing container is still valid for the player.

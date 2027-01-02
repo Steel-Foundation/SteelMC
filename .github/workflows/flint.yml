@@ -108,13 +108,17 @@ jobs:
           path: report/
 
       - name: Merge baseline
-        if: github.ref == 'refs/heads/master' && steps.regression.outcome == 'success'
+        id: merge
+        if: >-
+          github.ref == 'refs/heads/master'
+          && steps.baseline.outcome == 'success'
+          && hashFiles('steel-flint/log/flint_summary.json') != ''
         uses: actions/github-script@v7
         with:
           script: require('${{ github.workspace }}/.github/scripts/flint-report.js').mergeBaselineStep()
 
       - name: Upload baseline artifact
-        if: github.ref == 'refs/heads/master' && steps.regression.outcome == 'success'
+        if: steps.merge.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: flint-baseline

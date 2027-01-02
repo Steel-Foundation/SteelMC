@@ -11,10 +11,11 @@ const SMALL_MOVEMENT_EPSILON_SQ: f64 = 9.999_999_4e-11;
 const CLIP_EPSILON: f64 = 1.0e-7;
 const CORNER_HIT_EPSILON: f64 = 1.0e-5;
 const ENTITY_INSIDE_SWEEP_INFLATE_EPSILON: f64 = 1.0e-7;
+const INLINE_VISITED_POSITIONS: usize = 16;
 
 /// Deduplicates small sweeps without allocating, then switches to a hash set.
 pub(super) enum VisitedBlockPositions {
-    Inline(SmallVec<[BlockPos; 16]>),
+    Inline(SmallVec<BlockPos, INLINE_VISITED_POSITIONS>),
     Hashed(FxHashSet<BlockPos>),
 }
 
@@ -32,7 +33,8 @@ impl VisitedBlockPositions {
                 if inline.contains(&pos) {
                     return false;
                 }
-                if inline.len() < inline.inline_size() {
+
+                if inline.len() < INLINE_VISITED_POSITIONS {
                     inline.push(pos);
                     return true;
                 }
@@ -49,7 +51,7 @@ impl VisitedBlockPositions {
     }
 }
 
-pub(super) fn for_each_block_intersected_between(
+pub(crate) fn for_each_block_intersected_between(
     from: DVec3,
     to: DVec3,
     aabb_at_target: WorldAabb,
@@ -521,10 +523,10 @@ mod tests {
     #[test]
     fn visited_positions_deduplicate_across_inline_capacity_boundary() {
         let mut visited = VisitedBlockPositions::default();
-        let VisitedBlockPositions::Inline(inline) = &visited else {
-            panic!("new visited positions must start inline");
-        };
-        let inline_capacity = inline.inline_size() as i32;
+        assert!(matches!(&visited, VisitedBlockPositions::Inline(_)));
+
+        let inline_capacity = INLINE_VISITED_POSITIONS as i32;
+
         for x in 0..inline_capacity {
             assert!(visited.insert(BlockPos::new(x, 64, 0)));
         }

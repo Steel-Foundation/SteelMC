@@ -1,3 +1,5 @@
+use glam::FloatExt;
+
 use crate::density::traits::ColumnCache;
 use crate::density::traits::NoiseSettings;
 use crate::{
@@ -6,10 +8,6 @@ use crate::{
 };
 
 #[inline]
-#[expect(
-    clippy::similar_names,
-    reason = "the names mirror Vanilla's interpolation corners"
-)]
 #[expect(
     clippy::too_many_arguments,
     reason = "the scalar interpolation helper mirrors Vanilla's eight corners"
@@ -28,18 +26,14 @@ fn interpolate_cell_value(
     v011: f32,
     v111: f32,
 ) -> f32 {
-    let v00 = v000 + factor_z * (v001 - v000);
-    let v01 = v010 + factor_z * (v011 - v010);
-    let v10 = v100 + factor_z * (v101 - v100);
-    let v11 = v110 + factor_z * (v111 - v110);
-    let v0 = v00 + factor_x * (v10 - v00);
-    let v1 = v01 + factor_x * (v11 - v01);
+    let v0 = v000
+        .lerp(v100, factor_x)
+        .lerp(v001.lerp(v101, factor_x), factor_z);
+    let v1 = v010
+        .lerp(v110, factor_x)
+        .lerp(v011.lerp(v111, factor_x), factor_z);
     let step = (v1 - v0) * (1.0_f32 / cell_height as f32);
-    let mut value = v0;
-    for _ in 0..y_in_cell {
-        value += step;
-    }
-    value
+    v0 + step * y_in_cell as f32
 }
 
 /// `getBaseHeight(WORLD_SURFACE_WG)`-compatible height scan. Uses

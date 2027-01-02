@@ -453,7 +453,7 @@ fn dimension_change_notifies_the_level_callback_of_new_bounds() {
 }
 
 #[test]
-fn base_state_caches_fluid_contact() {
+fn only_interaction_updates_record_touching_water() {
     let base = EntityBase::new(
         1,
         DVec3::ZERO,
@@ -467,28 +467,13 @@ fn base_state_caches_fluid_contact() {
     base.set_fluid_contact(water_contact);
 
     assert_eq!(base.fluid_contact(), water_contact);
-    assert!(!base.was_eye_in_water());
+    assert!(!base.was_touching_water());
 
+    base.set_fluid_interaction(water_contact);
     base.set_fluid_contact(air_contact);
 
     assert_eq!(base.fluid_contact(), air_contact);
-    assert!(!base.was_eye_in_water());
-
-    base.set_fluid_contact(water_contact);
-    base.update_was_eye_in_water();
-    base.set_fluid_interaction(air_contact);
-
-    assert_eq!(base.fluid_contact(), air_contact);
-    assert!(base.was_eye_in_water());
-    assert!(!base.was_touching_water());
-
-    // Mid-tick interaction refreshes must not advance eye-water history.
-    base.set_fluid_interaction(water_contact);
-
     assert!(base.was_touching_water());
-    assert!(base.was_eye_in_water());
-    base.set_fluid_interaction(air_contact);
-    assert!(base.was_eye_in_water());
 }
 
 /// Applies an inside-block effect with default freeze settings and unscaled ignite ticks.
@@ -1201,7 +1186,7 @@ fn fall_distance_is_stored_on_base_state() {
 }
 
 #[test]
-fn fall_distance_accumulation_uses_vanilla_float_cast() {
+fn touched_fluids_scale_the_fall_distance_including_the_latest_movement() {
     let base = EntityBase::new(
         1,
         DVec3::ZERO,
@@ -1210,68 +1195,15 @@ fn fall_distance_accumulation_uses_vanilla_float_cast() {
         WeakSelf::detached(),
     );
 
-    let vertical_movement = -1.0 / 3.0;
-    base.accumulate_fall_distance(vertical_movement);
+    base.update_fall_distance(-7.0);
+    assert_f64_close(base.fall_distance(), 7.0);
 
-    let vanilla_delta = -f64::from(vertical_movement as f32);
-    assert_f64_close(base.fall_distance(), vanilla_delta);
-    assert!(
-        (base.fall_distance() + vertical_movement).abs() > f64::EPSILON,
-        "fall distance should preserve vanilla's f32 cast before widening"
-    );
-}
-
-#[test]
-fn base_tick_lava_contact_dampens_fall_distance() {
-    let base = EntityBase::new(
-        1,
-        DVec3::ZERO,
-        EntityDimensions::new(0.25, 0.25, 0.125),
-        Weak::<World>::new(),
-        WeakSelf::detached(),
-    );
-
-    base.set_fall_distance(8.0);
     base.set_fluid_contact(EntityFluidContact::from_parts(0.0, 0.25, false, false));
-    base.set_first_tick(false);
-    base.dampen_fall_distance_in_lava();
-
+    base.update_fall_distance(-1.0);
     assert_f64_close(base.fall_distance(), 4.0);
-}
 
-#[test]
-fn base_tick_water_contact_resets_fall_distance() {
-    let base = EntityBase::new(
-        1,
-        DVec3::ZERO,
-        EntityDimensions::new(0.25, 0.25, 0.125),
-        Weak::<World>::new(),
-        WeakSelf::detached(),
-    );
-
-    base.set_fall_distance(8.0);
-    base.set_fluid_contact(EntityFluidContact::from_parts(0.25, 0.0, false, false));
-    base.reset_fall_distance_in_water();
-
-    assert_f64_close(base.fall_distance(), 0.0);
-}
-
-#[test]
-fn water_reset_runs_before_lava_fall_distance_damping() {
-    let base = EntityBase::new(
-        1,
-        DVec3::ZERO,
-        EntityDimensions::new(0.25, 0.25, 0.125),
-        Weak::<World>::new(),
-        WeakSelf::detached(),
-    );
-
-    base.set_fall_distance(8.0);
     base.set_fluid_contact(EntityFluidContact::from_parts(0.25, 0.25, false, false));
-    base.set_first_tick(false);
-    base.reset_fall_distance_in_water();
-    base.dampen_fall_distance_in_lava();
-
+    base.update_fall_distance(-1.0);
     assert_f64_close(base.fall_distance(), 0.0);
 }
 

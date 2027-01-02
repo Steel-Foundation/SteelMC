@@ -13,7 +13,7 @@ use steel_registry::{
         block_state_ext::BlockStateExt as _,
         properties::{BlockStateProperties, BoolProperty, Direction, EnumProperty, SlabType},
     },
-    fluid::{FluidRef, FluidState},
+    fluid::FluidState,
     vanilla_fluids,
 };
 use steel_utils::{BlockPos, BlockStateId};
@@ -108,8 +108,9 @@ impl BlockBehavior for SlabBlock {
         state
     }
 
-    fn can_place_liquid(&self, state: BlockStateId, fluid: FluidRef) -> bool {
-        state.try_get_value(SLAB_TYPE) != Some(SlabType::Double) && fluid == &vanilla_fluids::WATER
+    fn can_place_liquid(&self, state: BlockStateId, fluid_state: FluidState) -> bool {
+        state.try_get_value(SLAB_TYPE) != Some(SlabType::Double)
+            && fluid_state.is_source_of_type(&vanilla_fluids::WATER)
     }
 
     fn place_liquid(
@@ -165,8 +166,8 @@ impl BlockBehavior for WeatheringCopperSlabBlock {
             .update_shape(state, world, pos, direction, neighbor_pos, neighbor_state)
     }
 
-    fn can_place_liquid(&self, state: BlockStateId, fluid: FluidRef) -> bool {
-        self.slab.can_place_liquid(state, fluid)
+    fn can_place_liquid(&self, state: BlockStateId, fluid_state: FluidState) -> bool {
+        self.slab.can_place_liquid(state, fluid_state)
     }
 
     fn place_liquid(
@@ -199,7 +200,9 @@ mod tests {
             .set_value(SLAB_TYPE, SlabType::Double)
             .set_value(WATERLOGGED, false);
 
-        assert!(!behavior.can_place_liquid(double_slab, &vanilla_fluids::WATER));
+        assert!(
+            !behavior.can_place_liquid(double_slab, FluidState::source(&vanilla_fluids::WATER))
+        );
     }
 
     #[test]
@@ -211,7 +214,7 @@ mod tests {
             .set_value(SLAB_TYPE, SlabType::Bottom)
             .set_value(WATERLOGGED, false);
 
-        assert!(behavior.can_place_liquid(bottom_slab, &vanilla_fluids::WATER));
+        assert!(behavior.can_place_liquid(bottom_slab, FluidState::source(&vanilla_fluids::WATER)));
     }
 
     #[test]
@@ -223,6 +226,9 @@ mod tests {
             .set_value(SLAB_TYPE, SlabType::Bottom)
             .set_value(WATERLOGGED, false);
 
-        assert!(!behavior.can_place_liquid(bottom_slab, &vanilla_fluids::FLOWING_WATER));
+        assert!(!behavior.can_place_liquid(
+            bottom_slab,
+            FluidState::flowing(&vanilla_fluids::WATER, FluidState::AMOUNT_FULL)
+        ));
     }
 }

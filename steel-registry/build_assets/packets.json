@@ -1,32 +1,10 @@
 {
-  "version": 777,
+  "version": 779,
   "serverbound": {
-    "handshake": [
-      "intention"
-    ],
-    "status": [
-      "status_request",
-      "ping_request"
-    ],
-    "login": [
-      "hello",
-      "key",
-      "custom_query_answer",
-      "login_acknowledged",
-      "cookie_response"
-    ],
-    "config": [
-      "client_information",
-      "cookie_response",
-      "custom_payload",
-      "finish_configuration",
-      "keep_alive",
-      "pong",
-      "resource_pack",
-      "select_known_packs",
-      "custom_click_action",
-      "accept_code_of_conduct"
-    ],
+    "handshake": ["intention"],
+    "status": ["status_request", "ping_request"],
+    "login": ["hello", "key", "custom_query_answer", "login_acknowledged", "cookie_response", "options_applied"],
+    "config": ["client_information", "cookie_response", "custom_payload", "finish_configuration", "keep_alive", "pong", "resource_pack", "select_known_packs", "custom_click_action", "accept_code_of_conduct"],
     "play": [
       "accept_teleportation",
       "attack",
@@ -100,18 +78,8 @@
     ]
   },
   "clientbound": {
-    "status": [
-      "status_response",
-      "pong_response"
-    ],
-    "login": [
-      "login_disconnect",
-      "hello",
-      "login_finished",
-      "login_compression",
-      "custom_query",
-      "cookie_request"
-    ],
+    "status": ["status_response", "pong_response"],
+    "login": ["login_disconnect", "key", "login_finished", "setup_compression", "custom_query", "cookie_request", "apply_options"],
     "config": [
       "cookie_request",
       "custom_payload",
@@ -133,11 +101,13 @@
       "server_links",
       "clear_dialog",
       "show_dialog",
-      "code_of_conduct"
+      "code_of_conduct",
+      "commands"
     ],
     "play": [
       "bundle_delimiter",
       "add_entity",
+      "add_entity_motion",
       "animate",
       "award_stats",
       "block_changed_ack",

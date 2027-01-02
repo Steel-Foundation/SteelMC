@@ -30,10 +30,8 @@ pub struct SurfaceRuleContext<'a> {
     pub stone_depth_below: i32,
     /// Y of water surface above this block, or `i32::MIN` if no water.
     pub water_height: i32,
-    /// Cached numeric biome ID at the current position, if already known.
+    /// Numeric biome ID at the current position, if the dimension's rule reads it.
     biome_id: Option<u16>,
-    /// Lazy biome lookup for rules that need the biome at this Y position.
-    biome_provider: Option<&'a mut dyn SurfaceBiomeProvider>,
     /// Reference to the surface system for noise lookups and band generation.
     pub system: &'a dyn SurfaceNoiseProvider,
     /// Lazily populated column cache for surface condition noise values.
@@ -64,7 +62,6 @@ impl<'a> SurfaceRuleContext<'a> {
         stone_depth_below: i32,
         water_height: i32,
         biome_id: Option<u16>,
-        biome_provider: Option<&'a mut dyn SurfaceBiomeProvider>,
         system: &'a dyn SurfaceNoiseProvider,
         condition_noises: &'a SurfaceConditionNoiseCache<'a>,
         block_states: &'a [BlockStateId],
@@ -81,7 +78,6 @@ impl<'a> SurfaceRuleContext<'a> {
             stone_depth_below,
             water_height,
             biome_id,
-            biome_provider,
             system,
             condition_noises,
             block_states,
@@ -126,23 +122,10 @@ impl<'a> SurfaceRuleContext<'a> {
         }
     }
 
-    /// Returns a biome ID already supplied by the caller.
-    #[must_use]
-    pub const fn known_biome_id(&self) -> Option<u16> {
-        self.biome_id
-    }
-
     /// Returns the current biome ID if this context was built with one.
     #[must_use]
-    pub fn biome_id(&mut self) -> Option<u16> {
-        if self.biome_id.is_some() {
-            return self.biome_id;
-        }
-
-        let provider = self.biome_provider.as_mut()?;
-        let biome_id = provider.biome_id(self.block_y);
-        self.biome_id = Some(biome_id);
-        Some(biome_id)
+    pub const fn biome_id(&self) -> Option<u16> {
+        self.biome_id
     }
 
     /// Lazily evaluates the vanilla temperature surface condition.
@@ -162,12 +145,6 @@ impl<'a> SurfaceRuleContext<'a> {
         self.cold_enough_to_snow = Some(value);
         value
     }
-}
-
-/// Supplies vanilla-fuzzed biome IDs to generated surface rules on demand.
-pub trait SurfaceBiomeProvider {
-    /// Returns the biome ID for the given block Y in the current X/Z column.
-    fn biome_id(&mut self, block_y: i32) -> u16;
 }
 
 /// Lazily caches x/z-only surface condition noise values for one column.

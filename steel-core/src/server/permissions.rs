@@ -23,6 +23,10 @@ pub(super) fn validate_player_permission_group_update<E>(
     Ok(())
 }
 
+fn is_assigned_operator_group(state: &PermissionSubjectState, op_group: &str) -> bool {
+    state.groups().iter().any(|group| group == op_group)
+}
+
 impl Server {
     /// Resolves vanilla's `bypassesPlayerLimit` flag from global boolean metadata
     /// `steel:bypasses_player_limit`, including inherited groups. Operator membership
@@ -83,7 +87,19 @@ impl Server {
         self.player_permission_states
             .read()
             .get(uuid)
-            .is_some_and(|state| state.groups().iter().any(|group| group == &op_group))
+            .is_some_and(|state| is_assigned_operator_group(state, &op_group))
+    }
+
+    /// Returns whether a non-operator is subject to protection while any operator is assigned.
+    pub(crate) fn spawn_protection_applies_to(&self, uuid: Uuid) -> bool {
+        let op_group = self.permissions.op_group();
+        let states = self.player_permission_states.read();
+
+        let is_operator =
+            |state: &PermissionSubjectState| is_assigned_operator_group(state, &op_group);
+
+        !states.get(uuid).is_some_and(is_operator)
+            && states.entries().any(|(_, state)| is_operator(state))
     }
 
     /// Captures effective command permissions from the latest published subject and group state.

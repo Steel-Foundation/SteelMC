@@ -3,17 +3,18 @@ use super::{
     banner_pattern_ref_token, block_state_component_token, block_transformer_ref_token,
     blocks_attacks_component_token, brewing_fuel_component_token, component_i32,
     compostable_component_token, consumable_component_token, cooking_fuel_component_token,
-    damage_type_ref_token, death_protection_component_token, dye_color_token,
-    entity_type_ref_token, fireworks_component_token, food_component_token,
+    damage_type_ref_token, death_protection_component_token, dispense_behavior_ref_token,
+    dye_color_token, entity_type_ref_token, fireworks_component_token, food_component_token,
     generate_allowed_entities, generate_attack_range_component,
     generate_attribute_modifiers_component, generate_piercing_weapon_component,
     generate_tool_component, generate_weapon_component, get_component_ident,
     holder_set_component_field, holder_set_token, identifier_token, instrument_ref_token,
     item_name_component_token, item_ref_token, jukebox_song_ref_token,
     kinetic_weapon_component_token, mob_visibility_component_token, optional_identifier_token,
-    pottery_pattern_component_token, quote, rarity_component_token, sign_text_component_token,
-    sound_event_holder_token, sound_event_value_token, swing_animation_component_token,
-    trim_material_ref_token, use_effects_component_token, villager_food_component_token,
+    optional_sound_event_holder_token, pottery_pattern_component_token, quote,
+    rarity_component_token, sign_text_component_token, sound_event_value_token,
+    swing_animation_component_token, trim_material_ref_token, use_effects_component_token,
+    villager_food_component_token,
 };
 
 /// Returns the crafting remainder item key for a given item, if any.
@@ -659,11 +660,7 @@ pub(super) fn generate_builder_calls(item: &Item) -> Vec<TokenStream> {
                         _ => panic!("unknown equippable slot {slot_str:?}"),
                     };
                     let allowed_entities = generate_allowed_entities(value);
-                    let equip_sound = sound_event_holder_token(
-                        value,
-                        "equip_sound",
-                        "minecraft:item.armor.equip_generic",
-                    );
+                    let equip_sound = optional_sound_event_holder_token(value, "equip_sound");
                     let asset_id = optional_identifier_token(value, "asset_id");
                     let camera_overlay = optional_identifier_token(value, "camera_overlay");
                     let dispensable = value
@@ -686,11 +683,7 @@ pub(super) fn generate_builder_calls(item: &Item) -> Vec<TokenStream> {
                         .get("can_be_sheared")
                         .and_then(serde_json::Value::as_bool)
                         .unwrap_or(false);
-                    let shearing_sound = sound_event_holder_token(
-                        value,
-                        "shearing_sound",
-                        "minecraft:item.shears.snip",
-                    );
+                    let shearing_sound = optional_sound_event_holder_token(value, "shearing_sound");
                     builder_calls.push(quote! {
                         .builder_set(
                             vanilla_components::EQUIPPABLE,
@@ -785,6 +778,12 @@ pub(super) fn generate_builder_calls(item: &Item) -> Vec<TokenStream> {
                 let piercing_weapon = generate_piercing_weapon_component(value);
                 builder_calls.push(
                     quote! { .builder_set(vanilla_components::PIERCING_WEAPON, Some(#piercing_weapon)) },
+                );
+            }
+            "minecraft:dispense_behavior" => {
+                let behavior = dispense_behavior_ref_token(value);
+                builder_calls.push(
+                    quote! { .builder_set(vanilla_components::DISPENSE_BEHAVIOR, Some(#behavior)) },
                 );
             }
             "minecraft:villager_food" => {
