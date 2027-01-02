@@ -1,15 +1,19 @@
 use rayon::prelude::*;
+use rustc_hash::FxHashMap;
 
 use super::{
     Arc, Chunk, ChunkHolder, ChunkMap, ChunkPos, ChunkStatus, ChunkStorage, ClearedBlockEntities,
     FinalizedBlockEntityUnload, World, instrument, io,
 };
-use crate::chunk_saver::{PreparedChunkSave, region_file::run_blocking_io};
+use crate::chunk_saver::{PreparedChunkSave, RegionPos, region_file::run_blocking_io};
 use crate::save::SaveDurability;
 
-/// Most modified chunks copied for unloading in one tick, about 2 ms of work. The rest wait,
-/// so a long teleport does not stall the tick.
+/// Most modified chunks copied for unloading in one live game tick, about 2 ms of work.
+/// The rest wait, so a long teleport does not stall the tick.
 const MAX_UNLOAD_COPIES_PER_TICK: usize = 256;
+/// Higher per-step copy budget for offline/startup pregeneration where no 50 ms tick runs.
+pub(super) const MAX_UNLOAD_COPIES_PER_PREGEN_STEP: usize = 2048;
+const PARALLEL_UNLOAD_COPY_THRESHOLD: usize = 64;
 const PARALLEL_HOLDER_DROP_THRESHOLD: usize = 64;
 
 impl ChunkMap {
@@ -34,17 +38,24 @@ impl ChunkMap {
         Self::copy_dirty_chunk_at(chunk, status)
     }
 
-    /// Finishes unloading chunks that nothing uses anymore.
-    ///
-    /// Modified chunks are copied here on the tick thread and written in the background. A chunk
-    /// that loads again before its copy is written is restored from that copy.
-    #[instrument(level = "trace", skip(self))]
+    /// Finishes unloading chunks that nothing uses anymore, using the live-tick copy budget.
     pub(super) fn process_unloads(self: &Arc<Self>) {
+        let _ = self.process_unloads_with_limit(MAX_UNLOAD_COPIES_PER_TICK);
+    }
+
+    /// Finishes unloading chunks that nothing uses anymore, copying at most `max_copies` dirty
+    /// chunks. Returns whether the dirty-copy budget was reached while more dirty chunks remained.
+    ///
+    /// Modified chunks are snapshotted before leaving `unloading_chunks` and written in the
+    /// background. A chunk that loads again before its copy is written is restored from that copy.
+    #[instrument(level = "trace", skip(self))]
+    pub(super) fn process_unloads_with_limit(self: &Arc<Self>, max_copies: usize) -> bool {
         let world = self.world_gen_context.world();
         self.propagate_queued_light_changes();
 
         let mut unloaded = Vec::new();
-        let mut to_write = Vec::new();
+        let mut dirty_candidates = Vec::new();
+        let mut more_dirty_remaining = false;
         {
             let light_updates = self.light_updates.lock();
             self.unloading_chunks.retain_sync(|pos, holder| {
@@ -53,23 +64,51 @@ impl ChunkMap {
                 if light_updates.touches_chunk(*pos) || Arc::strong_count(holder) != 1 {
                     return true;
                 }
-                if let Some((chunk, status)) =
-                    holder.try_chunk_with_status(ChunkStatus::StructureStarts)
+                if let Some((chunk, _)) = holder.try_chunk_with_status(ChunkStatus::StructureStarts)
                     && chunk.is_dirty()
                 {
-                    if to_write.len() == MAX_UNLOAD_COPIES_PER_TICK {
+                    if dirty_candidates.len() == max_copies {
+                        more_dirty_remaining = true;
                         return true;
                     }
-                    let Some(copy) = Self::copy_dirty_chunk_at(chunk, status) else {
-                        return true;
-                    };
-                    // Queued before the holder leaves the map, so a reader always finds one.
-                    self.storage.queue_save(copy);
-                    to_write.push(*pos);
+                    // Keep the holder in `unloading_chunks` until its copy is queued in storage.
+                    dirty_candidates.push((*pos, Arc::clone(holder)));
+                    return true;
                 }
                 unloaded.push((*pos, Arc::clone(holder)));
                 false
             });
+        }
+
+        let prepared_dirty: Vec<(ChunkPos, Arc<ChunkHolder>, Option<PreparedChunkSave>)> =
+            if dirty_candidates.len() >= PARALLEL_UNLOAD_COPY_THRESHOLD {
+                dirty_candidates
+                    .into_par_iter()
+                    .map(|(pos, holder)| {
+                        let copy = Self::copy_dirty_chunk(&holder);
+                        (pos, holder, copy)
+                    })
+                    .collect()
+            } else {
+                dirty_candidates
+                    .into_iter()
+                    .map(|(pos, holder)| {
+                        let copy = Self::copy_dirty_chunk(&holder);
+                        (pos, holder, copy)
+                    })
+                    .collect()
+            };
+
+        let mut to_write = Vec::with_capacity(prepared_dirty.len());
+        for (pos, holder, copy) in prepared_dirty {
+            let Some(copy) = copy else {
+                continue;
+            };
+            // Queued before the holder leaves `unloading_chunks`, so a reader always finds one.
+            self.storage.queue_save(copy);
+            let _ = self.unloading_chunks.remove_sync(&pos);
+            to_write.push(pos);
+            unloaded.push((pos, holder));
         }
 
         let mut to_release = Vec::new();
@@ -81,6 +120,7 @@ impl ChunkMap {
             self.finalize_unload(&world, pos, holder, &mut deferred_drops);
         }
         self.spawn_unload_writes(to_write, to_release, deferred_drops);
+        more_dirty_remaining
     }
 
     fn finalize_unload(
@@ -136,27 +176,63 @@ impl ChunkMap {
             return;
         }
 
-        let storage = Arc::clone(&self.storage);
-        let token = self.task_tracker.token();
-        self.chunk_runtime.spawn_blocking(move || {
-            let _token = token;
-            if deferred_drops.len() >= PARALLEL_HOLDER_DROP_THRESHOLD {
-                deferred_drops.into_par_iter().for_each(drop);
-            } else {
-                drop(deferred_drops);
-            }
-            if has_disk_work {
-                for pos in to_write {
+        if !has_disk_work {
+            let token = self.task_tracker.token();
+            self.chunk_runtime.spawn_blocking(move || {
+                let _token = token;
+                Self::drop_unloaded_holders(deferred_drops);
+            });
+            return;
+        }
+
+        // Partition disk writes and releases by region file so each region's handle stays
+        // uncontended while independent regions compress and flush in parallel.
+        let mut by_region: FxHashMap<RegionPos, (Vec<ChunkPos>, Vec<ChunkPos>)> =
+            FxHashMap::default();
+        for pos in to_write {
+            by_region
+                .entry(RegionPos::from_chunk(pos.0.x, pos.0.y))
+                .or_default()
+                .0
+                .push(pos);
+        }
+        for pos in to_release {
+            by_region
+                .entry(RegionPos::from_chunk(pos.0.x, pos.0.y))
+                .or_default()
+                .1
+                .push(pos);
+        }
+
+        let mut pending_drops = Some(deferred_drops);
+        for (_, (region_writes, region_releases)) in by_region {
+            let storage = Arc::clone(&self.storage);
+            let token = self.task_tracker.token();
+            let drops = pending_drops.take().unwrap_or_default();
+            self.chunk_runtime.spawn_blocking(move || {
+                let _token = token;
+                if !drops.is_empty() {
+                    Self::drop_unloaded_holders(drops);
+                }
+                for pos in region_writes {
                     // Storage logs a failed write and keeps the chunk queued.
                     let _ = storage.write_queued_sync(pos);
                 }
-                for pos in to_release {
+                for pos in region_releases {
                     if let Err(error) = storage.release_chunk_sync(pos) {
                         tracing::error!(?pos, "Error releasing chunk: {error}");
                     }
                 }
-            }
-        });
+            });
+        }
+    }
+
+    fn drop_unloaded_holders(deferred_drops: Vec<Arc<ChunkHolder>>) {
+        if deferred_drops.len() >= PARALLEL_HOLDER_DROP_THRESHOLD {
+            deferred_drops.into_par_iter().for_each(drop);
+        } else {
+            drop(deferred_drops);
+        }
     }
 
     /// Applies queued light changes and returns whether every chunk can be copied now. Retry on

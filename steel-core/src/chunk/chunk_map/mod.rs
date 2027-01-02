@@ -1065,6 +1065,15 @@ impl ChunkMap {
         timings
     }
 
+    /// Runs the chunk-source phase for startup pregeneration with a larger unload copy budget.
+    ///
+    /// Returns whether more ready dirty chunks remain in `unloading_chunks` after this step.
+    pub(crate) fn advance_scheduling_for_pregen(self: &Arc<Self>) -> bool {
+        let _source_phase_guard = self.source_phase_guard.lock();
+        let _ = self.run_chunk_source_updates();
+        self.process_unloads_with_limit(persistence::MAX_UNLOAD_COPIES_PER_PREGEN_STEP)
+    }
+
     /// Flint entry point for [`Self::advance_scheduling`].
     ///
     /// Exposed only with the `test-framework` feature; the same calling constraint applies.

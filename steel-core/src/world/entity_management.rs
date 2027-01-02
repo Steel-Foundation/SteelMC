@@ -15,6 +15,7 @@ use crate::save::SaveDurability;
 /// Most entity columns serialized and queued for unload in one tick, keeping large
 /// teleports from stalling the tick thread.
 const MAX_ENTITY_UNLOADS_PER_TICK: usize = 256;
+const MAX_ENTITY_UNLOADS_PER_PREGEN_STEP: usize = 2048;
 
 /// Outcome of one tick-thread entity snapshot pass.
 pub(crate) struct EntitySavePass {
@@ -513,13 +514,27 @@ impl World {
         }
     }
 
-    /// Saves and unloads queued hidden entity columns.
+    /// Saves and unloads queued hidden entity columns using the live-tick budget.
     pub(crate) fn process_entity_unloads(self: &Arc<Self>) {
+        let _ = self.process_entity_unloads_with_limit(MAX_ENTITY_UNLOADS_PER_TICK);
+    }
+
+    /// Saves and unloads queued hidden entity columns using the larger pregen budget.
+    pub(crate) fn process_entity_unloads_for_pregen(self: &Arc<Self>) -> bool {
+        self.process_entity_unloads_with_limit(MAX_ENTITY_UNLOADS_PER_PREGEN_STEP)
+    }
+
+    /// Saves and unloads at most `max_unloads` queued hidden entity columns.
+    ///
+    /// Returns whether the unload budget was reached while more candidates remained.
+    fn process_entity_unloads_with_limit(self: &Arc<Self>, max_unloads: usize) -> bool {
         let mut to_write = Vec::new();
         let mut unloaded_count = 0usize;
+        let mut more_remaining = false;
 
         for pos in self.entity_manager.chunks_to_unload() {
-            if unloaded_count == MAX_ENTITY_UNLOADS_PER_TICK {
+            if unloaded_count == max_unloads {
+                more_remaining = true;
                 break;
             }
             match self.entity_manager.prepare_chunk_unload(pos) {
@@ -554,6 +569,7 @@ impl World {
         }
 
         self.spawn_entity_unload_writes(to_write);
+        more_remaining
     }
 
     /// Writes queued columns, along with those whose last write failed.

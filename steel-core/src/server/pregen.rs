@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+use tokio::task::yield_now;
 use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
 
@@ -404,7 +405,8 @@ async fn generate_pregen(
             return Err(PregenError::Cancelled);
         }
 
-        step_pregen_scheduling(world, &mut unload_backpressure, &mut peak_unload_backlog);
+        let mut more_unloads_ready =
+            step_pregen_scheduling(world, &mut unload_backpressure, &mut peak_unload_backlog);
 
         for active in &mut active_windows {
             match active.poll() {
@@ -431,7 +433,8 @@ async fn generate_pregen(
             release_unneeded_completed_windows(&mut active_windows, pending_windows.front());
 
         if windows_changed {
-            step_pregen_scheduling(world, &mut unload_backpressure, &mut peak_unload_backlog);
+            more_unloads_ready |=
+                step_pregen_scheduling(world, &mut unload_backpressure, &mut peak_unload_backlog);
         }
 
         if completed == total {
@@ -448,6 +451,11 @@ async fn generate_pregen(
                 &mut last_report,
                 &mut last_completed,
             );
+        }
+
+        if more_unloads_ready {
+            yield_now().await;
+            continue;
         }
 
         tokio::select! {
@@ -504,11 +512,11 @@ fn step_pregen_scheduling(
     world: &Arc<World>,
     unload_backpressure: &mut bool,
     peak_unload_backlog: &mut usize,
-) {
+) -> bool {
     world.chunk_map.broadcast_changed_chunks();
-    world.chunk_map.advance_scheduling();
+    let more_terrain_unloads = world.chunk_map.advance_scheduling_for_pregen();
     world.process_pending_entity_loads();
-    world.process_entity_unloads();
+    let more_entity_unloads = world.process_entity_unloads_for_pregen();
     let unload_backlog = pregen_unload_backlog(world);
     *peak_unload_backlog = (*peak_unload_backlog).max(unload_backlog);
     if *unload_backpressure && unload_backlog <= PREGEN_UNLOAD_BACKPRESSURE_LOW {
@@ -522,6 +530,7 @@ fn step_pregen_scheduling(
             "Pregen unload backpressure active: unload_backlog={unload_backlog}, high_watermark={PREGEN_UNLOAD_BACKPRESSURE_HIGH}, low_watermark={PREGEN_UNLOAD_BACKPRESSURE_LOW}",
         );
     }
+    more_terrain_unloads || more_entity_unloads
 }
 
 fn pregen_unload_backlog(world: &World) -> usize {
