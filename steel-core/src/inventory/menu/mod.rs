@@ -39,7 +39,7 @@ pub use builder::{
 };
 pub(crate) use grid::GRID_WIDTH;
 pub use grid::{ColSpan, GridPlacer, PlacementBuilder, Rect, Region, RowSpan, SpanBounds};
-pub use kind::{MenuKind, still_valid_block};
+pub use kind::{MenuKind, OpenedContainers, still_valid_block};
 pub(crate) use layout::MenuLayout;
 
 /// A menu opened by a player: the shared click machinery plus one
