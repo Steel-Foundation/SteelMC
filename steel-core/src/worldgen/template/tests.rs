@@ -305,6 +305,114 @@ fn mirrored_door_transform_toggles_hinge() {
 }
 
 #[test]
+fn state_transforms_follow_vanilla_block_overrides() {
+    let registry = test_registry();
+    let state = |block: BlockRef, properties: &[(&str, &str)]| {
+        let Some(state) = registry
+            .blocks
+            .state_id_from_properties(&block.key, properties)
+        else {
+            panic!("{} should accept {properties:?}", block.key);
+        };
+        state
+    };
+    let transform = |input, mirror, rotation| {
+        StructureTemplate::transform_state(&registry, input, mirror, rotation)
+    };
+
+    // Crafters and jigsaws turn both halves of their orientation.
+    let crafter = |orientation| {
+        state(
+            &vanilla_blocks::CRAFTER,
+            &[
+                ("crafting", "false"),
+                ("orientation", orientation),
+                ("triggered", "false"),
+            ],
+        )
+    };
+    assert_eq!(
+        transform(
+            crafter("down_east"),
+            StructureMirror::None,
+            Rotation::Clockwise90
+        ),
+        crafter("down_south"),
+    );
+    assert_eq!(
+        transform(
+            crafter("north_up"),
+            StructureMirror::LeftRight,
+            Rotation::None
+        ),
+        crafter("south_up"),
+    );
+
+    let jigsaw = |orientation| state(&vanilla_blocks::JIGSAW, &[("orientation", orientation)]);
+    assert_eq!(
+        transform(
+            jigsaw("down_north"),
+            StructureMirror::LeftRight,
+            Rotation::Clockwise90
+        ),
+        jigsaw("down_west"),
+    );
+
+    // Chorus plants keep their connections for the same reason as fire below.
+    let chorus_plant = state(
+        &vanilla_blocks::CHORUS_PLANT,
+        &[
+            ("down", "false"),
+            ("east", "true"),
+            ("north", "false"),
+            ("south", "false"),
+            ("up", "false"),
+            ("west", "false"),
+        ],
+    );
+    assert_eq!(
+        transform(
+            chorus_plant,
+            StructureMirror::FrontBack,
+            Rotation::Clockwise90
+        ),
+        chorus_plant,
+    );
+
+    // Fire has side connections but keeps vanilla's identity transforms.
+    let fire = state(
+        &vanilla_blocks::FIRE,
+        &[
+            ("age", "0"),
+            ("east", "true"),
+            ("north", "false"),
+            ("south", "false"),
+            ("up", "false"),
+            ("west", "false"),
+        ],
+    );
+    assert_eq!(
+        transform(fire, StructureMirror::FrontBack, Rotation::Clockwise90),
+        fire,
+    );
+
+    // Anvils rotate but do not mirror.
+    let anvil = |facing| state(&vanilla_blocks::ANVIL, &[("facing", facing)]);
+    assert_eq!(
+        transform(anvil("north"), StructureMirror::LeftRight, Rotation::None),
+        anvil("north"),
+    );
+    assert_eq!(
+        transform(
+            anvil("north"),
+            StructureMirror::LeftRight,
+            Rotation::Clockwise90
+        ),
+        anvil("east"),
+    );
+}
+
+#[test]
 fn chiseled_bookshelf_rotation_and_mirror_preserve_occupied_slots() {
     let registry = test_registry();
     let occupied_properties = [

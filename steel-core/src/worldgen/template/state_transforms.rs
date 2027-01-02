@@ -1,6 +1,8 @@
+use steel_registry::blocks::properties::FrontAndTop;
+
 use super::{
-    BlockPos, BlockPropertyDirection, BlockRef, BlockStateId, Direction, Registry, Rotation,
-    StructureMirror, StructureTemplate,
+    BlockPos, BlockPropertyDirection, BlockRef, BlockStateId, BlockStateProperties, BlockTag,
+    Direction, Registry, Rotation, StructureMirror, StructureTemplate, vanilla_blocks,
 };
 
 impl StructureTemplate {
@@ -17,6 +19,33 @@ impl StructureTemplate {
         let Some(block) = registry.blocks.by_state_id(state) else {
             return state;
         };
+        // Vanilla: `FireBlock` and `ChorusPlantBlock` override neither `rotate` nor `mirror`,
+        // so their side connections stay put.
+        if block == &vanilla_blocks::FIRE || block == &vanilla_blocks::CHORUS_PLANT {
+            return state;
+        }
+        if block == &vanilla_blocks::CRAFTER || block == &vanilla_blocks::JIGSAW {
+            let property = &BlockStateProperties::ORIENTATION;
+            let orientation = registry.blocks.get_property(state, property);
+            let front = Self::mirror_direction(orientation.front_direction(), mirror);
+            let top = Self::mirror_direction(orientation.top_direction(), mirror);
+
+            let Some(mirrored) = FrontAndTop::from_directions(front, top) else {
+                unreachable!("mirrored front and top must form a valid orientation");
+            };
+
+            return registry
+                .blocks
+                .set_property(state, property, mirrored.rotate(rotation));
+        }
+
+        // Vanilla: `AnvilBlock` overrides `rotate` but not `mirror`.
+        let mirror = if block.has_tag(BlockTag::ANVIL) {
+            StructureMirror::None
+        } else {
+            mirror
+        };
+
         let mut properties = registry
             .blocks
             .properties(state)
