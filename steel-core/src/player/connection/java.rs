@@ -28,9 +28,9 @@ use steel_protocol::packets::game::{
     SClientTickEnd, SCommandSuggestion, SContainerButtonClick, SContainerClick, SContainerClose,
     SContainerSlotStateChanged, SInteract, SMovePlayer, SMovePlayerPos, SMovePlayerPosRot,
     SMovePlayerRot, SMovePlayerStatusOnly, SMoveVehicle, SPickItemFromBlock, SPickItemFromEntity,
-    SPlayerAbilities, SPlayerAction, SPlayerCommand, SPlayerInput, SPlayerLoad, SPunch,
-    SRenameItem, SSeenAdvancement, SSetBeacon, SSetCarriedItem, SSetCreativeModeSlot, SSignUpdate,
-    SSpectatorAction, SUseItem, SUseItemOn,
+    SPlaceRecipe, SPlayerAbilities, SPlayerAction, SPlayerCommand, SPlayerInput, SPlayerLoad,
+    SPunch, SRenameItem, SSeenAdvancement, SSetBeacon, SSetCarriedItem, SSetCreativeModeSlot,
+    SSignUpdate, SSpectatorAction, SUseItem, SUseItemOn,
 };
 use steel_protocol::utils::{ConnectionProtocol, PacketError, RawPacket};
 use steel_registry::packets::play;
@@ -98,6 +98,7 @@ enum ScheduledPlayPacketKind {
     ChatCommandSigned(SChatCommandSigned),
     CommandSuggestion(SCommandSuggestion),
     ContainerButtonClick(SContainerButtonClick),
+    PlaceRecipe(SPlaceRecipe),
     ContainerClick(SContainerClick),
     ContainerClose(SContainerClose),
     ContainerSlotStateChanged(SContainerSlotStateChanged),
@@ -214,6 +215,7 @@ impl ScheduledPlayPacket {
             | ScheduledPlayPacketKind::ChatAck(_)
             | ScheduledPlayPacketKind::MovePlayer(_)
             | ScheduledPlayPacketKind::MoveVehicle(_)
+            | ScheduledPlayPacketKind::PlaceRecipe(_)
             | ScheduledPlayPacketKind::ContainerClick(_)
             | ScheduledPlayPacketKind::ContainerClose(_)
             | ScheduledPlayPacketKind::SetCarriedItem(_)
@@ -305,6 +307,7 @@ impl ScheduledPlayPacket {
             ScheduledPlayPacketKind::ContainerButtonClick(packet) => {
                 player.handle_container_button_click(packet);
             }
+            ScheduledPlayPacketKind::PlaceRecipe(packet) => player.handle_place_recipe(packet),
             ScheduledPlayPacketKind::SetBeacon(packet) => {
                 player.handle_set_beacon_packet(packet);
             }
@@ -794,6 +797,9 @@ impl JavaConnection {
                     SContainerButtonClick::read_packet(data)?,
                 ))
             }
+            play::S_PLACE_RECIPE => scheduled(ScheduledPlayPacketKind::PlaceRecipe(
+                SPlaceRecipe::read_packet(data)?,
+            )),
             play::S_CONTAINER_CLICK => scheduled(ScheduledPlayPacketKind::ContainerClick(
                 SContainerClick::read_packet(data)?,
             )),

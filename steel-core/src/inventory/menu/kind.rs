@@ -10,6 +10,7 @@ use steel_utils::{BlockPos, ErasedType};
 use crate::inventory::click::{Click, ClickOutcome, QuickCraft};
 use crate::inventory::container::DEFAULT_DISTANCE_BUFFER;
 use crate::inventory::menu::behavior::MenuBehavior;
+use crate::inventory::place_recipe::RecipeGrid;
 use crate::world::World;
 use crate::{
     inventory::lock::{ContainerId, ContainerLockGuard},
@@ -30,6 +31,12 @@ pub trait MenuKind: ErasedType + Send + Sync {
     fn opened_containers(&self) -> SmallVec<[ContainerId; 2]> {
         SmallVec::new()
     }
+
+    /// The slots recipe-book clicks fill, or `None` for menus without a book.
+    fn recipe_grid(&self) -> Option<RecipeGrid> {
+        None
+    }
+
     /// Recompute recipe-driven slots after a click touched a real slot.
     fn slots_changed(
         &mut self,

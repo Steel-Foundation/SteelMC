@@ -11,9 +11,11 @@
 use std::sync::Arc;
 
 use steel_registry::item_stack::ItemStack;
+use steel_registry::recipe::vanilla_recipe_types;
 use steel_utils::locks::{IntoShared, Shared};
 
 use crate::inventory::container::{CraftingContainer, ResultContainer};
+use crate::inventory::place_recipe::RecipeGrid;
 use crate::inventory::prelude::*;
 use crate::inventory::slots::{ArmorSlot, CraftingHandler};
 use crate::player::Player;
@@ -168,6 +170,16 @@ impl InventoryKind {
 }
 
 impl MenuKind for InventoryKind {
+    fn recipe_grid(&self) -> Option<RecipeGrid> {
+        Some(RecipeGrid {
+            station: vanilla_recipe_types::CRAFTING.entry(),
+            width: 2,
+            height: 2,
+            input: self.grid,
+            furnace: None,
+        })
+    }
+
     /// Handles shift-click for a slot, including armor/offhand auto-equip.
     ///
     /// Always returns `Some`: the item originally in the slot, or empty if

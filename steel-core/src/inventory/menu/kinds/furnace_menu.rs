@@ -9,6 +9,7 @@ use steel_utils::{DowncastType, DowncastTypeKey, locks::Shared};
 
 use crate::block_entity::entities::{FurnaceContainer, FurnaceKind};
 use crate::inventory::menu::builder::SectionKind;
+use crate::inventory::place_recipe::{FurnaceSlots, RecipeGrid};
 use crate::inventory::prelude::*;
 use crate::inventory::slots::{FurnaceFuelSlot, FurnaceResultSlot};
 use crate::player::player_inventory::PlayerInventory;
@@ -101,6 +102,19 @@ impl FurnaceMenuKind {
 }
 
 impl MenuKind for FurnaceMenuKind {
+    fn recipe_grid(&self) -> Option<RecipeGrid> {
+        Some(RecipeGrid {
+            station: self.kind.recipe_type().entry(),
+            width: 1,
+            height: 1,
+            input: self.input,
+            furnace: Some(FurnaceSlots {
+                fuel: self.fuel,
+                result: self.result,
+            }),
+        })
+    }
+
     fn still_valid(&self, _behavior: &MenuBehavior, player: &Player) -> bool {
         self.container.still_valid(player)
     }

@@ -6,9 +6,10 @@ use text_components::TextComponent;
 use steel_math::trig;
 use steel_protocol::packets::game::SSeenAdvancement::Opened;
 use steel_protocol::packets::game::{
-    CContainerClose, COpenScreen, CSetPlayerInventory, ClickType, SContainerButtonClick,
-    SContainerClick, SContainerClose, SContainerSlotStateChanged, SRenameItem, SSeenAdvancement,
-    SSetBeacon, SSetCarriedItem, SSetCreativeModeSlot, SoundSource,
+    CContainerClose, COpenScreen, CPlaceGhostRecipe, CSetPlayerInventory, ClickType,
+    SContainerButtonClick, SContainerClick, SContainerClose, SContainerSlotStateChanged,
+    SPlaceRecipe, SRenameItem, SSeenAdvancement, SSetBeacon, SSetCarriedItem, SSetCreativeModeSlot,
+    SoundSource,
 };
 use steel_registry::data_components::vanilla_components::SwingAnimation;
 use steel_registry::item_stack::ItemStack;
@@ -37,6 +38,7 @@ use crate::inventory::container::{Container, CraftingContainer, clear_or_count_m
 use crate::inventory::lock::{ContainerId, ContainerLockGuard};
 use crate::inventory::menu::Menu;
 use crate::inventory::menu::kinds::{INVENTORY_MENU_CONTAINER_ID, InventoryKind};
+use crate::inventory::place_recipe::PlaceOutcome;
 use crate::inventory::slots::CraftingHandler;
 use crate::player::Player;
 use crate::player::connection::NetworkConnection as _;
@@ -261,6 +263,53 @@ impl Player {
                 log::debug!("container button click without an open menu");
             }
             Err(OpenMenuUnavailable::Unavailable) => {}
+        }
+    }
+
+    /// Handles a recipe-book click in the open menu or the player's inventory.
+    pub fn handle_place_recipe(&self, packet: SPlaceRecipe) {
+        self.reset_last_action_time();
+        match self.take_open_menu_for_callback(Some(packet.container_id)) {
+            Ok(mut menu) => {
+                self.process_place_recipe(&mut menu, &packet);
+                self.finish_open_menu_callback(menu);
+            }
+            Err(OpenMenuUnavailable::Closed) => {
+                let mut menu = self.inventory_menu.lock();
+                if i32::from(menu.container_id()) == packet.container_id {
+                    self.process_place_recipe(&mut menu, &packet);
+                }
+            }
+            Err(OpenMenuUnavailable::Unavailable) => {}
+        }
+    }
+
+    fn process_place_recipe(&self, menu: &mut Menu, packet: &SPlaceRecipe) {
+        if self.game_mode() == GameType::Spectator {
+            return;
+        }
+        if !menu.still_valid(self) {
+            log::debug!(
+                "Player {} interacted with invalid menu {}",
+                self.gameprofile.name(),
+                packet.container_id
+            );
+            return;
+        }
+        let Some(entry) = usize::try_from(packet.recipe)
+            .ok()
+            .and_then(|id| REGISTRY.recipe_displays.by_id(id))
+        else {
+            return;
+        };
+
+        let outcome = menu.place_recipe(entry.parent, packet.use_max_items, self);
+        menu.behavior_mut().broadcast_changes(&self.connection);
+        if outcome == PlaceOutcome::Ghost {
+            self.send_packet(CPlaceGhostRecipe {
+                container_id: packet.container_id,
+                recipe_display: &entry.display,
+            });
         }
     }
 

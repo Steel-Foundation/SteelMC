@@ -5,7 +5,7 @@ use rustc_hash::FxHashMap;
 use steel_utils::codec::VarInt;
 use steel_utils::serial::WriteTo;
 
-use super::{Ingredient, RecipeBookCategoryRef, RecipeDisplay, RecipeRegistry};
+use super::{Ingredient, RecipeBookCategoryRef, RecipeDisplay, RecipeRegistry, UntypedRecipeRef};
 use crate::items::{Item, ItemRegistry};
 use crate::{RegistryEntry as _, RegistryHolderSet};
 
@@ -16,6 +16,8 @@ pub struct RecipeDisplayEntry {
     pub group: Option<usize>,
     pub category: RecipeBookCategoryRef,
     pub crafting_requirements: Option<Vec<RegistryHolderSet<Item>>>,
+    /// The recipe this display belongs to. Not sent to clients.
+    pub parent: UntypedRecipeRef,
 }
 
 impl WriteTo for RecipeDisplayEntry {
@@ -77,6 +79,7 @@ impl RecipeDisplaySet {
                     category,
                     crafting_requirements: (!properties.special)
                         .then(|| ingredients.iter().map(Ingredient::to_holder_set).collect()),
+                    parent: recipe,
                 });
             }
         }
@@ -86,6 +89,12 @@ impl RecipeDisplaySet {
     #[must_use]
     pub fn entries(&self) -> &[RecipeDisplayEntry] {
         &self.entries
+    }
+
+    /// Returns the entry clients know by this display id.
+    #[must_use]
+    pub fn by_id(&self, id: usize) -> Option<&RecipeDisplayEntry> {
+        self.entries.get(id)
     }
 }
 
