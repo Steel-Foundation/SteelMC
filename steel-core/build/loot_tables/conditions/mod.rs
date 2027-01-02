@@ -69,15 +69,29 @@ pub enum Condition {
 
 #[derive(Deserialize)]
 pub enum EntityTarget {
-    // TODO: Add target_entity and use vanilla's attacking_player input name.
+    #[serde(rename = "target_entity")]
+    Target,
     #[serde(rename = "this")]
     This,
     #[serde(rename = "attacker")]
     Attacker,
     #[serde(rename = "direct_attacker")]
     DirectAttacker,
-    #[serde(rename = "last_damage_player")]
+    #[serde(rename = "attacking_player", alias = "last_damage_player")]
     LastDamagePlayer,
     #[serde(rename = "interacting_entity")]
     InteractingEntity,
+}
+
+impl EntityTarget {
+    pub fn compile(&self) -> TokenStream {
+        match self {
+            Self::This => quote! { LootContextEntity::This },
+            Self::Attacker => quote! { LootContextEntity::Killer },
+            Self::DirectAttacker => quote! { LootContextEntity::DirectKiller },
+            Self::LastDamagePlayer => quote! { LootContextEntity::KillerPlayer },
+            Self::Target => quote! { LootContextEntity::Target },
+            Self::InteractingEntity => quote! { LootContextEntity::Interacting },
+        }
+    }
 }

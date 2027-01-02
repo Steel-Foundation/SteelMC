@@ -24,7 +24,7 @@ use std::sync::atomic::AtomicI32;
 use std::{
     collections::BTreeSet,
     io, mem,
-    sync::{Arc, mpsc},
+    sync::{Arc, Weak, mpsc},
     time::{Duration, Instant},
 };
 
@@ -268,7 +268,7 @@ pub async fn test_server_with_worlds_and_config(
 
     let jobs = Arc::new(ServerJobQueue::new());
     maps.bind_jobs(&worlds, &jobs);
-    Ok(Arc::new(Server {
+    let server = Arc::new(Server {
         damage_history,
         config,
         permissions: permission_groups,
@@ -307,7 +307,9 @@ pub async fn test_server_with_worlds_and_config(
         access_control: AccessControl::transient(),
         save_lock: Arc::new(AsyncMutex::new(false)),
         build_commit: "test",
-    }))
+    });
+    server.bind_worlds();
+    Ok(server)
 }
 
 fn apply_default_spawn(player: &Arc<Player>, world: &Arc<World>, spawn: PreparedSpawn) {
@@ -614,6 +616,13 @@ impl Drop for GameTickTaskGuard {
 }
 
 impl Server {
+    fn bind_worlds(self: &Arc<Self>) {
+        let server = Arc::downgrade(self);
+        for world in self.worlds.values() {
+            *world.server.write() = Weak::clone(&server);
+        }
+    }
+
     /// Returns the current server tick number.
     pub fn current_tick(&self) -> u64 {
         self.tick_rate_manager.read().tick_count

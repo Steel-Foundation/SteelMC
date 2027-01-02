@@ -1,6 +1,6 @@
 //! Transpiles extracted vanilla loot tables into Rust control flow.
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     path::{Path, PathBuf},
@@ -19,17 +19,22 @@ mod entries;
 mod location_test_tables;
 mod metadata;
 mod model;
+mod modifier_test_tables;
 mod modifiers;
 mod name_test_tables;
+mod nbt;
 mod number_registries;
 mod numbers;
 mod predicates;
+mod tagged;
 mod test_tables;
 
 /// Build-time compiler state. No JSON or executable AST is shipped to the server.
 #[derive(Default)]
 struct Compiler {
     definitions: TokenStream,
+    cached_values: BTreeMap<(String, String), Ident>,
+    cached_definitions: TokenStream,
     next_id: usize,
     reference_stack: BTreeSet<PathBuf>,
 }
@@ -39,6 +44,22 @@ impl Compiler {
         self.definitions.extend(quote! {
             fn #name(ctx: &mut LootContext<'_>, output: &mut LootOutput<'_>) -> OperationResult<()> { #body }
         });
+    }
+
+    fn cache_modifier_value(&mut self, ty: TokenStream, expression: TokenStream) -> TokenStream {
+        let key = (ty.to_string(), expression.to_string());
+        if let Some(name) = self.cached_values.get(&key) {
+            return quote! { super::#name };
+        }
+
+        let id = self.cached_values.len();
+        let name = format_ident!("CACHED_MODIFIER_VALUE_{id}");
+        self.cached_definitions.extend(quote! {
+            static #name: std::sync::LazyLock<#ty> = std::sync::LazyLock::new(|| #expression);
+        });
+        let reference = quote! { super::#name };
+        self.cached_values.insert(key, name);
+        reference
     }
 
     fn decorated_output(&mut self, modifier: Option<&Modifier>, body: TokenStream) -> TokenStream {
@@ -62,12 +83,7 @@ impl Compiler {
         key: &str,
         compile: impl FnOnce(&mut Self, &T) -> R,
     ) -> R {
-        let path = key
-            .strip_prefix("minecraft:")
-            .unwrap_or_else(|| panic!("Non-vanilla {directory} reference {key}"));
-        let path = Path::new(DATAPACK_ROOT)
-            .join(directory)
-            .join(format!("{path}.json"));
+        let path = Self::reference_path(directory, key);
         assert!(
             self.reference_stack.insert(path.clone()),
             "Recursive reference {}",
@@ -77,6 +93,15 @@ impl Compiler {
         let result = compile(self, &input);
         self.reference_stack.remove(&path);
         result
+    }
+
+    fn reference_path(directory: &str, key: &str) -> PathBuf {
+        let path = key
+            .strip_prefix("minecraft:")
+            .unwrap_or_else(|| panic!("Non-vanilla {directory} reference {key}"));
+        Path::new(DATAPACK_ROOT)
+            .join(directory)
+            .join(format!("{path}.json"))
     }
 
     fn name(&mut self, prefix: &str) -> Ident {
@@ -149,6 +174,7 @@ pub(crate) fn build() -> TokenStream {
     let metadata = metadata::build(&inputs);
     let number_registries = number_registries::build(&mut compiler);
     let definitions = compiler.definitions;
+    let cached_definitions = compiler.cached_definitions;
     let test_tables = test_tables::build();
     quote! {
         use steel_registry::{REGISTRY, RegistryExt, TaggedRegistryExt, item_stack::ItemStack, vanilla_items};
@@ -157,6 +183,7 @@ pub(crate) fn build() -> TokenStream {
         /// Built-in loot-table identities and categorized access.
         pub mod vanilla_loot_tables { #metadata }
         #number_registries
+        #cached_definitions
         mod tables {
             use super::{LootContext, ItemStack, vanilla_items, RegistryExt, BlockStateExt, REGISTRY, TaggedRegistryExt, LootContextEntity, vanilla_loot_tables, LootTableBehaviorRegistry};
             use crate::loot::{LootCandidate, LootOutput, OperationResult, with_modifier};

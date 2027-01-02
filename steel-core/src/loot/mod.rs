@@ -7,12 +7,30 @@
 mod behavior_registry;
 mod block_data;
 mod container;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "The target's built-in tables do not use container content modifiers"
+    )
+)]
+mod contents;
 mod context;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "The target's built-in tables do not use custom data modifiers"
+    )
+)]
+mod custom_data;
 mod dynamic_drops;
 mod enchanting;
 mod entries;
 #[cfg(test)]
 mod location_tests;
+#[cfg(test)]
+mod modifier_tests;
 mod modifiers;
 #[cfg(test)]
 pub(crate) mod name_tests;
@@ -23,6 +41,14 @@ pub(crate) mod random_sequences;
 mod random_stream;
 mod table;
 mod table_registry;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "The target's built-in tables do not resolve loot text against entities"
+    )
+)]
+mod text;
 mod visitation;
 mod world_random;
 
@@ -46,6 +72,18 @@ pub enum OperationError {
     /// World or registry data that the table refers to is missing.
     #[error("loot world-data operation failed: {0}")]
     WorldData(String),
+    /// Generated items could not be stored in a destination component.
+    #[error("invalid loot container contents: {0}")]
+    InvalidContents(String),
+    /// Generated custom data could not be represented as valid NBT.
+    #[error("invalid loot custom data")]
+    InvalidCustomData,
+    /// A compiled component patch could not be decoded by the active registry.
+    #[error("invalid loot component patch")]
+    InvalidComponentPatch,
+    /// A compiled text component could not be decoded.
+    #[error("invalid loot text component: {0}")]
+    InvalidText(String),
     /// The required world stream is unavailable or is already being evaluated.
     #[error("loot random source unavailable: {0}")]
     RandomUnavailable(&'static str),

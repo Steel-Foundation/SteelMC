@@ -13,6 +13,7 @@ use steel_utils::{
 };
 
 use super::{vanilla::fixtures, *};
+use crate::bootstrap::init_globals;
 use crate::inventory::container::{Container, SimpleContainer};
 
 mod enchanting;
@@ -42,6 +43,219 @@ fn generate_with_rng(table: &LootTable, seed: u64) -> (Vec<ItemStack>, RandomSou
         .get_random_items(&mut ctx)
         .expect("table should generate");
     (items, rng)
+}
+
+#[test]
+fn simple_modifiers_preserve_component_patches_and_seeded_choices() {
+    use steel_registry::{
+        DyeColor,
+        data_components::vanilla_components::{
+            CONTAINER_LOOT, DYED_COLOR, DyedItemColor, POTION_CONTENTS, TOOLTIP_DISPLAY,
+        },
+        vanilla_potions,
+    };
+
+    let (items, mut rng) = generate_with_rng(&fixtures::SIMPLE_COMPONENT_MODIFIERS, 42);
+    assert!(items[0].is(&vanilla_items::BARREL));
+    let loot = items[0]
+        .get(CONTAINER_LOOT)
+        .expect("container loot survives transmutation");
+    assert_eq!(
+        loot.loot_table(),
+        &vanilla_loot_tables::CHESTS_SPAWN_BONUS_CHEST.key
+    );
+    assert_eq!(loot.seed(), 42);
+    assert!(
+        !items[0]
+            .get(TOOLTIP_DISPLAY)
+            .expect("tooltip display")
+            .shows(CONTAINER_LOOT)
+    );
+    let mut expected = random(42);
+    let potion = [&vanilla_potions::SWIFTNESS, &vanilla_potions::STRENGTH]
+        [expected.next_i32_bounded(2) as usize];
+    let contents = items[1].get(POTION_CONTENTS).expect("random potion");
+    assert_eq!(
+        contents.potion().expect("base potion").value().key,
+        potion.key
+    );
+    let dyes = [0, 1].map(|_| {
+        DyeColor::VALUES[expected.next_i32_bounded(DyeColor::VALUES.len() as i32) as usize]
+    });
+    assert_eq!(items[2].count(), 1);
+    assert_eq!(
+        items[2].get(DYED_COLOR),
+        Some(&DyedItemColor::apply_dyes(None, &dyes))
+    );
+    assert_eq!(rng.next_i64(), expected.next_i64());
+}
+
+#[test]
+fn list_modifiers_update_components_and_preserve_unmodified_values() {
+    use text_components::TextComponent;
+
+    use steel_registry::{
+        DyeColor,
+        data_components::vanilla_components::{
+            BANNER_PATTERNS, BannerPatternLayer, CUSTOM_MODEL_DATA, FIREWORK_EXPLOSION, FIREWORKS,
+            FireworkExplosionShape, LORE, WRITABLE_BOOK_CONTENT, WRITTEN_BOOK_CONTENT,
+        },
+    };
+
+    let (items, mut rng) = generate_with_rng(&fixtures::LIST_COMPONENT_MODIFIERS, 42);
+    let lore = items[0].get(LORE).expect("lore");
+    assert_eq!(
+        lore.lines(),
+        &["initial", "new", "last", "appended"].map(TextComponent::const_plain)
+    );
+    let writable = items[1].get(WRITABLE_BOOK_CONTENT).expect("writable book");
+    assert_eq!(writable.pages()[0].raw(), "raw");
+    assert_eq!(
+        writable.pages()[0].filtered().map(String::as_str),
+        Some("filtered")
+    );
+    assert_eq!(writable.pages()[1].raw(), "next");
+    let written = items[2].get(WRITTEN_BOOK_CONTENT).expect("written book");
+    assert_eq!(written.title().raw(), "Loot");
+    assert_eq!(written.author(), "Steel");
+    assert_eq!(written.generation(), 1);
+    assert_eq!(
+        written.pages()[0].raw(),
+        &TextComponent::const_plain("first")
+    );
+    assert!(!written.resolved());
+    let explosion = items[3]
+        .get(FIREWORK_EXPLOSION)
+        .expect("firework explosion");
+    assert_eq!(explosion.shape(), FireworkExplosionShape::Star);
+    assert_eq!(explosion.colors(), &[0xff_00_00]);
+    assert!(explosion.has_twinkle());
+    let fireworks = items[4].get(FIREWORKS).expect("fireworks");
+    assert_eq!(fireworks.flight_duration(), 3);
+    assert_eq!(fireworks.explosions().len(), 2);
+    assert_eq!(
+        fireworks.explosions()[0].shape(),
+        FireworkExplosionShape::Star
+    );
+    assert_eq!(
+        fireworks.explosions()[1].shape(),
+        FireworkExplosionShape::Burst
+    );
+    assert!(fireworks.explosions()[1].has_trail());
+    let patterns = items[5].get(BANNER_PATTERNS).expect("banner patterns");
+    assert_eq!(
+        patterns
+            .layers()
+            .iter()
+            .map(BannerPatternLayer::color)
+            .collect::<Vec<_>>(),
+        [DyeColor::Red, DyeColor::Blue]
+    );
+    let data = items[6].get(CUSTOM_MODEL_DATA).expect("custom model data");
+    assert_eq!(data.floats(), &[1.0, 3.0, 2.0]);
+    assert_eq!(data.flags(), &[false]);
+    assert_eq!(data.strings(), &["variant"]);
+    assert_eq!(data.colors(), &[0xffff_0000_u32 as i32]);
+    assert_eq!(rng.next_i64(), random(42).next_i64());
+}
+
+#[test]
+fn set_attributes_replaces_matching_modifiers_and_draws_slots_in_order() {
+    use steel_registry::{equipment::EquipmentSlotGroup, vanilla_attributes};
+
+    let (items, mut rng) = generate_with_rng(&fixtures::ATTRIBUTE_MODIFIERS, 42);
+    let modifiers = &items[0]
+        .get_attribute_modifiers()
+        .expect("attribute modifiers")
+        .modifiers;
+    assert_eq!(modifiers.len(), 2);
+    assert_eq!(modifiers[0].attribute.key, vanilla_attributes::ARMOR.key);
+    assert_eq!(modifiers[0].slot, EquipmentSlotGroup::Armor);
+    assert_eq!(
+        modifiers[1].attribute.key,
+        vanilla_attributes::ATTACK_DAMAGE.key
+    );
+    assert_eq!(modifiers[1].slot, EquipmentSlotGroup::MainHand);
+    assert_eq!(modifiers[1].amount, 3.0);
+    let mut expected = random(42);
+    expected.next_i32_bounded(2);
+    expected.next_i32_bounded(1);
+    expected.next_i32_bounded(1);
+    assert_eq!(rng.next_i64(), expected.next_i64());
+}
+
+#[test]
+fn copy_tool_components_respects_inclusion_and_exclusion() {
+    use text_components::TextComponent;
+
+    use steel_registry::data_components::vanilla_components::{CUSTOM_NAME, DAMAGE};
+
+    let tables = tables();
+    let mut tool = ItemStack::new(&vanilla_items::DIAMOND_PICKAXE);
+    tool.set(CUSTOM_NAME, TextComponent::const_plain("Tool name"));
+    tool.set(DAMAGE, 12);
+    let mut rng = random(0);
+    let mut context = LootContext::new(&mut rng).with_tool(&tool);
+    context.tables = Some(&tables);
+    let items = fixtures::COPY_TOOL_COMPONENTS
+        .get_random_items(&mut context)
+        .expect("tool components");
+    assert_eq!(items[0].get(CUSTOM_NAME), tool.get(CUSTOM_NAME));
+    assert!(!items[0].has(DAMAGE));
+}
+
+#[test]
+fn name_and_head_modifiers_use_live_entity_data() {
+    use std::sync::Arc;
+
+    use text_components::TextComponent;
+
+    use steel_registry::{
+        data_components::vanilla_components::{CUSTOM_NAME, PROFILE, ResolvableProfile},
+        vanilla_blocks,
+    };
+    use steel_utils::{BlockPos, ChunkPos, types::UpdateFlags};
+
+    use crate::{
+        entity::{Entity, entity_loot_ref},
+        test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk},
+    };
+
+    init_globals();
+    let fixture = fresh_test_world("loot_name_and_head");
+    let world = &fixture.world;
+    let _holder = insert_ready_full_chunk(world, ChunkPos::new(0, 0));
+    let player = TestPlayerBuilder::new(Arc::clone(world), "LootTester", 1).build();
+    let name = TextComponent::const_plain("Player name");
+    let expected_profile = ResolvableProfile::from(player.gameprofile.clone());
+    let pos = BlockPos::new(8, 70, 8);
+    assert!(world.set_block(
+        pos,
+        vanilla_blocks::BARREL.default_state(),
+        UpdateFlags::UPDATE_NONE
+    ));
+    let block_entity = world.get_block_entity(pos).expect("barrel block entity");
+    let barrel_name = TextComponent::const_plain("Barrel name");
+    let mut barrel = ItemStack::new(&vanilla_items::BARREL);
+    barrel.set(CUSTOM_NAME, barrel_name.clone());
+    block_entity.apply_components_from_item_stack(&barrel);
+    let tables = tables();
+    for expected_name in [None, Some(&name)] {
+        player.set_custom_name(expected_name.cloned());
+        let entity = entity_loot_ref(player.as_ref(), None);
+        let mut rng = random(0);
+        let mut context = LootContext::new(&mut rng)
+            .with_this_entity(entity)
+            .with_block_entity(block_entity.as_ref());
+        context.tables = Some(&tables);
+        let items = fixtures::ENTITY_NAME_AND_HEAD
+            .get_random_items(&mut context)
+            .expect("name and head loot");
+        assert_eq!(items[0].get(CUSTOM_NAME), expected_name);
+        assert_eq!(items[1].get(PROFILE), Some(&expected_profile));
+        assert!(!items[2].has(PROFILE));
+        assert_eq!(items[3].get(CUSTOM_NAME), Some(&barrel_name));
+    }
 }
 
 #[test]
@@ -157,10 +371,66 @@ fn unsupported_operations_are_errors_only_when_executed() {
         .get_random_items(&mut ctx)
         .expect_err("unsupported function");
     assert!(
-        matches!(error, OperationError::Unsupported { table: Some(key), operation: "minecraft:set_components" } if key == fixtures::UNSUPPORTED_AFTER_OUTPUT.key)
+        matches!(error, OperationError::Unsupported { table: Some(key), operation: "minecraft:copy_components" } if key == fixtures::UNSUPPORTED_AFTER_OUTPUT.key)
     );
     assert!(ctx.visited.current().is_none());
     assert_eq!(generate(&fixtures::CONDITIONAL_UNSUPPORTED, 12345).len(), 1);
+}
+
+#[test]
+fn stew_modifiers_select_one_effect_and_only_consume_the_selected_duration_rng() {
+    use steel_registry::{
+        data_components::vanilla_components::SUSPICIOUS_STEW_EFFECTS, vanilla_mob_effects,
+    };
+    use steel_utils::TICKS_PER_SECOND;
+
+    init_globals();
+    for seed in 0..100 {
+        let mut expected = random(seed);
+        let (effect, duration) = if expected.next_i32_bounded(2) == 0 {
+            (
+                vanilla_mob_effects::NIGHT_VISION,
+                expected.next_i32_between(7, 10) * TICKS_PER_SECOND,
+            )
+        } else {
+            (
+                vanilla_mob_effects::SATURATION,
+                expected.next_i32_between(2, 4),
+            )
+        };
+        expected.next_i32_bounded(1);
+        let (items, mut rng) = generate_with_rng(&fixtures::STEW_EFFECTS, seed);
+        let effects = items[0]
+            .get(SUSPICIOUS_STEW_EFFECTS)
+            .expect("stew effects")
+            .effects();
+        assert_eq!(effects.len(), 2);
+        assert_eq!(effects[0].effect().key, effect.key);
+        assert_eq!(effects[0].duration(), duration);
+        assert_eq!(effects[1].effect().key, vanilla_mob_effects::WEAKNESS.key);
+        assert_eq!(effects[1].duration(), 3 * TICKS_PER_SECOND);
+        assert!(items[1].is(&vanilla_items::STONE));
+        assert!(!items[1].has(SUSPICIOUS_STEW_EFFECTS));
+        assert_eq!(rng.next_i64(), expected.next_i64());
+    }
+}
+
+#[test]
+fn set_components_applies_typed_armor_trim() {
+    use steel_registry::{
+        data_components::vanilla_components::TRIM, vanilla_trim_materials, vanilla_trim_patterns,
+    };
+
+    let items = generate(&fixtures::TRIM_COMPONENT, 0);
+    let trim = items[0].get(TRIM).expect("trim component");
+    assert_eq!(
+        trim.material(),
+        &steel_registry::RegistryHolder::reference(&*vanilla_trim_materials::COPPER)
+    );
+    assert_eq!(
+        trim.pattern(),
+        &steel_registry::RegistryHolder::reference(&vanilla_trim_patterns::BOLT)
+    );
 }
 
 #[test]

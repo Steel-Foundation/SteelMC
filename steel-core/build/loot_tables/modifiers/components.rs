@@ -5,7 +5,8 @@ use serde::Deserialize;
 use crate::loot_tables::{
     Compiler, TokenStream, ident, identifier,
     model::{
-        CompileModifier, Condition, ContextFloatProvider, ContextIntProvider, Holder, HolderSet,
+        CompileModifier, Condition, ContextFloatProvider, ContextIntProvider, EntityTarget, Holder,
+        HolderSet,
     },
     quote,
 };
@@ -94,7 +95,7 @@ impl CompileModifier for SetDamage {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SetEnchantments {
-    // TODO: Default an omitted enchantments map to an empty map, as vanilla does.
+    #[serde(default)]
     pub enchantments: BTreeMap<String, ContextIntProvider>,
     #[serde(default)]
     pub add: bool,
@@ -121,10 +122,17 @@ impl CompileModifier for SetEnchantments {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CopyComponents {
-    pub source: String,
+    source: CopyComponentsSource,
     pub include: Option<Vec<String>>,
     pub exclude: Option<Vec<String>>,
     pub condition: Option<Holder<Condition>>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum CopyComponentsSource {
+    Entity(EntityTarget),
+    Other(String),
 }
 
 impl CompileModifier for CopyComponents {
@@ -135,19 +143,46 @@ impl CompileModifier for CopyComponents {
             exclude,
             ..
         } = self;
-        if source != "block_entity" {
-            return Compiler::unsupported_modifier("minecraft:copy_components");
-        }
-        let include = include.as_ref().map_or_else(
-            || quote! { None },
-            |keys| {
-                let keys = keys.iter().map(|key| identifier(key));
-                quote! { Some(&[#(#keys),*]) }
+        let include = include.as_ref().map_or(quote! { None }, |keys| {
+            let keys = keys.iter().map(|key| identifier(key));
+            quote! { Some(&[#(#keys),*]) }
+        });
+        let exclude = exclude
+            .iter()
+            .flatten()
+            .map(|key| identifier(key))
+            .collect::<Vec<_>>();
+        match source {
+            CopyComponentsSource::Entity(target) => {
+                let target = target.compile();
+                quote! {
+                    crate::loot::modifiers::copy_entity_components(ctx, item, #target, #include, &[#(#exclude),*]);
+                }
+            }
+            CopyComponentsSource::Other(source) if source == "block_entity" => quote! {
+                crate::loot::block_data::copy_components(ctx, item, #include, &[#(#exclude),*]);
             },
-        );
-        let exclude = exclude.iter().flatten().map(|key| identifier(key));
-        quote! {
-            crate::loot::block_data::copy_components(ctx, item, #include, &[#(#exclude),*]);
+            CopyComponentsSource::Other(source) if source == "tool" => quote! {
+                if let Some(tool) = ctx.tool {
+                    let include: Option<&[steel_utils::Identifier]> = #include;
+                    let exclude: &[steel_utils::Identifier] = &[#(#exclude),*];
+                    let mut components = steel_registry::data_components::DataComponentMap::new();
+                    for index in 0..REGISTRY.data_components.len() {
+                        if let Some(entry) = REGISTRY.data_components.by_id(index)
+                            && !exclude.contains(&entry.key)
+                            && include.is_none_or(|include| include.contains(&entry.key))
+                            && let Some(data) = tool.get_effective_value_raw(&entry.key)
+                            && !components.set_raw(entry.key.clone(), data.clone())
+                        {
+                            return ctx.unsupported("invalid tool component in copy_components");
+                        }
+                    }
+                    item.apply_components(components, |_| true);
+                }
+            },
+            CopyComponentsSource::Other(_) => {
+                Compiler::unsupported_modifier("minecraft:copy_components")
+            }
         }
     }
 }

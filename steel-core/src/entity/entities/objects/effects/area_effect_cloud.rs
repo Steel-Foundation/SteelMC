@@ -9,6 +9,7 @@ use simdnbt::{FromNbtTag as _, ToNbtTag as _};
 use steel_macros::entity_behavior;
 use steel_registry::MobEffectInstance as RegistryMobEffectInstance;
 use steel_registry::blocks::behavior::PushReaction;
+use steel_registry::data_components::DataComponentMap;
 use steel_registry::data_components::{PotionContents, vanilla_components};
 use steel_registry::entity_type::{EntityDimensions, EntityTypeRef};
 use steel_registry::particle_type::{ColorParticleOption, ParticleData};
@@ -111,6 +112,7 @@ impl EntityTable for AreaEffectCloudEntity {
         },
         restore_owner_reference: Self::entity_restore_owner_reference,
         apply_implicit_item_components: Self::entity_apply_implicit_item_components,
+        collect_implicit_item_components: Self::entity_collect_implicit_item_components,
         ..EntityProps::new()
     };
 }
@@ -129,6 +131,18 @@ impl AreaEffectCloudEntity {
         if let Some(reference) = &self.state.lock().owner {
             reference.cache_entity(owner);
         }
+    }
+
+    fn entity_collect_implicit_item_components(&self, components: &mut DataComponentMap) {
+        let state = self.state.lock();
+        components.set(
+            vanilla_components::POTION_CONTENTS,
+            Some(state.potion_contents.clone()),
+        );
+        components.set(
+            vanilla_components::POTION_DURATION_SCALE,
+            Some(state.potion_duration_scale),
+        );
     }
 
     fn entity_apply_implicit_item_components(&self, item_stack: &ItemStack) {

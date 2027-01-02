@@ -2,6 +2,7 @@ use steel_registry::{RegistryEntry, RegistryExt, item_stack::ItemStack};
 use steel_utils::Identifier;
 
 use super::behavior_registry::VANILLA_TABLES;
+use super::output::StackSplitter;
 use super::{GeneratedLoot, LOOT_TABLES, LootContext, LootOutput, OperationError, OperationResult};
 
 /// A registered loot table's identity and execution metadata.
@@ -56,21 +57,12 @@ impl LootTable {
     ) -> OperationResult<Vec<ItemStack>> {
         // TODO: Filter items against the world's enabled feature flags before
         // stack splitting, as vanilla's createStackSplitter does.
-        let mut items = Vec::new();
-        self.emit_raw(context, &mut |_, mut item| {
-            // Vanilla forwards sub-maximal stacks, including empty ones. Fill
-            // removes empties after collecting and shuffling available slots.
-            let max = item.max_stack_size();
-            if item.count() < max {
-                items.push(item);
-            } else {
-                while item.count() > 0 {
-                    items.push(item.split(max));
-                }
-            }
+        let mut output = StackSplitter::default();
+        self.emit_raw(context, &mut |_, item| {
+            output.push(item);
             Ok(())
         })?;
-        Ok(items)
+        Ok(output.items)
     }
 
     /// Generates all loot before acquiring a destination container's lock.

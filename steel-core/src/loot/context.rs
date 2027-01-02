@@ -1,15 +1,19 @@
 use glam::DVec3;
+use simdnbt::owned::NbtCompound;
+use text_components::TextComponent;
 
 use steel_registry::{
-    DyeColor, REGISTRY, RegistryExt, entity_variant::MooshroomVariant, equipment::EquipmentSlot,
-    item_stack::ItemStack,
+    DyeColor, GameProfile, REGISTRY, RegistryExt, data_components::DataComponentMap,
+    entity_variant::MooshroomVariant, equipment::EquipmentSlot, item_stack::ItemStack,
 };
 use steel_utils::{BlockStateId, Identifier, random::Random};
 
 use super::visitation::LootVisitation;
 use super::{DynamicDrops, LootTableBehaviorRegistry, OperationError, OperationResult};
 use crate::entity::EntityCast;
+use crate::entity::EntityPersistence;
 use crate::entity::Living;
+use crate::player::Player;
 use crate::{block_entity::BlockEntity, entity::Entity, world::World};
 
 /// Entity target for loot context lookups.
@@ -23,6 +27,8 @@ pub enum LootContextEntity {
     DirectKiller,
     /// The player who dealt the final damage.
     KillerPlayer,
+    /// The target of the action that supplied this loot context.
+    Target,
     /// The entity interacting with a block/entity.
     Interacting,
 }
@@ -66,6 +72,8 @@ pub struct LootContext<'a> {
     pub direct_killer_entity: Option<EntityRef<'a>>,
     /// The player who dealt the final damage (may be different from killer).
     pub last_damage_player: Option<EntityRef<'a>>,
+    /// Target supplied by an interaction or effect context.
+    pub target_entity: Option<EntityRef<'a>>,
     /// Damage source information for entity deaths.
     pub damage_source: Option<DamageSourceInfo<'a>>,
     /// Block entity reference for container/block loot.
@@ -98,7 +106,7 @@ pub struct EntityRef<'a> {
     /// Equipment slots for equipment predicates. `None` for non-living entities.
     pub equipment: Option<EntityEquipmentRef<'a>>,
     /// Entity name (for `copy_name` function).
-    pub custom_name: Option<&'a str>,
+    pub custom_name: Option<&'a TextComponent>,
     /// Vanilla `minecraft:components.sheep/color` entity data component.
     pub sheep_color: Option<DyeColor>,
     /// Vanilla `minecraft:type_specific/sheep.sheared`. `None` when the entity is
@@ -110,6 +118,33 @@ pub struct EntityRef<'a> {
     pub chicken_variant: Option<&'a Identifier>,
     /// Vanilla `minecraft:mooshroom/variant` entity data component.
     pub mooshroom_variant: Option<MooshroomVariant>,
+}
+
+impl<'a> EntityRef<'a> {
+    /// The custom name captured for this loot event or supplied by the live entity.
+    #[must_use]
+    pub fn custom_name(self) -> Option<TextComponent> {
+        self.custom_name
+            .cloned()
+            .or_else(|| self.entity.and_then(Entity::custom_name))
+    }
+
+    /// The profile of a player in this loot context.
+    #[must_use]
+    pub fn player_profile(self) -> Option<&'a GameProfile> {
+        self.entity
+            .and_then(EntityCast::cast::<Player>)
+            .map(|player| &player.gameprofile)
+    }
+
+    /// Serializes the same entity data used by predicates and command data access.
+    pub(super) fn nbt_for_data_compare(self) -> Option<NbtCompound> {
+        self.entity.map(EntityPersistence::nbt_for_data_compare)
+    }
+
+    pub(super) fn item_components(self) -> Option<DataComponentMap> {
+        self.entity.map(EntityPersistence::collect_item_components)
+    }
 }
 
 /// Entity flags for predicate checking.
@@ -197,6 +232,7 @@ impl<'a> LootContext<'a> {
             killer_entity: None,
             direct_killer_entity: None,
             last_damage_player: None,
+            target_entity: None,
             damage_source: None,
             block_entity: None,
             interacting_entity: None,
@@ -345,6 +381,7 @@ impl<'a> LootContext<'a> {
             LootContextEntity::Killer => self.killer_entity,
             LootContextEntity::DirectKiller => self.direct_killer_entity,
             LootContextEntity::KillerPlayer => self.last_damage_player,
+            LootContextEntity::Target => self.target_entity,
             LootContextEntity::Interacting => self.interacting_entity,
         }
     }

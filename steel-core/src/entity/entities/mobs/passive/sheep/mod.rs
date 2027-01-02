@@ -10,6 +10,7 @@ use simdnbt::owned::NbtCompound;
 
 use steel_macros::entity_behavior;
 use steel_protocol::packets::game::SoundSource;
+use steel_registry::data_components::DataComponentMap;
 use steel_registry::data_components::vanilla_components::{DYE, SHEEP_COLOR};
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
@@ -297,6 +298,10 @@ impl SheepEntity {
         ageable::finalize_spawn(self, world, difficulty, reason, group_data)
     }
 
+    fn entity_collect_implicit_item_components(&self, components: &mut DataComponentMap) {
+        components.set(SHEEP_COLOR, Some(self.color()));
+    }
+
     fn entity_apply_implicit_item_components(&self, item_stack: &ItemStack) {
         if let Some(color) = item_stack.get(SHEEP_COLOR) {
             self.set_color(*color);
@@ -379,6 +384,7 @@ impl EntityTable for SheepEntity {
     type Layer = AnimalLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         apply_implicit_item_components: Self::entity_apply_implicit_item_components,
+        collect_implicit_item_components: Self::entity_collect_implicit_item_components,
         play_step_sound: Self::entity_play_step_sound,
         ..animal::entity_props()
     };

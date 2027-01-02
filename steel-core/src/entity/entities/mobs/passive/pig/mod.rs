@@ -7,6 +7,7 @@ use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
 
 use steel_macros::entity_behavior;
+use steel_registry::data_components::DataComponentMap;
 use steel_registry::data_components::vanilla_components::{PIG_SOUND_VARIANT, PIG_VARIANT};
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
@@ -282,6 +283,14 @@ impl PigEntity {
         living_entity::can_use_slot(self, slot)
     }
 
+    fn entity_collect_implicit_item_components(&self, components: &mut DataComponentMap) {
+        components.set(PIG_VARIANT, Some(RegistryReference::new(self.variant())));
+        components.set(
+            PIG_SOUND_VARIANT,
+            Some(RegistryReference::new(self.sound_variant())),
+        );
+    }
+
     fn entity_apply_implicit_item_components(&self, item_stack: &ItemStack) {
         if let Some(variant) = item_stack.get(PIG_VARIANT) {
             self.set_variant(variant.value());
@@ -390,6 +399,7 @@ impl EntityTable for PigEntity {
     type Layer = AnimalLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         apply_implicit_item_components: Self::entity_apply_implicit_item_components,
+        collect_implicit_item_components: Self::entity_collect_implicit_item_components,
         play_step_sound: Self::entity_play_step_sound,
         // `Pig.getControllingPassenger`: a rider holding a carrot on a stick
         // steers, else `super` decides.

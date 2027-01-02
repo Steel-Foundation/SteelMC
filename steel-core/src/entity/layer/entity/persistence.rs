@@ -1,5 +1,6 @@
 //! Saving to NBT, spawn data and dropping items.
 
+use steel_registry::data_components::vanilla_components::CustomData;
 use steel_utils::nbt::NbtValueInput as _;
 
 use super::*;
@@ -12,6 +13,18 @@ use crate::player::Player;
 /// Implemented for every [`Entity`]; entity types change behavior through
 /// [`EntityProps`], never by implementing this trait.
 pub trait EntityPersistence: Entity {
+    /// Returns component values exposed by this entity to Vanilla loot modifiers.
+    fn collect_item_components(&self) -> DataComponentMap {
+        let mut components = DataComponentMap::new();
+        components.set(CUSTOM_NAME, self.custom_name());
+        components.set(
+            CUSTOM_DATA,
+            CustomData::try_from_compound(self.custom_data()),
+        );
+        self.collect_implicit_item_components(&mut components);
+        components
+    }
+
     /// Returns the vanilla-shaped entity NBT used by command predicates.
     ///
     /// Mirrors `NbtPredicate.getEntityTagToCompare`: base and type-specific
@@ -270,6 +283,13 @@ pub trait EntityPersistence: Entity {
 }
 
 impl<T: Entity + ?Sized> EntityPersistence for T {}
+
+/// Base entities expose only the common components collected by `EntityPersistence`.
+pub const fn collect_implicit_item_components<E: Entity + ?Sized>(
+    _entity: &E,
+    _components: &mut DataComponentMap,
+) {
+}
 
 /// `Entity`'s [`EntityProps::apply_implicit_item_components`].
 pub const fn apply_implicit_item_components<E: Entity + ?Sized>(

@@ -179,6 +179,14 @@ impl WrittenBookContent {
     pub const MAX_GENERATION: i32 = 3;
     pub const PAGE_LENGTH: usize = 32_767;
 
+    /// Decodes a page with the same serialized size limit as the persistent book codec.
+    #[must_use]
+    pub fn decode_page(tag: &NbtTag) -> Option<TextComponent> {
+        let component = TextComponent::from_nbt(tag)?;
+        let encoded = serde_json::to_string(&component).ok()?;
+        (encoded.encode_utf16().count() <= Self::PAGE_LENGTH).then_some(component)
+    }
+
     pub fn new(
         title: Filterable<String>,
         author: String,
@@ -410,20 +418,14 @@ fn filterable_component_from_nbt(tag: &NbtTag) -> Option<Filterable<TextComponen
     if let Some(compound) = tag.compound()
         && let Some(raw) = compound.get("raw")
     {
-        let raw = restricted_component_from_nbt(raw)?;
+        let raw = WrittenBookContent::decode_page(raw)?;
         let filtered = match compound.get("filtered") {
-            Some(tag) => Some(restricted_component_from_nbt(tag)?),
+            Some(tag) => Some(WrittenBookContent::decode_page(tag)?),
             None => None,
         };
         return Some(Filterable::new(raw, filtered));
     }
-    restricted_component_from_nbt(tag).map(Filterable::pass_through)
-}
-
-fn restricted_component_from_nbt(tag: &NbtTag) -> Option<TextComponent> {
-    let component = TextComponent::from_nbt(tag)?;
-    let encoded = serde_json::to_string(&component).ok()?;
-    (encoded.encode_utf16().count() <= WrittenBookContent::PAGE_LENGTH).then_some(component)
+    WrittenBookContent::decode_page(tag).map(Filterable::pass_through)
 }
 
 fn write_filterable_string(

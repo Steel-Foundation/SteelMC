@@ -4,6 +4,10 @@ use serde_json::json;
 
 use super::{Compiler, TokenStream, identifier, quote};
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "The fixture list keeps each complete loot table together"
+)]
 fn inputs() -> impl IntoIterator<Item = (&'static str, serde_json::Value)> {
     [
         (
@@ -32,11 +36,11 @@ fn inputs() -> impl IntoIterator<Item = (&'static str, serde_json::Value)> {
         ),
         (
             "UNSUPPORTED_AFTER_OUTPUT",
-            json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond"}]},{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:iron_ingot","modifier":{"type":"minecraft:set_components","components":{}}}]}]}),
+            json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond"}]},{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:iron_ingot","modifier":{"type":"minecraft:copy_components","source":"invalid"}}]}]}),
         ),
         (
             "CONDITIONAL_UNSUPPORTED",
-            json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond","modifier":{"type":"minecraft:set_components","components":{},"condition":{"type":"minecraft:random_chance","chance":0.0}}}]}]}),
+            json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond","modifier":{"type":"minecraft:copy_components","source":"invalid","condition":{"type":"minecraft:random_chance","chance":0.0}}}]}]}),
         ),
         (
             "OVERSIZED",
@@ -74,6 +78,21 @@ fn inputs() -> impl IntoIterator<Item = (&'static str, serde_json::Value)> {
             json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:tipped_arrow","modifier":{"type":"minecraft:set_potion","id":"minecraft:strong_slowness"}}]}]}),
         ),
         (
+            "STEW_EFFECTS",
+            json!({"pools":[
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:suspicious_stew","modifier":[
+                    {"type":"minecraft:set_stew_effect","effects":[{"type":"minecraft:night_vision","duration":{"type":"minecraft:uniform","min":7,"max":10}},{"type":"minecraft:saturation","duration":{"type":"minecraft:uniform","min":2,"max":4}}]},
+                    {"type":"minecraft:set_stew_effect","effects":[{"type":"minecraft:weakness","duration":3}]},
+                    {"type":"minecraft:set_stew_effect"}
+                ]}]},
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:stone","modifier":{"type":"minecraft:set_stew_effect","effects":[{"type":"minecraft:saturation","duration":{"type":"minecraft:uniform","min":1,"max":5}}]}}]}
+            ]}),
+        ),
+        (
+            "TRIM_COMPONENT",
+            json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:iron_chestplate","modifier":{"type":"minecraft:set_components","components":{"minecraft:trim":{"material":"minecraft:copper","pattern":"minecraft:bolt"}}}}]}]}),
+        ),
+        (
             "DAMAGE",
             json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:stone_pickaxe","modifier":{"type":"minecraft:set_damage","damage":0.25}}]},{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:stone","modifier":{"type":"minecraft:set_damage","damage":{"type":"minecraft:uniform","min":0.0,"max":1.0}}}]}]}),
         ),
@@ -99,6 +118,69 @@ fn inputs() -> impl IntoIterator<Item = (&'static str, serde_json::Value)> {
                 {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:stone","condition":{"type":"minecraft:entity_properties","entity":"this","predicate":{"minecraft:type_specific/fishing_hook":{}}}}]},
                 {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:gold_ingot","condition":{"type":"minecraft:entity_properties","entity":"this","predicate":{"minecraft:type_specific/fishing_hook":{"in_open_water":false}}}}]},
                 {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond","condition":{"type":"minecraft:entity_properties","entity":"this","predicate":{"minecraft:type_specific/fishing_hook":{"in_open_water":true}}}}]}
+            ]}),
+        ),
+        (
+            "SIMPLE_COMPONENT_MODIFIERS",
+            json!({"pools":[
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:chest","modifier":[{"type":"minecraft:set_loot_table","loot_table_id":"minecraft:chests/spawn_bonus_chest","seed":42},{"type":"minecraft:toggle_tooltips","toggles":{"minecraft:container_loot":false}},{"type":"minecraft:set_item","item":"minecraft:barrel"}]}]},
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:potion","modifier":{"type":"minecraft:set_random_potion","options":["minecraft:swiftness","minecraft:strength"]}}]},
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:leather_chestplate","modifier":[{"type":"minecraft:set_count","count":3},{"type":"minecraft:set_random_dyes","number_of_dyes":2}]}]}
+            ]}),
+        ),
+        (
+            "LIST_COMPONENT_MODIFIERS",
+            json!({"pools":[
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:book","modifier":[
+                    {"type":"minecraft:set_lore","lore":["initial","middle","last"],"mode":"replace_all"},
+                    {"type":"minecraft:set_lore","lore":["new"],"mode":"replace_section","offset":1,"size":1},
+                    {"type":"minecraft:set_lore","lore":["ignored"],"mode":"insert","offset":9},
+                    {"type":"minecraft:set_lore","lore":["appended"],"mode":"append"}
+                ]}]},
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:writable_book","modifier":[
+                    {"type":"minecraft:set_writable_book_pages","pages":[{"raw":"raw","filtered":"filtered"}],"mode":"replace_all"},
+                    {"type":"minecraft:set_writable_book_pages","pages":["next"],"mode":"append"}
+                ]}]},
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:written_book","modifier":[
+                    {"type":"minecraft:set_book_cover","title":"Loot","author":"Steel","generation":1},
+                    {"type":"minecraft:set_written_book_pages","pages":["first"],"mode":"append"}
+                ]}]},
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:firework_star","modifier":[
+                    {"type":"minecraft:set_firework_explosion","shape":"star","colors":[0xff_00_00]},
+                    {"type":"minecraft:set_firework_explosion","twinkle":true}
+                ]}]},
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:firework_rocket","modifier":[
+                    {"type":"minecraft:set_fireworks","flight_duration":3,"explosions":{"mode":"replace_all","values":[{"shape":"star","colors":[0xff_00_00]}]}},
+                    {"type":"minecraft:set_fireworks","explosions":{"mode":"append","values":[{"shape":"burst","has_trail":true}]}}
+                ]}]},
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:white_banner","modifier":[
+                    {"type":"minecraft:set_banner_pattern","append":false,"patterns":[{"pattern":"minecraft:creeper","color":"red"}]},
+                    {"type":"minecraft:set_banner_pattern","append":true,"patterns":[{"pattern":"minecraft:flower","color":"blue"}]}
+                ]}]},
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:stone","modifier":[
+                    {"type":"minecraft:set_custom_model_data","floats":{"mode":"replace_all","values":[1.0,2.0]},"flags":{"mode":"replace_all","values":[true]},"strings":{"mode":"replace_all","values":["variant"]},"colors":{"mode":"replace_all","values":[[1.0,0.0,0.0]]}},
+                    {"type":"minecraft:set_custom_model_data","floats":{"mode":"insert","offset":1,"values":[3.0]},"flags":{"mode":"replace_section","offset":0,"values":[false]}}
+                ]}]}
+            ]}),
+        ),
+        (
+            "ATTRIBUTE_MODIFIERS",
+            json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond_sword","modifier":[
+                {"type":"minecraft:set_attributes","modifiers":[{"id":"steel:test_damage","attribute":"minecraft:attack_damage","operation":"add_value","amount":2.0,"slot":["mainhand","offhand"]},{"id":"steel:test_armor","attribute":"minecraft:armor","operation":"add_value","amount":1.0,"slot":"armor"}]},
+                {"type":"minecraft:set_attributes","replace":false,"modifiers":[{"id":"steel:test_damage","attribute":"minecraft:attack_damage","operation":"add_value","amount":3.0,"slot":"mainhand"}]}
+            ]}]}]}),
+        ),
+        (
+            "COPY_TOOL_COMPONENTS",
+            json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:stone","modifier":{"type":"minecraft:copy_components","source":"tool","include":["minecraft:custom_name","minecraft:damage"],"exclude":["minecraft:damage"]}}]}]}),
+        ),
+        (
+            "ENTITY_NAME_AND_HEAD",
+            json!({"pools":[
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:stone","modifier":[{"type":"minecraft:set_name","name":"old"},{"type":"minecraft:copy_name","source":"this"}]}]},
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:player_head","modifier":{"type":"minecraft:fill_player_head","entity":"this"}}]},
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:stone","modifier":{"type":"minecraft:fill_player_head","entity":"this"}}]},
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:stone","modifier":{"type":"minecraft:copy_name","source":"block_entity"}}]}
             ]}),
         ),
     ]
@@ -152,8 +234,14 @@ pub(super) fn build() -> TokenStream {
         .chain(exploration_inputs())
         .chain(super::location_test_tables::inputs())
         .chain(super::name_test_tables::inputs())
+        .chain(super::modifier_test_tables::inputs())
+        .map(|(name, table)| (name, table.to_string()))
+        .chain([(
+            "SET_JSON_CUSTOM_DATA",
+            super::modifier_test_tables::CUSTOM_DATA_TABLE.to_owned(),
+        )])
     {
-        let table = serde_json::from_value(table).unwrap_or_else(|e| panic!("Fixture {name}: {e}"));
+        let table = serde_json::from_str(&table).unwrap_or_else(|e| panic!("Fixture {name}: {e}"));
         let function = compiler.table(&table);
         let symbol = super::ident(name);
         let key = identifier(&format!("steel:test/{}", name.to_lowercase()));
@@ -167,11 +255,13 @@ pub(super) fn build() -> TokenStream {
         registrations.push(quote! { registry.register(&#symbol, #function); });
     }
     let definitions = compiler.definitions;
+    let cached_definitions = compiler.cached_definitions;
     quote! {
         #[cfg(test)]
         pub(super) mod fixtures {
-            use super::{LootContext, ItemStack, vanilla_items, BlockStateExt, REGISTRY, TaggedRegistryExt, LootContextEntity, vanilla_loot_tables, LootTableBehaviorRegistry};
+            use super::{LootContext, ItemStack, vanilla_items, BlockStateExt, REGISTRY, RegistryExt, TaggedRegistryExt, LootContextEntity, vanilla_loot_tables, LootTableBehaviorRegistry};
             #(#declarations)*
+            #cached_definitions
             mod tables {
                 use super::*;
                 use crate::loot::{LootCandidate, LootOutput, OperationResult, with_modifier};

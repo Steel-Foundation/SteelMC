@@ -5,6 +5,7 @@ use std::sync::Arc;
 use steel_macros::entity_behavior;
 use steel_registry::cow_sound_variant::{CowSoundVariantRef, CowSoundVariantRegistry};
 use steel_registry::cow_variant::{CowVariantRef, CowVariantRegistry};
+use steel_registry::data_components::DataComponentMap;
 use steel_registry::data_components::vanilla_components::{COW_SOUND_VARIANT, COW_VARIANT};
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
@@ -121,6 +122,14 @@ impl CowEntity {
         ageable::finalize_spawn(self, world, difficulty, reason, group_data)
     }
 
+    fn entity_collect_implicit_item_components(&self, components: &mut DataComponentMap) {
+        components.set(COW_VARIANT, Some(RegistryReference::new(self.variant())));
+        components.set(
+            COW_SOUND_VARIANT,
+            Some(RegistryReference::new(self.sound_variant())),
+        );
+    }
+
     fn entity_apply_implicit_item_components(&self, item_stack: &ItemStack) {
         if let Some(variant) = item_stack.get(COW_VARIANT) {
             self.set_variant(variant.value());
@@ -191,6 +200,7 @@ impl EntityTable for CowEntity {
     type Layer = AbstractCowLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         apply_implicit_item_components: Self::entity_apply_implicit_item_components,
+        collect_implicit_item_components: Self::entity_collect_implicit_item_components,
         play_step_sound: Self::entity_play_step_sound,
         ..abstract_cow::entity_props()
     };

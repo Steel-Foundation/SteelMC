@@ -12,6 +12,7 @@ use simdnbt::{FromNbtTag as _, ToNbtTag as _};
 use steel_macros::entity_behavior;
 use steel_protocol::packets::game::{RandomizationType, SoundSource};
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
+use steel_registry::data_components::DataComponentMap;
 use steel_registry::data_components::components::SuspiciousStewEffects;
 use steel_registry::data_components::vanilla_components::{
     MOOSHROOM_VARIANT, SUSPICIOUS_STEW_EFFECTS,
@@ -321,6 +322,10 @@ impl MushroomCowEntity {
         abstract_cow::mob_interact(self, player, hand)
     }
 
+    fn entity_collect_implicit_item_components(&self, components: &mut DataComponentMap) {
+        components.set(MOOSHROOM_VARIANT, Some(self.variant()));
+    }
+
     fn entity_apply_implicit_item_components(&self, item_stack: &ItemStack) {
         if let Some(variant) = item_stack.get(MOOSHROOM_VARIANT) {
             self.set_variant(*variant);
@@ -417,6 +422,7 @@ impl EntityTable for MushroomCowEntity {
     type Layer = AbstractCowLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         apply_implicit_item_components: Self::entity_apply_implicit_item_components,
+        collect_implicit_item_components: Self::entity_collect_implicit_item_components,
         ..abstract_cow::entity_props()
     };
 }

@@ -29,13 +29,7 @@ impl CompileCondition for EntityProperties {
         let Self {
             entity, predicate, ..
         } = self;
-        let target = match entity {
-            EntityTarget::This => quote! { LootContextEntity::This },
-            EntityTarget::Attacker => quote! { LootContextEntity::Killer },
-            EntityTarget::DirectAttacker => quote! { LootContextEntity::DirectKiller },
-            EntityTarget::LastDamagePlayer => quote! { LootContextEntity::KillerPlayer },
-            EntityTarget::InteractingEntity => quote! { LootContextEntity::Interacting },
-        };
+        let target = entity.compile();
         let predicate = Compiler::entity_predicate(predicate);
         quote! { match ctx.get_entity(#target) { Some(entity) => { let _ = &entity; #predicate }, None => false } }
     }

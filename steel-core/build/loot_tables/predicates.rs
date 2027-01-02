@@ -128,8 +128,8 @@ impl Compiler {
             checks.push(quote! { ctx.unsupported::<bool>("entity predicate minecraft:type_specific/raider")? });
         }
         if let Some(sheep) = &predicate.sheep {
-            checks.push(sheep.sheared.map_or_else(
-                || quote! { entity.sheep_sheared.is_some() },
+            checks.push(sheep.sheared.map_or(
+                quote! { entity.sheep_sheared.is_some() },
                 |sheared| quote! { entity.sheep_sheared == Some(#sheared) },
             ));
         }

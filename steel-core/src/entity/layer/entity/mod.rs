@@ -10,6 +10,7 @@ use simdnbt::borrow::NbtList as BorrowedNbtList;
 use steel_math::DEGREE_90;
 use steel_math::fast_floor;
 use steel_math::trig;
+use steel_registry::data_components::DataComponentMap;
 use steel_utils::DowncastTypeKey;
 use steel_utils::nbt::{NbtNumeric, nbt_collection_values};
 
@@ -62,7 +63,7 @@ pub use motion::{
     known_speed, max_up_step, move_entity, push_entity, push_impulse, set_no_physics, teleport_to,
     try_set_position, uses_client_movement_packets,
 };
-pub use persistence::apply_implicit_item_components;
+pub use persistence::{apply_implicit_item_components, collect_implicit_item_components};
 pub use portals::{
     can_use_portal, dimension_changing_delay, on_teleported, relative_portal_position,
 };

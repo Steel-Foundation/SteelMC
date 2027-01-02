@@ -22,13 +22,13 @@ pub(super) fn build(inputs: &[(String, LootTable)]) -> TokenStream {
         let const_ident = ident(key);
         let doc = format!("`{key}`");
         let param_set = identifier(table.param_set.as_deref().unwrap_or("minecraft:generic"));
-        let random_sequence = table.random_sequence.as_deref().map_or_else(
-            || quote! { None },
-            |value| {
+        let random_sequence = table
+            .random_sequence
+            .as_deref()
+            .map_or(quote! { None }, |value| {
                 let value = identifier(value);
                 quote! { Some(#value) }
-            },
-        );
+            });
         stream.extend(quote! {
             #[doc = #doc]
             pub static #const_ident: LootTable = LootTable {

@@ -33,7 +33,7 @@ impl LootCandidate {
         self.modifiers.push(modifier);
     }
 
-    fn create_items(
+    pub(crate) fn create_items(
         &self,
         context: &mut LootContext<'_>,
         output: &mut LootOutput<'_>,

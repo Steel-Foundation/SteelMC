@@ -508,6 +508,19 @@ impl ItemStack {
         }
     }
 
+    /// Applies a component patch, restoring the original patch if the stack is invalid.
+    pub fn apply_components_and_validate(&mut self, added: &DataComponentPatch) -> Result<()> {
+        let mut updated = self.patch.clone();
+        updated.apply(added);
+        updated.sanitize_against(self.prototype());
+        let original = std::mem::replace(&mut self.patch, updated);
+        if let Err(error) = self.validate_strict() {
+            self.patch = original;
+            return Err(error);
+        }
+        Ok(())
+    }
+
     fn set_component_data(&mut self, key: Identifier, value: ComponentData) {
         if self.prototype().get_raw(&key) == Some(&value) {
             self.patch.clear_key(&key);
@@ -1355,7 +1368,7 @@ mod persistence_tests {
         CUSTOM_DATA, DEATH_PROTECTION, JUKEBOX_PLAYABLE, LORE, MAX_DAMAGE, MAX_STACK_SIZE,
         TOOLTIP_DISPLAY,
     };
-    use crate::data_components::{CustomData, JukeboxPlayable};
+    use crate::data_components::{CustomData, DataComponentPatch, JukeboxPlayable};
     use crate::init_vanilla_registry;
     use crate::{REGISTRY, RegistryEntry, RegistryExt, vanilla_items, vanilla_jukebox_songs};
 
@@ -1494,6 +1507,25 @@ mod persistence_tests {
 
         assert!(stack.is_empty());
         assert!(stack.validate_strict().is_ok());
+    }
+
+    #[test]
+    fn component_patch_validation_restores_previous_components_on_failure() {
+        init_vanilla_registry();
+        let mut stack = ItemStack::with_count(&vanilla_items::STONE, 8);
+        stack.set(MAX_STACK_SIZE, 16);
+        let mut patch = DataComponentPatch::new();
+        patch.set(MAX_STACK_SIZE, 4);
+        patch.set(MAX_DAMAGE, 100);
+
+        assert!(stack.apply_components_and_validate(&patch).is_err());
+        assert_eq!(stack.max_stack_size(), 16);
+        assert!(!stack.has(MAX_DAMAGE));
+
+        let mut patch = DataComponentPatch::new();
+        patch.set(MAX_STACK_SIZE, 64);
+        assert!(stack.apply_components_and_validate(&patch).is_ok());
+        assert!(stack.components_patch().is_empty());
     }
 
     #[test]
