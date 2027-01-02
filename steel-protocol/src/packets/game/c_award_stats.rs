@@ -1,4 +1,5 @@
 use std::io::Write;
+
 use steel_macros::ClientPacket;
 use steel_registry::packets::play::C_AWARD_STATS;
 use steel_registry::stat::Stat;

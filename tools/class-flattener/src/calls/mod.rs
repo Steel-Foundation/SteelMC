@@ -19,7 +19,6 @@ use tree_sitter::Node;
 use crate::hierarchy::{Hierarchy, Implementation, View};
 use crate::model::{MethodDecl, TypeDecl, TypeKind};
 use crate::source::SourceTree;
-
 use syntax::argument_nodes;
 pub use syntax::{CallKind, CallSite, call_shape, collect_calls};
 

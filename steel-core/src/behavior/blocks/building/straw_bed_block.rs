@@ -1,5 +1,8 @@
 use std::sync::Arc;
 
+use text_components::TextComponent;
+use text_components::translation::TranslatedMessage;
+
 use steel_macros::block_behavior;
 use steel_registry::{
     blocks::{
@@ -10,9 +13,8 @@ use steel_registry::{
     sound_events, vanilla_blocks, vanilla_custom_stats,
 };
 use steel_utils::{BlockPos, BlockStateId, Direction, axis::Axis, types::UpdateFlags};
-use text_components::TextComponent;
-use text_components::translation::TranslatedMessage;
 
+use super::BedBlock;
 use crate::{
     behavior::{
         BlockBehavior, BlockHitResult, BlockPlaceContext, InteractionResult, InventoryAccess,
@@ -22,8 +24,6 @@ use crate::{
     player::Player,
     world::{LevelReader, ScheduledTickAccess, World},
 };
-
-use super::BedBlock;
 
 const BED_PART: &EnumProperty<BedPart> = &BlockStateProperties::BED_PART;
 const FACING: &EnumProperty<Direction> = &BlockStateProperties::HORIZONTAL_FACING;

@@ -3,6 +3,7 @@
 //! reaches sea level.
 
 use glam::IVec3;
+
 use steel_registry::structure::{
     HeightProviderData, LiquidSettingsData, StructureConfigData, StructureData, VerticalAnchorData,
 };

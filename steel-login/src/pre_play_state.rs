@@ -6,14 +6,19 @@ use std::{
 };
 
 use steel_core::player::GameProfile;
+use steel_crypto::session::{SessionKeyExchange, SessionKeys};
 use steel_protocol::utils::ConnectionProtocol;
+
+use crate::forwarding::ForwardedPlayer;
 
 /// Exact state within the broad login protocol.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LoginPhase {
     Hello,
     Key,
+    Forwarding,
     Authenticating,
+    ApplyingEncryption,
     ProtocolSwitching,
 }
 
@@ -40,7 +45,11 @@ impl Display for PrePlayPhase {
             Self::Status => formatter.write_str("status"),
             Self::Login(LoginPhase::Hello) => formatter.write_str("login hello"),
             Self::Login(LoginPhase::Key) => formatter.write_str("login key"),
+            Self::Login(LoginPhase::Forwarding) => formatter.write_str("login proxy forwarding"),
             Self::Login(LoginPhase::Authenticating) => formatter.write_str("login authentication"),
+            Self::Login(LoginPhase::ApplyingEncryption) => {
+                formatter.write_str("login encryption setup")
+            }
             Self::Login(LoginPhase::ProtocolSwitching) => {
                 formatter.write_str("login protocol switching")
             }
@@ -60,6 +69,8 @@ pub(crate) enum PrePlayPacket {
     ClientIntention,
     Hello,
     Key,
+    CustomQueryAnswer,
+    OptionsApplied,
     LoginAcknowledged,
     SelectKnownPacks,
     FinishConfiguration,
@@ -71,6 +82,8 @@ impl Display for PrePlayPacket {
             Self::ClientIntention => formatter.write_str("client intention"),
             Self::Hello => formatter.write_str("hello packet"),
             Self::Key => formatter.write_str("key packet"),
+            Self::CustomQueryAnswer => formatter.write_str("custom query answer"),
+            Self::OptionsApplied => formatter.write_str("options acknowledgement"),
             Self::LoginAcknowledged => formatter.write_str("login acknowledgement"),
             Self::SelectKnownPacks => formatter.write_str("known-pack selection"),
             Self::FinishConfiguration => formatter.write_str("configuration acknowledgement"),
@@ -92,10 +105,26 @@ impl Display for PacketSequenceError {
 
 #[derive(Debug)]
 enum LoginState {
-    Hello,
-    Key { requested_username: String },
+    Hello {
+        /// Player data a proxy forwarded in the handshake, handed to the forwarder at hello.
+        handshake_forwarding: Option<ForwardedPlayer>,
+    },
+    Key {
+        requested_username: String,
+        key_exchange: SessionKeyExchange,
+    },
+    Forwarding {
+        transaction_id: i32,
+        requested_username: String,
+    },
     Authenticating,
-    ProtocolSwitching { authenticated_profile: GameProfile },
+    ApplyingEncryption {
+        authenticated_profile: GameProfile,
+        session_keys: SessionKeys,
+    },
+    ProtocolSwitching {
+        authenticated_profile: GameProfile,
+    },
 }
 
 #[derive(Debug)]
@@ -131,10 +160,16 @@ impl PrePlayState {
         match &self.state {
             State::Handshake => PrePlayPhase::Handshake,
             State::Status => PrePlayPhase::Status,
-            State::Login(LoginState::Hello) => PrePlayPhase::Login(LoginPhase::Hello),
+            State::Login(LoginState::Hello { .. }) => PrePlayPhase::Login(LoginPhase::Hello),
             State::Login(LoginState::Key { .. }) => PrePlayPhase::Login(LoginPhase::Key),
+            State::Login(LoginState::Forwarding { .. }) => {
+                PrePlayPhase::Login(LoginPhase::Forwarding)
+            }
             State::Login(LoginState::Authenticating) => {
                 PrePlayPhase::Login(LoginPhase::Authenticating)
+            }
+            State::Login(LoginState::ApplyingEncryption { .. }) => {
+                PrePlayPhase::Login(LoginPhase::ApplyingEncryption)
             }
             State::Login(LoginState::ProtocolSwitching { .. }) => {
                 PrePlayPhase::Login(LoginPhase::ProtocolSwitching)
@@ -154,7 +189,9 @@ impl PrePlayState {
 
         self.state = match protocol {
             ConnectionProtocol::Status => State::Status,
-            ConnectionProtocol::Login => State::Login(LoginState::Hello),
+            ConnectionProtocol::Login => State::Login(LoginState::Hello {
+                handshake_forwarding: None,
+            }),
             _ => return Err(self.unexpected(PrePlayPacket::ClientIntention)),
         };
         Ok(())
@@ -163,8 +200,16 @@ impl PrePlayState {
     pub(crate) const fn expect(&self, packet: PrePlayPacket) -> Result<(), PacketSequenceError> {
         let expected = matches!(
             (&self.state, packet),
-            (State::Login(LoginState::Hello), PrePlayPacket::Hello)
+            (State::Login(LoginState::Hello { .. }), PrePlayPacket::Hello)
                 | (State::Login(LoginState::Key { .. }), PrePlayPacket::Key)
+                | (
+                    State::Login(LoginState::Forwarding { .. }),
+                    PrePlayPacket::CustomQueryAnswer
+                )
+                | (
+                    State::Login(LoginState::ApplyingEncryption { .. }),
+                    PrePlayPacket::OptionsApplied
+                )
                 | (
                     State::Login(LoginState::ProtocolSwitching { .. }),
                     PrePlayPacket::LoginAcknowledged
@@ -191,20 +236,129 @@ impl PrePlayState {
         }
     }
 
-    pub(crate) fn wait_for_key(
+    /// Stores player data a proxy forwarded in the login handshake.
+    pub(crate) fn set_handshake_forwarding(
         &mut self,
-        requested_username: String,
+        player: ForwardedPlayer,
     ) -> Result<(), PacketSequenceError> {
-        self.expect(PrePlayPacket::Hello)?;
-        self.state = State::Login(LoginState::Key { requested_username });
+        let State::Login(LoginState::Hello {
+            handshake_forwarding,
+        }) = &mut self.state
+        else {
+            return Err(self.unexpected(PrePlayPacket::ClientIntention));
+        };
+        *handshake_forwarding = Some(player);
         Ok(())
     }
 
-    pub(crate) fn begin_authentication(&mut self) -> Result<String, PacketSequenceError> {
-        self.expect(PrePlayPacket::Key)?;
-        let State::Login(LoginState::Key { requested_username }) = &mut self.state else {
-            return Err(self.unexpected(PrePlayPacket::Key));
+    /// Takes the handshake-forwarded player data when hello arrives.
+    pub(crate) const fn take_handshake_forwarding(
+        &mut self,
+    ) -> Result<Option<ForwardedPlayer>, PacketSequenceError> {
+        let State::Login(LoginState::Hello {
+            handshake_forwarding,
+        }) = &mut self.state
+        else {
+            return Err(self.unexpected(PrePlayPacket::Hello));
         };
+        Ok(handshake_forwarding.take())
+    }
+
+    pub(crate) fn wait_for_key(
+        &mut self,
+        requested_username: String,
+        key_exchange: SessionKeyExchange,
+    ) -> Result<(), PacketSequenceError> {
+        self.expect(PrePlayPacket::Hello)?;
+        self.state = State::Login(LoginState::Key {
+            requested_username,
+            key_exchange,
+        });
+        Ok(())
+    }
+
+    /// Accepts the client's key, returning the username from hello and the pending exchange.
+    pub(crate) fn begin_authentication(
+        &mut self,
+    ) -> Result<(String, SessionKeyExchange), PacketSequenceError> {
+        self.expect(PrePlayPacket::Key)?;
+        let authenticating = State::Login(LoginState::Authenticating);
+        match mem::replace(&mut self.state, authenticating) {
+            State::Login(LoginState::Key {
+                requested_username,
+                key_exchange,
+            }) => Ok((requested_username, key_exchange)),
+            previous => {
+                self.state = previous;
+                Err(self.unexpected(PrePlayPacket::Key))
+            }
+        }
+    }
+
+    /// Waits for the client to confirm that it switched to `session_keys`.
+    pub(crate) fn wait_for_encryption(
+        &mut self,
+        authenticated_profile: GameProfile,
+        session_keys: SessionKeys,
+    ) -> Result<(), PacketSequenceError> {
+        if !matches!(&self.state, State::Login(LoginState::Authenticating)) {
+            return Err(self.unexpected(PrePlayPacket::OptionsApplied));
+        }
+        self.state = State::Login(LoginState::ApplyingEncryption {
+            authenticated_profile,
+            session_keys,
+        });
+        Ok(())
+    }
+
+    /// Accepts the encryption confirmation, leaving the profile to be verified.
+    pub(crate) fn finish_encryption(
+        &mut self,
+    ) -> Result<(GameProfile, SessionKeys), PacketSequenceError> {
+        self.expect(PrePlayPacket::OptionsApplied)?;
+        let authenticating = State::Login(LoginState::Authenticating);
+        match mem::replace(&mut self.state, authenticating) {
+            State::Login(LoginState::ApplyingEncryption {
+                authenticated_profile,
+                session_keys,
+            }) => Ok((authenticated_profile, session_keys)),
+            previous => {
+                self.state = previous;
+                Err(self.unexpected(PrePlayPacket::OptionsApplied))
+            }
+        }
+    }
+
+    /// Waits for the proxy's answer to the forwarding query sent with `transaction_id`.
+    pub(crate) fn wait_for_forwarding(
+        &mut self,
+        transaction_id: i32,
+        requested_username: String,
+    ) -> Result<(), PacketSequenceError> {
+        self.expect(PrePlayPacket::Hello)?;
+        self.state = State::Login(LoginState::Forwarding {
+            transaction_id,
+            requested_username,
+        });
+        Ok(())
+    }
+
+    /// Accepts the forwarding answer only for the outstanding query's transaction id, returning
+    /// the username from hello.
+    pub(crate) fn begin_forwarded_authentication(
+        &mut self,
+        transaction_id: i32,
+    ) -> Result<String, PacketSequenceError> {
+        let State::Login(LoginState::Forwarding {
+            transaction_id: expected,
+            requested_username,
+        }) = &mut self.state
+        else {
+            return Err(self.unexpected(PrePlayPacket::CustomQueryAnswer));
+        };
+        if *expected != transaction_id {
+            return Err(self.unexpected(PrePlayPacket::CustomQueryAnswer));
+        }
         let requested_username = mem::take(requested_username);
         self.state = State::Login(LoginState::Authenticating);
         Ok(requested_username)
@@ -216,7 +370,7 @@ impl PrePlayState {
     ) -> Result<(), PacketSequenceError> {
         if !matches!(
             &self.state,
-            State::Login(LoginState::Hello | LoginState::Authenticating)
+            State::Login(LoginState::Hello { .. } | LoginState::Authenticating)
         ) {
             return Err(self.unexpected(PrePlayPacket::LoginAcknowledged));
         }
@@ -280,14 +434,39 @@ impl PrePlayState {
 
 #[cfg(test)]
 mod tests {
-    use steel_core::player::{GameProfile, offline_uuid};
-    use steel_protocol::utils::ConnectionProtocol;
     use uuid::Uuid;
+
+    use steel_core::player::{GameProfile, offline_uuid};
+    use steel_crypto::session::{
+        STREAM_KEY_BYTES, SessionKeyExchange, SessionKeyStore, SessionKeys, SessionParameters,
+        StreamKey,
+    };
+    use steel_protocol::utils::ConnectionProtocol;
 
     use super::{ConfigurationPhase, LoginPhase, PrePlayPacket, PrePlayPhase, PrePlayState};
 
     fn profile(id: Uuid, name: &str) -> GameProfile {
         GameProfile::new(id, name.to_owned(), Vec::new()).expect("valid test profile")
+    }
+
+    fn key_exchange() -> SessionKeyExchange {
+        SessionKeyStore::create().begin_exchange(SessionParameters {
+            server_name: "server",
+            protocol_version: 0,
+            authentication_requested: true,
+        })
+    }
+
+    fn session_keys() -> SessionKeys {
+        let stream_key = StreamKey {
+            key: [1; STREAM_KEY_BYTES],
+            iv: [2; STREAM_KEY_BYTES],
+        };
+        SessionKeys {
+            inbound: stream_key,
+            outbound: stream_key,
+            authentication_digest: String::new(),
+        }
     }
 
     fn login_state() -> PrePlayState {
@@ -304,17 +483,31 @@ mod tests {
         let authenticated_id = Uuid::from_u128(1);
 
         state
-            .wait_for_key("Steve".to_string())
+            .wait_for_key("Steve".to_string(), key_exchange())
             .expect("hello should start key exchange");
         assert_eq!(
             state
                 .begin_authentication()
-                .expect("key should start authentication"),
+                .expect("key should start authentication")
+                .0,
             "Steve"
         );
         state
-            .complete_login(profile(authenticated_id, "Steve"))
-            .expect("Mojang profile should complete login");
+            .wait_for_encryption(profile(authenticated_id, "Steve"), session_keys())
+            .expect("Mojang profile should start encryption");
+        assert!(state.acknowledge_login().is_err());
+        assert!(
+            state
+                .complete_login(profile(authenticated_id, "Steve"))
+                .is_err()
+        );
+        let (authenticated_profile, _) = state
+            .finish_encryption()
+            .expect("client should confirm encryption");
+        assert!(state.finish_encryption().is_err());
+        state
+            .complete_login(authenticated_profile)
+            .expect("encrypted connection should complete login");
         state
             .acknowledge_login()
             .expect("client should acknowledge login");
@@ -352,6 +545,35 @@ mod tests {
     }
 
     #[test]
+    fn forwarding_flow_requires_the_matching_query_answer() {
+        let mut state = login_state();
+        state
+            .wait_for_forwarding(7, "Steve".to_owned())
+            .expect("hello should start forwarding");
+
+        assert!(state.acknowledge_login().is_err());
+        assert!(
+            state
+                .complete_login(profile(Uuid::from_u128(1), "Steve"))
+                .is_err()
+        );
+        assert!(state.begin_forwarded_authentication(8).is_err());
+        assert_eq!(state.phase(), PrePlayPhase::Login(LoginPhase::Forwarding));
+
+        state
+            .begin_forwarded_authentication(7)
+            .expect("matching answer should start authentication");
+        assert!(state.begin_forwarded_authentication(7).is_err());
+        state
+            .complete_login(profile(Uuid::from_u128(1), "Steve"))
+            .expect("forwarded profile should complete login");
+        assert_eq!(
+            state.phase(),
+            PrePlayPhase::Login(LoginPhase::ProtocolSwitching)
+        );
+    }
+
+    #[test]
     fn skipped_authentication_does_not_advance_login() {
         let mut state = login_state();
 
@@ -359,7 +581,7 @@ mod tests {
         assert_eq!(state.phase(), PrePlayPhase::Login(LoginPhase::Hello));
 
         state
-            .wait_for_key("Steve".to_string())
+            .wait_for_key("Steve".to_string(), key_exchange())
             .expect("hello should start key exchange");
 
         assert!(state.expect(PrePlayPacket::LoginAcknowledged).is_err());
@@ -389,7 +611,7 @@ mod tests {
     fn repeated_packets_do_not_advance_the_sequence() {
         let mut state = login_state();
         state
-            .wait_for_key("Steve".to_string())
+            .wait_for_key("Steve".to_string(), key_exchange())
             .expect("hello should start key exchange");
         assert!(state.expect(PrePlayPacket::Hello).is_err());
         assert_eq!(state.phase(), PrePlayPhase::Login(LoginPhase::Key));
@@ -397,7 +619,8 @@ mod tests {
         assert_eq!(
             state
                 .begin_authentication()
-                .expect("key should start authentication"),
+                .expect("key should start authentication")
+                .0,
             "Steve"
         );
         assert!(state.begin_authentication().is_err());

@@ -1,5 +1,7 @@
-use rand::Rng;
 use std::sync::Arc;
+
+use rand::Rng;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{BlockStateProperties, BoolProperty};
@@ -9,6 +11,7 @@ use steel_registry::{vanilla_blocks, vanilla_items};
 use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId, Direction};
 
+use super::BlockRef;
 use crate::behavior::blocks::CaveVinesBlock;
 use crate::behavior::blocks::vegetation::bonemealable::{BonemealAction, Bonemealable};
 use crate::behavior::blocks::vegetation::growing_plant_body_block::GrowingPlantBodyBlock;
@@ -18,8 +21,6 @@ use crate::block_entity::SharedBlockEntity;
 use crate::player::Player;
 use crate::world::{LevelReader, ScheduledTickAccess};
 use crate::{behavior::block::BlockBehavior, world::World};
-
-use super::BlockRef;
 
 /// Vanilla `CaveVinesPlantBlock` (body) survival.
 #[block_behavior]

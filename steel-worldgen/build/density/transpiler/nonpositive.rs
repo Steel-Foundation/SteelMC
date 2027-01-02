@@ -5,9 +5,8 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::density::{DensityFunction, MappedType, MarkerType, TwoArgType};
-
 use super::graph::collect_interpolated_inners;
+use crate::density::{DensityFunction, MappedType, MarkerType, TwoArgType};
 
 /// How strongly an expression is known to be non-positive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -80,7 +79,7 @@ fn walk(
     next_channel: &mut usize,
 ) -> Option<Condition> {
     match df {
-        DensityFunction::Marker(m) if m.kind == MarkerType::Interpolated => {
+        DensityFunction::Marker(m) if m.kind == MarkerType::Upscale => {
             let channel = *next_channel;
             *next_channel += 1;
             Some(Condition {

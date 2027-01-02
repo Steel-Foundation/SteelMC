@@ -1,27 +1,36 @@
-//! World-level entity ownership and lookup.
+//! World-level entity ownership, chunk visibility, and spatial lookup.
 //!
-//! Steel deliberately uses a simpler loaded/simulated split than vanilla's
-//! entity section manager. The manager owns runtime entity lookup regardless
-//! of chunk load state; chunks are still the persistence boundary, and only
-//! full simulated chunks tick entities.
+//! Entities are owned per chunk column and persisted in dedicated entity region
+//! files rather than terrain chunks. Only full chunks are visible (`Tracked` or
+//! `Ticking`); entities in `Hidden` chunks remain dormant until their chunk
+//! becomes visible or unloads.
 
-use std::{collections::BTreeMap, error::Error, fmt, iter::FusedIterator, mem, slice, sync::Arc};
+use std::{
+    collections::{BTreeMap, hash_map::Entry},
+    error::Error,
+    fmt,
+    iter::FusedIterator,
+    mem, slice,
+    sync::Arc,
+};
 
 use glam::DVec3;
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
+use uuid::Uuid;
+
 use steel_registry::vanilla_entities;
 use steel_utils::locks::SyncRwLock;
 use steel_utils::{BlockPos, ChunkPos, PackedSectionPos, SectionPos, WorldAabb};
-use uuid::Uuid;
 
 use self::entries::{EntityEntries, EntitySlot};
 use self::spatial_query::EntityQueryEntries;
 use super::ticking::VehicleChain;
 use super::{
-    Entity, NullEntityCallback, RemovalReason, SharedEntity, snapshot_old_pos_and_rot_for_tick,
+    Entity, RemovalReason, SharedEntity, snapshot_old_pos_and_rot_for_tick,
     tick_vehicle_passengers_if,
 };
+use crate::entity::prelude::*;
 
 // Vanilla treats four blocks as the largest ordinary entity search extent.
 const ENTITY_SPATIAL_CELL_SIZE: f64 = 4.0;
@@ -32,6 +41,8 @@ const ENTITY_SPATIAL_CELL_OFFSET: f64 = ENTITY_SPATIAL_CELL_SIZE / 2.0;
 // Large queries scan occupied cells instead of materializing an enormous cell range.
 const MAX_DIRECT_SPATIAL_CELL_PROBES: i128 = 4_096;
 const INLINE_QUERY_CAPACITY: usize = 32;
+const INLINE_ENTITY_SPATIAL_CELLS: usize = 8;
+const INLINE_MOVEMENT_COLLISION_ENTITIES: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct EntitySpatialCell {
@@ -69,7 +80,7 @@ impl EntityCollisionCandidates {
     /// Selects the exact-safe broad phase for an optional movement source.
     #[must_use]
     pub(crate) fn for_source(source: Option<&dyn Entity>) -> Self {
-        if source.is_some_and(Entity::is_hard_collision_relevant) {
+        if source.is_some_and(EntityMethods::is_hard_collision_relevant) {
             Self::All
         } else {
             Self::HardCollisionRelevant
@@ -157,7 +168,7 @@ impl EntitySpatialCellBounds {
         width * height * depth
     }
 
-    fn cells(self) -> SmallVec<[EntitySpatialCell; 8]> {
+    fn cells(self) -> SmallVec<EntitySpatialCell, INLINE_ENTITY_SPATIAL_CELLS> {
         let mut cells = SmallVec::new();
         for x in self.minimum.x..=self.maximum.x {
             for y in self.minimum.y..=self.maximum.y {
@@ -173,13 +184,6 @@ impl EntitySpatialCellBounds {
 /// Error returned when adding an entity to the runtime world fails.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AddEntityError {
-    /// The entity is in a chunk that is not active in the world entity manager.
-    ChunkNotLoaded {
-        /// Entity network ID.
-        entity_id: i32,
-        /// Chunk containing the entity.
-        chunk: ChunkPos,
-    },
     /// Another live entity with the same persistent UUID is already registered.
     DuplicateUuid {
         /// Entity network ID.
@@ -202,9 +206,6 @@ pub enum AddEntityError {
 impl fmt::Display for AddEntityError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::ChunkNotLoaded { entity_id, chunk } => {
-                write!(f, "entity {entity_id} is in non-loaded chunk {chunk:?}")
-            }
             Self::DuplicateUuid { entity_id, uuid } => {
                 write!(f, "entity {entity_id} has duplicate UUID {uuid}")
             }
@@ -228,18 +229,6 @@ pub enum EntityMoveError {
         /// Entity network ID.
         entity_id: i32,
     },
-    /// The entity is deliberately frozen outside live world membership.
-    Inactive {
-        /// Entity network ID.
-        entity_id: i32,
-    },
-    /// The entity tried to move into a chunk outside active world ownership.
-    UnloadedDestination {
-        /// Entity network ID.
-        entity_id: i32,
-        /// Destination chunk.
-        chunk: ChunkPos,
-    },
     /// invalid sleep block
     InvalidSleepPosition {
         /// entity id
@@ -254,15 +243,6 @@ impl fmt::Display for EntityMoveError {
         match self {
             Self::NotLive { entity_id } => {
                 write!(f, "entity {entity_id} is not live in the world")
-            }
-            Self::Inactive { entity_id } => {
-                write!(f, "entity {entity_id} is inactive outside live world state")
-            }
-            Self::UnloadedDestination { entity_id, chunk } => {
-                write!(
-                    f,
-                    "entity {entity_id} cannot move into non-loaded chunk {chunk:?}"
-                )
             }
             Self::InvalidSleepPosition {
                 entity_id,
@@ -417,41 +397,46 @@ impl EntityMoveUpdate {
     }
 }
 
-/// Saveable entity that could not be persisted by a chunk save pass.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UnsavedEntityReport {
-    /// Entity network ID.
-    pub entity_id: i32,
-    /// Entity persistent UUID.
-    pub uuid: Uuid,
-    /// Chunk containing the entity.
-    pub chunk: ChunkPos,
+/// Storage load state for a chunk column's entities (absent = fresh/unloaded).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EntityChunkLoadStatus {
+    Pending,
+    Loaded,
 }
 
-/// Entity changes produced when a chunk becomes loaded.
+/// Outcome of updating a chunk column's entity visibility.
 #[derive(Default)]
-pub struct ChunkEntityLoadResult {
-    /// Previously deferred spawns activated, plus retained entities restored to
-    /// live world membership.
-    pub restored: Vec<SharedEntity>,
-    /// Live entities in this chunk whose tracking became visible again.
-    pub tracking_started: Vec<SharedEntity>,
-    /// Live entities in this chunk whose ticking became active again.
-    pub ticking_started: Vec<SharedEntity>,
-    /// Whether recovery created save-pending entity state for this chunk or
-    /// activated deferred spawns.
-    pub needs_save: bool,
+pub struct ChunkVisibilityUpdate {
+    /// Tracker and tick-list changes caused by the visibility change.
+    pub lifecycle: EntityLifecycleChanges,
+    /// True when the chunk transitioned from fresh to pending and needs its
+    /// persisted entity column loaded from storage.
+    pub request_load: bool,
 }
 
-/// Entity changes produced when a chunk starts unloading.
-#[derive(Default)]
-pub struct ChunkEntityUnloadStart {
-    /// Entities removed from live ownership and retained for chunk recovery.
-    pub retained: Vec<SharedEntity>,
-    /// Entities whose tracker visibility should stop for this chunk transition.
-    pub tracking_stopped: Vec<SharedEntity>,
-    /// Entities whose ticking should stop for this chunk transition.
-    pub ticking_stopped: Vec<SharedEntity>,
+/// Outcome of preparing one chunk column's entity save or unload step.
+pub(crate) enum EntityChunkSaveAction {
+    /// A disk load for this column is already in flight; retry after it completes.
+    PendingLoad,
+    /// The column was fresh with in-memory entities; the manager transitioned it
+    /// to pending so the caller can load and merge disk entities before saving.
+    RequestLoad,
+    /// Ready to write `saveable_roots` (empty clears any existing stored column).
+    /// When unloading, `unloaded_entities` have already been removed from the
+    /// manager and must be detached after serialization.
+    Store {
+        saveable_roots: Vec<SharedEntity>,
+        unloaded_entities: Vec<SharedEntity>,
+        tracking_stopped: Vec<SharedEntity>,
+    },
+    /// Nothing to write, but `unloaded_entities` (none of which are saved) have already
+    /// been removed from the manager on unload and must be detached.
+    UnloadOnly {
+        unloaded_entities: Vec<SharedEntity>,
+        tracking_stopped: Vec<SharedEntity>,
+    },
+    /// Nothing to write (chunk is fresh and empty, or no longer hidden on unload).
+    NoOp,
 }
 
 #[derive(Clone)]
@@ -462,16 +447,11 @@ struct EntityEntry {
     section: SectionPos,
     chunk: ChunkPos,
     bounding_box: WorldAabb,
-    spatial_cells: SmallVec<[EntitySpatialCell; 8]>,
+    spatial_cells: SmallVec<EntitySpatialCell, INLINE_ENTITY_SPATIAL_CELLS>,
     hard_collision_relevant: bool,
     query_order: EntityQueryOrder,
     accessible: bool,
     ownership: EntityOwnership,
-}
-
-/// Pre-tick manager state resolved under one state lock.
-struct TickContext {
-    manager_chunk: Option<ChunkPos>,
 }
 
 impl EntityEntry {
@@ -515,6 +495,8 @@ impl EntityEntry {
 #[derive(Default)]
 struct ManagerState {
     chunk_visibility: FxHashMap<ChunkPos, EntityVisibility>,
+    chunk_load_status: FxHashMap<ChunkPos, EntityChunkLoadStatus>,
+    chunks_to_unload: FxHashSet<ChunkPos>,
     live_by_id: EntityEntries,
     live_by_uuid: FxHashMap<Uuid, i32>,
     accessible_order: IndexedOrderedEntityIds,
@@ -522,9 +504,6 @@ struct ManagerState {
     by_spatial_cell: FxHashMap<EntitySpatialCell, SpatialCellEntities>,
     by_hard_collision_cell: FxHashMap<EntitySpatialCell, SpatialCellEntities>,
     by_chunk: FxHashMap<ChunkPos, FxHashSet<i32>>,
-    deferred_by_chunk: FxHashMap<ChunkPos, Vec<EntityEntry>>,
-    unloading_by_chunk: FxHashMap<ChunkPos, Vec<EntityEntry>>,
-    save_pending_by_chunk: FxHashMap<ChunkPos, Vec<EntityEntry>>,
     tick_list: EntityTickList,
     next_section_order: u64,
 }
@@ -769,9 +748,9 @@ impl fmt::Debug for WorldEntityManager {
         let state = self.state.read();
         f.debug_struct("WorldEntityManager")
             .field("chunk_visibility", &state.chunk_visibility.len())
+            .field("chunk_load_status", &state.chunk_load_status.len())
+            .field("chunks_to_unload", &state.chunks_to_unload.len())
             .field("live_entities", &state.live_by_id.len())
-            .field("deferred_chunks", &state.deferred_by_chunk.len())
-            .field("unloading_chunks", &state.unloading_by_chunk.len())
             .finish()
     }
 }
@@ -785,73 +764,41 @@ impl WorldEntityManager {
         }
     }
 
-    /// Returns whether runtime entity ownership for this chunk is loaded.
+    /// Returns whether persisted entities for `pos` have finished loading.
     ///
-    /// This is Vanilla's separate `areEntitiesLoaded` gate used by block-entity
-    /// ticking; it is intentionally not the stricter entity-ticking visibility.
+    /// Mirrors vanilla `areEntitiesLoaded` used by block-entity ticking; it is
+    /// intentionally not the stricter entity-ticking visibility.
     #[must_use]
     pub(crate) fn is_chunk_loaded(&self, pos: ChunkPos) -> bool {
-        self.state.read().chunk_visibility.contains_key(&pos)
+        self.state.read().chunk_load_status.get(&pos) == Some(&EntityChunkLoadStatus::Loaded)
     }
 
-    /// Marks a chunk as loaded and reactivates retained unloading entities.
-    pub fn on_chunk_loaded(&self, pos: ChunkPos) -> ChunkEntityLoadResult {
+    /// Returns whether `pos` currently has an entity column load in flight.
+    #[must_use]
+    pub(crate) fn is_chunk_pending(&self, pos: ChunkPos) -> bool {
+        self.state.read().chunk_load_status.get(&pos) == Some(&EntityChunkLoadStatus::Pending)
+    }
+
+    /// Marks `pos` as having finished loading its persisted entity column.
+    pub fn mark_chunk_loaded(&self, pos: ChunkPos) {
+        self.state
+            .write()
+            .chunk_load_status
+            .insert(pos, EntityChunkLoadStatus::Loaded);
+    }
+
+    /// Clears a `Pending` load marker back to absent after a failed disk read so the chunk
+    /// is neither stuck in `Pending` nor falsely marked `Loaded`.
+    ///
+    /// Also drops any pending unload request for `pos` so `process_entity_unloads` does not
+    /// spin retrying an unreadable column every tick; `/save-all`, shutdown, or a later
+    /// visibility cycle will retry it.
+    pub(crate) fn clear_pending_chunk_load(&self, pos: ChunkPos) {
         let mut state = self.state.write();
-        state
-            .chunk_visibility
-            .entry(pos)
-            .or_insert(EntityVisibility::Hidden);
-
-        let mut result = ChunkEntityLoadResult::default();
-        if let Some(entries) = state.deferred_by_chunk.remove(&pos) {
-            result.needs_save = true;
-            result.restored.reserve(entries.len());
-            for entry in entries {
-                if entry.entity.is_removed() {
-                    if entry.should_save() {
-                        state
-                            .save_pending_by_chunk
-                            .entry(pos)
-                            .or_default()
-                            .push(entry);
-                    }
-                    continue;
-                }
-
-                let entity = Arc::clone(&entry.entity);
-                Self::insert_live_entry(&mut state, entry);
-                let lifecycle = Self::apply_entity_lifecycle_after_insert(&mut state, entity.id());
-                result.tracking_started.extend(lifecycle.tracking_started);
-                result.ticking_started.extend(lifecycle.ticking_started);
-                result.restored.push(entity);
-            }
+        if state.chunk_load_status.get(&pos) == Some(&EntityChunkLoadStatus::Pending) {
+            state.chunk_load_status.remove(&pos);
         }
-
-        if let Some(entries) = state.unloading_by_chunk.remove(&pos) {
-            result.restored.reserve(entries.len());
-            for entry in entries {
-                if entry.entity.is_removed() {
-                    if entry.should_save() {
-                        result.needs_save = true;
-                        state
-                            .save_pending_by_chunk
-                            .entry(pos)
-                            .or_default()
-                            .push(entry);
-                    }
-                    continue;
-                }
-
-                let entity = Arc::clone(&entry.entity);
-                Self::insert_live_entry(&mut state, entry);
-                let lifecycle = Self::apply_entity_lifecycle_after_insert(&mut state, entity.id());
-                result.tracking_started.extend(lifecycle.tracking_started);
-                result.ticking_started.extend(lifecycle.ticking_started);
-                result.restored.push(entity);
-            }
-        }
-
-        result
+        state.chunks_to_unload.remove(&pos);
     }
 
     /// Updates the entity visibility for a chunk column.
@@ -859,168 +806,301 @@ impl WorldEntityManager {
         &self,
         pos: ChunkPos,
         visibility: EntityVisibility,
-    ) -> EntityLifecycleChanges {
+    ) -> ChunkVisibilityUpdate {
         let mut state = self.state.write();
+
+        if visibility == EntityVisibility::Hidden {
+            let previous = state
+                .chunk_visibility
+                .remove(&pos)
+                .unwrap_or(EntityVisibility::Hidden);
+            if state.chunk_load_status.contains_key(&pos) || state.by_chunk.contains_key(&pos) {
+                state.chunks_to_unload.insert(pos);
+            }
+            let lifecycle = if previous == EntityVisibility::Hidden {
+                EntityLifecycleChanges::default()
+            } else {
+                Self::apply_chunk_visibility_change(
+                    &mut state,
+                    pos,
+                    previous,
+                    EntityVisibility::Hidden,
+                )
+            };
+            return ChunkVisibilityUpdate {
+                lifecycle,
+                request_load: false,
+            };
+        }
+
+        state.chunks_to_unload.remove(&pos);
         let previous = state
             .chunk_visibility
             .insert(pos, visibility)
             .unwrap_or(EntityVisibility::Hidden);
+        let lifecycle = if previous == visibility {
+            EntityLifecycleChanges::default()
+        } else {
+            Self::apply_chunk_visibility_change(&mut state, pos, previous, visibility)
+        };
+        let request_load = if let Entry::Vacant(entry) = state.chunk_load_status.entry(pos) {
+            entry.insert(EntityChunkLoadStatus::Pending);
+            true
+        } else {
+            false
+        };
 
-        if previous == visibility {
-            return EntityLifecycleChanges::default();
+        ChunkVisibilityUpdate {
+            lifecycle,
+            request_load,
         }
-
-        Self::apply_chunk_visibility_change(&mut state, pos, previous, visibility)
     }
 
-    fn push_unique_entity(
-        entity: &SharedEntity,
-        seen: &mut FxHashSet<i32>,
-        entities: &mut Vec<SharedEntity>,
-    ) {
-        if seen.insert(entity.id()) {
-            entities.push(Arc::clone(entity));
-        }
+    /// Returns chunk columns queued for entity unload.
+    #[must_use]
+    pub(crate) fn chunks_to_unload(&self) -> Vec<ChunkPos> {
+        self.state.read().chunks_to_unload.iter().copied().collect()
     }
 
-    /// Moves manager-owned root entities in `pos` out of live world membership while
-    /// retaining them for possible chunk recovery.
-    pub fn begin_chunk_unload(&self, pos: ChunkPos) -> ChunkEntityUnloadStart {
+    /// Returns how many chunk columns are queued for entity unload.
+    #[must_use]
+    pub(crate) fn chunks_to_unload_len(&self) -> usize {
+        self.state.read().chunks_to_unload.len()
+    }
+
+    /// Returns all chunk columns that either hold live entities or have a
+    /// loaded/pending entity-storage state.
+    #[must_use]
+    pub(crate) fn chunks_to_save(&self) -> Vec<ChunkPos> {
+        let state = self.state.read();
+        let mut chunks = FxHashSet::default();
+        chunks.extend(state.by_chunk.keys().copied());
+        chunks.extend(state.chunk_load_status.keys().copied());
+        chunks.into_iter().collect()
+    }
+
+    /// Finds columns whose live entities cannot be saved until their stored column is loaded,
+    /// ignoring `skipped`.
+    ///
+    /// Marks columns nobody is loading yet as pending and returns them as the first value, which
+    /// the caller must load. The second value holds every column still being loaded.
+    pub(crate) fn request_loads_for_save(
+        &self,
+        skipped: &FxHashSet<ChunkPos>,
+    ) -> (Vec<ChunkPos>, FxHashSet<ChunkPos>) {
         let mut state = self.state.write();
-        let previous_visibility = state
-            .chunk_visibility
-            .remove(&pos)
-            .unwrap_or(EntityVisibility::Hidden);
-
-        let ids = Self::entity_ids_in_chunk_order(&state, pos);
-
-        let mut result = ChunkEntityUnloadStart::default();
-        let lifecycle = Self::apply_chunk_visibility_change(
-            &mut state,
-            pos,
-            previous_visibility,
-            EntityVisibility::Hidden,
-        );
-        let mut tracking_stopped_ids = lifecycle
-            .tracking_stopped
-            .iter()
-            .map(|entity| entity.id())
-            .collect::<FxHashSet<_>>();
-        result.tracking_stopped = lifecycle.tracking_stopped;
-        result.ticking_stopped = lifecycle.ticking_stopped;
-
-        let mut root_ids = Vec::new();
-
-        for entity_id in ids {
-            let Some(entry) = state.live_by_id.get(entity_id) else {
-                continue;
-            };
-            if entry.ownership != EntityOwnership::ManagerOwned {
+        let mut needs_load = Vec::new();
+        let mut pending = FxHashSet::default();
+        let candidates: Vec<ChunkPos> = state
+            .by_chunk
+            .keys()
+            .copied()
+            .filter(|pos| {
+                !skipped.contains(pos)
+                    && state.chunk_load_status.get(pos) != Some(&EntityChunkLoadStatus::Loaded)
+            })
+            .collect();
+        for pos in candidates {
+            let has_saveable = Self::entity_ids_in_chunk_order(&state, pos)
+                .into_iter()
+                .any(|id| {
+                    state
+                        .live_by_id
+                        .get(id)
+                        .is_some_and(EntityEntry::should_save)
+                });
+            if !has_saveable {
                 continue;
             }
-
-            Self::push_unique_entity(
-                &entry.entity,
-                &mut tracking_stopped_ids,
-                &mut result.tracking_stopped,
-            );
-            if !entry.entity.is_passenger() {
-                root_ids.push(entity_id);
+            pending.insert(pos);
+            if let Entry::Vacant(entry) = state.chunk_load_status.entry(pos) {
+                entry.insert(EntityChunkLoadStatus::Pending);
+                needs_load.push(pos);
             }
         }
-
-        let mut retained = Vec::new();
-        let mut visited = FxHashSet::default();
-        for entity_id in root_ids {
-            Self::retain_unloading_entity_tree(
-                &mut state,
-                entity_id,
-                &mut visited,
-                &mut retained,
-                &mut result.retained,
-                &mut tracking_stopped_ids,
-                &mut result.tracking_stopped,
-            );
-        }
-
-        if !retained.is_empty() {
-            state
-                .unloading_by_chunk
-                .entry(pos)
-                .or_default()
-                .extend(retained);
-        }
-
-        result
+        (needs_load, pending)
     }
 
-    fn retain_unloading_entity_tree(
+    /// Prepares one hidden chunk column for entity unload and persistence.
+    pub(crate) fn prepare_chunk_unload(&self, pos: ChunkPos) -> EntityChunkSaveAction {
+        let mut state = self.state.write();
+        if Self::chunk_visibility(&state, pos) != EntityVisibility::Hidden {
+            state.chunks_to_unload.remove(&pos);
+            return EntityChunkSaveAction::NoOp;
+        }
+        Self::prepare_chunk_store_locked(&mut state, pos, true, true)
+    }
+
+    /// Prepares one chunk column for a live save (and unloads it if hidden), transitioning
+    /// fresh columns with saveable entities to `Pending` so the caller can load them.
+    pub(crate) fn prepare_chunk_save(&self, pos: ChunkPos) -> EntityChunkSaveAction {
+        let mut state = self.state.write();
+        let is_hidden = Self::chunk_visibility(&state, pos) == EntityVisibility::Hidden;
+        Self::prepare_chunk_store_locked(&mut state, pos, is_hidden, true)
+    }
+
+    /// Prepares one already-loaded chunk column for a live capture pass without transitioning
+    /// fresh columns to `Pending` (for callers that cannot spawn a load if one appeared).
+    pub(crate) fn prepare_loaded_chunk_save(&self, pos: ChunkPos) -> EntityChunkSaveAction {
+        let mut state = self.state.write();
+        let is_hidden = Self::chunk_visibility(&state, pos) == EntityVisibility::Hidden;
+        Self::prepare_chunk_store_locked(&mut state, pos, is_hidden, false)
+    }
+
+    fn prepare_chunk_store_locked(
+        state: &mut ManagerState,
+        pos: ChunkPos,
+        unload: bool,
+        request_load_if_fresh: bool,
+    ) -> EntityChunkSaveAction {
+        let load_status = state.chunk_load_status.get(&pos).copied();
+        if load_status == Some(EntityChunkLoadStatus::Pending) {
+            return EntityChunkSaveAction::PendingLoad;
+        }
+
+        let chunk_entity_ids = Self::entity_ids_in_chunk_order(state, pos);
+        let mut saveable_roots = Vec::new();
+        for &entity_id in &chunk_entity_ids {
+            if let Some(entry) = state.live_by_id.get(entity_id)
+                && entry.should_save()
+            {
+                saveable_roots.push(Arc::clone(&entry.entity));
+            }
+        }
+
+        if saveable_roots.is_empty() {
+            let (unloaded_entities, tracking_stopped) = if unload {
+                state.chunks_to_unload.remove(&pos);
+                Self::unload_chunk_entity_trees(state, &saveable_roots, &chunk_entity_ids)
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            if load_status == Some(EntityChunkLoadStatus::Loaded) {
+                if unload {
+                    state.chunk_load_status.remove(&pos);
+                }
+                return EntityChunkSaveAction::Store {
+                    saveable_roots: Vec::new(),
+                    unloaded_entities,
+                    tracking_stopped,
+                };
+            }
+            if !unloaded_entities.is_empty() {
+                return EntityChunkSaveAction::UnloadOnly {
+                    unloaded_entities,
+                    tracking_stopped,
+                };
+            }
+            return EntityChunkSaveAction::NoOp;
+        }
+
+        if load_status.is_none() {
+            if request_load_if_fresh {
+                state
+                    .chunk_load_status
+                    .insert(pos, EntityChunkLoadStatus::Pending);
+            }
+            return EntityChunkSaveAction::RequestLoad;
+        }
+
+        if !unload {
+            return EntityChunkSaveAction::Store {
+                saveable_roots,
+                unloaded_entities: Vec::new(),
+                tracking_stopped: Vec::new(),
+            };
+        }
+
+        let (unloaded_entities, tracking_stopped) =
+            Self::unload_chunk_entity_trees(state, &saveable_roots, &chunk_entity_ids);
+
+        state.chunk_load_status.remove(&pos);
+        state.chunks_to_unload.remove(&pos);
+
+        EntityChunkSaveAction::Store {
+            saveable_roots,
+            unloaded_entities,
+            tracking_stopped,
+        }
+    }
+
+    /// Unloads the trees of `saveable_roots` and of every other non-passenger entity in the
+    /// chunk, so entities that are not saved do not stay live in a hidden chunk.
+    ///
+    /// Returns `(unloaded_entities, tracking_stopped)`.
+    fn unload_chunk_entity_trees(
+        state: &mut ManagerState,
+        saveable_roots: &[SharedEntity],
+        chunk_entity_ids: &[i32],
+    ) -> (Vec<SharedEntity>, Vec<SharedEntity>) {
+        let mut unloaded_entities = Vec::new();
+        let mut tracking_stopped = Vec::new();
+        let mut visited = FxHashSet::default();
+        for root in saveable_roots {
+            Self::unload_entity_tree(
+                state,
+                root.id(),
+                &mut visited,
+                &mut unloaded_entities,
+                &mut tracking_stopped,
+            );
+        }
+        for &entity_id in chunk_entity_ids {
+            // Passengers unload with their vehicle's tree (which may live in another chunk),
+            // and a vehicle carrying a live player belongs to that player's `RootVehicle`.
+            let unload_root = state.live_by_id.get(entity_id).is_some_and(|entry| {
+                !entry.entity.is_passenger() && !entry.entity.has_exactly_one_player_passenger()
+            });
+            if unload_root {
+                Self::unload_entity_tree(
+                    state,
+                    entity_id,
+                    &mut visited,
+                    &mut unloaded_entities,
+                    &mut tracking_stopped,
+                );
+            }
+        }
+        (unloaded_entities, tracking_stopped)
+    }
+
+    fn unload_entity_tree(
         state: &mut ManagerState,
         entity_id: i32,
         visited: &mut FxHashSet<i32>,
-        retained: &mut Vec<EntityEntry>,
-        retained_entities: &mut Vec<SharedEntity>,
-        tracking_stopped_ids: &mut FxHashSet<i32>,
+        unloaded_entities: &mut Vec<SharedEntity>,
         tracking_stopped: &mut Vec<SharedEntity>,
     ) {
         if !visited.insert(entity_id) {
             return;
         }
 
+        let Some(existing) = state.live_by_id.get(entity_id) else {
+            return;
+        };
+        if existing.ownership != EntityOwnership::ManagerOwned {
+            return;
+        }
+        let was_accessible = existing.accessible;
+
         let Some(entry) = Self::remove_live_entry(state, entity_id) else {
             return;
         };
 
-        if entry.ownership != EntityOwnership::ManagerOwned {
-            let restored_id = entry.entity.id();
-            Self::insert_live_entry(state, entry);
-
-            let entity_to_tick = state.live_by_id.get(restored_id).and_then(|entry| {
-                let visibility = Self::lifecycle_visibility_for(
-                    entry,
-                    Self::chunk_visibility(state, entry.chunk),
-                );
-                visibility.is_ticking().then(|| Arc::clone(&entry.entity))
-            });
-
-            if let Some(entity) = entity_to_tick {
-                state.tick_list.add(&entity);
-            }
-
-            return;
+        if was_accessible {
+            tracking_stopped.push(Arc::clone(&entry.entity));
         }
-
         let passengers = entry.entity.passengers();
-        Self::push_unique_entity(&entry.entity, tracking_stopped_ids, tracking_stopped);
-        retained_entities.push(Arc::clone(&entry.entity));
-        retained.push(entry);
+        unloaded_entities.push(entry.entity);
+
         for passenger in passengers {
-            Self::retain_unloading_entity_tree(
+            Self::unload_entity_tree(
                 state,
                 passenger.id(),
                 visited,
-                retained,
-                retained_entities,
-                tracking_stopped_ids,
+                unloaded_entities,
                 tracking_stopped,
             );
-        }
-    }
-
-    /// Finalizes an unloading chunk. Retained entities are detached and dropped.
-    pub fn finalize_chunk_unload(&self, pos: ChunkPos) {
-        let entries = self
-            .state
-            .write()
-            .unloading_by_chunk
-            .remove(&pos)
-            .unwrap_or_default();
-
-        for entry in entries {
-            entry
-                .entity
-                .set_level_callback(Arc::new(NullEntityCallback));
-            entry.entity.set_removed(RemovalReason::UnloadedToChunk);
         }
     }
 
@@ -1039,10 +1119,10 @@ impl WorldEntityManager {
         let entity_id = entry.entity.id();
         let mut state = self.state.write();
         assert!(
-            !Self::contains_id(&state, entity_id),
+            !state.live_by_id.contains_key(entity_id),
             "entity id {entity_id} is already registered in the world entity manager"
         );
-        Self::validate_live_entries(&state, slice::from_ref(&entry), ownership, true)?;
+        Self::validate_live_entries(&state, slice::from_ref(&entry))?;
         Self::insert_live_entry(&mut state, entry);
         Ok(Self::apply_entity_lifecycle_after_insert(
             &mut state, entity_id,
@@ -1053,7 +1133,6 @@ impl WorldEntityManager {
     ///
     /// Use this for persisted vehicle/passenger trees so registration either
     /// publishes the whole tree or leaves world indexes unchanged.
-    ///
     pub fn add_live_entity_tree(
         &self,
         entities: &[SharedEntity],
@@ -1080,7 +1159,7 @@ impl WorldEntityManager {
         }
 
         let mut state = self.state.write();
-        Self::validate_live_entries(&state, &entries, ownership, false)?;
+        Self::validate_live_entries(&state, &entries)?;
         let entity_ids = entries
             .iter()
             .map(|entry| entry.entity.id())
@@ -1095,30 +1174,6 @@ impl WorldEntityManager {
             ));
         }
         Ok(lifecycle)
-    }
-
-    /// Defers a new entity until its chunk is loaded.
-    ///
-    /// Vanilla registers a spawned entity in its section storage even when the
-    /// destination chunk is not loaded yet; the entity becomes live when the
-    /// chunk is loaded. Steel normally rejects entities in non-loaded chunks, so
-    /// callers that mirror vanilla `Level.addFreshEntity` use this path to keep
-    /// the spawn instead of dropping it.
-    pub fn add_deferred_entity(
-        &self,
-        entity: SharedEntity,
-        ownership: EntityOwnership,
-    ) -> Result<(), AddEntityError> {
-        let entry = Self::checked_live_entry(entity, ownership)?;
-        let chunk = entry.chunk;
-        let mut state = self.state.write();
-        Self::validate_live_entries(&state, slice::from_ref(&entry), ownership, false)?;
-        state
-            .deferred_by_chunk
-            .entry(chunk)
-            .or_default()
-            .push(entry);
-        Ok(())
     }
 
     fn checked_live_entry(
@@ -1137,105 +1192,34 @@ impl WorldEntityManager {
     fn validate_live_entries(
         state: &ManagerState,
         entries: &[EntityEntry],
-        ownership: EntityOwnership,
-        require_loaded_chunks: bool,
     ) -> Result<(), AddEntityError> {
         for entry in entries {
             let entity_id = entry.entity.id();
-            if Self::contains_id(state, entity_id) {
+            if state.live_by_id.contains_key(entity_id) {
                 return Err(AddEntityError::DuplicateId { entity_id });
             }
-            if Self::contains_uuid(state, entry.uuid) {
+            if state.live_by_uuid.contains_key(&entry.uuid) {
                 return Err(AddEntityError::DuplicateUuid {
                     entity_id,
                     uuid: entry.uuid,
-                });
-            }
-            if require_loaded_chunks
-                && ownership == EntityOwnership::ManagerOwned
-                && !state.chunk_visibility.contains_key(&entry.chunk)
-            {
-                return Err(AddEntityError::ChunkNotLoaded {
-                    entity_id,
-                    chunk: entry.chunk,
                 });
             }
         }
         Ok(())
     }
 
-    /// Removes a live entity for an explicit entity removal reason.
-    pub fn remove_live_entity(
-        &self,
-        entity_id: i32,
-        reason: RemovalReason,
-    ) -> Option<SharedEntity> {
+    /// Removes a live entity from the manager.
+    pub fn remove_live_entity(&self, entity_id: i32) -> Option<SharedEntity> {
         let mut state = self.state.write();
-        let entry = Self::remove_live_entry(&mut state, entity_id)?;
-        let entity = Arc::clone(&entry.entity);
-
-        if reason.should_save() && entry.should_save() {
-            state
-                .save_pending_by_chunk
-                .entry(entry.chunk)
-                .or_default()
-                .push(entry);
-        }
-
-        Some(entity)
-    }
-
-    /// Acknowledges that selected save-pending entities for `chunk` were persisted.
-    pub fn on_chunk_saved(&self, chunk: ChunkPos, saved_entity_ids: &[i32]) {
-        if saved_entity_ids.is_empty() {
-            return;
-        }
-
-        let saved_entity_ids = saved_entity_ids.iter().copied().collect::<FxHashSet<_>>();
-        let mut state = self.state.write();
-        if let Some(entries) = state.save_pending_by_chunk.get_mut(&chunk) {
-            entries.retain(|entry| !saved_entity_ids.contains(&entry.entity.id()));
-            if entries.is_empty() {
-                state.save_pending_by_chunk.remove(&chunk);
-            }
-        }
-        if let Some(entries) = state.deferred_by_chunk.get_mut(&chunk) {
-            entries.retain(|entry| !saved_entity_ids.contains(&entry.entity.id()));
-            if entries.is_empty() {
-                state.deferred_by_chunk.remove(&chunk);
-            }
-        }
-    }
-
-    /// Returns whether `chunk` has removed runtime entities waiting for a save acknowledgement.
-    #[must_use]
-    pub fn has_save_pending_for_chunk(&self, chunk: ChunkPos) -> bool {
-        self.state
-            .read()
-            .save_pending_by_chunk
-            .get(&chunk)
-            .is_some_and(|entries| !entries.is_empty())
+        Self::remove_live_entry(&mut state, entity_id).map(|entry| entry.entity)
     }
 
     /// Validates that a live entity can move to `new_pos`.
-    pub fn validate_move(&self, entity_id: i32, new_pos: DVec3) -> Result<(), EntityMoveError> {
+    pub fn validate_move(&self, entity_id: i32, _new_pos: DVec3) -> Result<(), EntityMoveError> {
         let state = self.state.read();
-
-        let Some(entry) = state.live_by_id.get(entity_id) else {
+        if !state.live_by_id.contains_key(entity_id) {
             return Err(EntityMoveError::NotLive { entity_id });
-        };
-
-        if entry.ownership == EntityOwnership::ManagerOwned {
-            let new_section = SectionPos::from_entity_pos(new_pos);
-            let new_chunk = ChunkPos::new(new_section.x(), new_section.z());
-            if !Self::can_move_manager_owned_to_chunk(&state, entry, new_chunk) {
-                return Err(EntityMoveError::UnloadedDestination {
-                    entity_id,
-                    chunk: new_chunk,
-                });
-            }
         }
-
         Ok(())
     }
 
@@ -1257,15 +1241,6 @@ impl WorldEntityManager {
 
         let new_section = SectionPos::from_entity_pos(new_pos);
         let new_chunk = ChunkPos::new(new_section.x(), new_section.z());
-
-        if current.ownership == EntityOwnership::ManagerOwned
-            && !Self::can_move_manager_owned_to_chunk(&state, current, new_chunk)
-        {
-            return Err(EntityMoveError::UnloadedDestination {
-                entity_id,
-                chunk: new_chunk,
-            });
-        }
 
         let old_section = current.section;
         let old_chunk = current.chunk;
@@ -1379,6 +1354,15 @@ impl WorldEntityManager {
                 .entry(new_chunk)
                 .or_default()
                 .insert(entity_id);
+            if old_chunk != new_chunk
+                && state
+                    .live_by_id
+                    .get(entity_id)
+                    .is_some_and(|entry| entry.ownership == EntityOwnership::ManagerOwned)
+                && Self::chunk_visibility(&state, new_chunk) == EntityVisibility::Hidden
+            {
+                state.chunks_to_unload.insert(new_chunk);
+            }
         }
 
         if old_accessible && !new_accessible {
@@ -1470,53 +1454,6 @@ impl WorldEntityManager {
         );
     }
 
-    fn can_move_manager_owned_to_chunk(
-        state: &ManagerState,
-        entry: &EntityEntry,
-        new_chunk: ChunkPos,
-    ) -> bool {
-        state.chunk_visibility.contains_key(&new_chunk)
-            || (entry.entity.is_passenger()
-                && Self::has_live_loaded_root_vehicle(state, &entry.entity))
-    }
-
-    fn has_live_loaded_root_vehicle(state: &ManagerState, entity: &SharedEntity) -> bool {
-        let mut visited = FxHashSet::default();
-        visited.insert(entity.id());
-
-        let mut passenger = Arc::clone(entity);
-        let Some(mut vehicle) = passenger.vehicle() else {
-            return false;
-        };
-
-        loop {
-            assert!(
-                visited.insert(vehicle.id()),
-                "cyclic passenger relationship involving entity {}",
-                entity.id()
-            );
-            if vehicle.is_removed() || !vehicle.has_passenger(passenger.as_ref()) {
-                return false;
-            }
-
-            let Some(vehicle_entry) = state.live_by_id.get(vehicle.id()) else {
-                return false;
-            };
-
-            let Some(next_vehicle) = vehicle.vehicle() else {
-                return match vehicle_entry.ownership {
-                    EntityOwnership::External => true,
-                    EntityOwnership::ManagerOwned => {
-                        state.chunk_visibility.contains_key(&vehicle_entry.chunk)
-                    }
-                };
-            };
-
-            passenger = vehicle;
-            vehicle = next_vehicle;
-        }
-    }
-
     #[must_use]
     /// Gets a live entity by session network ID.
     pub fn get_by_id(&self, entity_id: i32) -> Option<SharedEntity> {
@@ -1527,18 +1464,14 @@ impl WorldEntityManager {
             .map(|entry| Arc::clone(&entry.entity))
     }
 
-    /// Returns true if this exact entity is live or retained for chunk-unload recovery.
-    pub fn contains_live_or_unloading_entity(&self, entity: &SharedEntity) -> bool {
-        let state = self.state.read();
-        state
+    /// Returns true if this exact entity is live in the world manager.
+    #[must_use]
+    pub fn contains_live_entity(&self, entity: &SharedEntity) -> bool {
+        self.state
+            .read()
             .live_by_id
             .get(entity.id())
             .is_some_and(|entry| Arc::ptr_eq(&entry.entity, entity))
-            || state
-                .unloading_by_chunk
-                .values()
-                .flatten()
-                .any(|entry| Arc::ptr_eq(&entry.entity, entity))
     }
 
     #[must_use]
@@ -1625,7 +1558,7 @@ impl WorldEntityManager {
             .movement_collision_candidate_snapshot(aabb, candidates)
             .into_iter()
             .filter(|entity| entity.bounding_box().intersects(*aabb) && predicate(entity.as_ref()))
-            .collect::<SmallVec<[SharedEntity; 8]>>();
+            .collect::<SmallVec<SharedEntity, INLINE_MOVEMENT_COLLISION_ENTITIES>>();
 
         // Vanilla first completes `getEntities`, including every selector callback, and only then
         // reads the accepted entities' boxes. Keep those phases separate so a plugin callback that
@@ -1653,7 +1586,7 @@ impl WorldEntityManager {
         &self,
         aabb: &WorldAabb,
         candidates: EntityCollisionCandidates,
-    ) -> SmallVec<[SharedEntity; 8]> {
+    ) -> SmallVec<SharedEntity, INLINE_MOVEMENT_COLLISION_ENTITIES> {
         let state = self.state.read();
         let mut snapshot = SmallVec::new();
 
@@ -1712,7 +1645,7 @@ impl WorldEntityManager {
     ) -> Option<Vec<SharedEntity>> {
         let state = self.state.read();
         let mut entries = Self::entity_query_entries(&state, aabb).filter(|entry| entry.accessible);
-        let mut entities = SmallVec::<[&SharedEntity; INLINE_QUERY_CAPACITY]>::new();
+        let mut entities = SmallVec::<&SharedEntity, INLINE_QUERY_CAPACITY>::new();
 
         if let Some(limit) = borrow_limit {
             entries
@@ -1806,43 +1739,6 @@ impl WorldEntityManager {
             .collect()
     }
 
-    /// Reports saveable entities whose chunks were not part of a chunk save pass.
-    #[must_use]
-    pub fn saveable_entities_outside_chunks(
-        &self,
-        saved_chunks: &[ChunkPos],
-    ) -> Vec<UnsavedEntityReport> {
-        let saved_chunks = saved_chunks.iter().copied().collect::<FxHashSet<_>>();
-        let state = self.state.read();
-        let mut seen = FxHashSet::default();
-        let mut reports = Vec::new();
-
-        for entry in state.live_by_id.values() {
-            Self::push_unsaved_entity_report(&saved_chunks, &mut seen, &mut reports, entry);
-        }
-
-        for entries in state.deferred_by_chunk.values() {
-            for entry in entries {
-                Self::push_unsaved_entity_report(&saved_chunks, &mut seen, &mut reports, entry);
-            }
-        }
-
-        for entries in state.unloading_by_chunk.values() {
-            for entry in entries {
-                Self::push_unsaved_entity_report(&saved_chunks, &mut seen, &mut reports, entry);
-            }
-        }
-
-        for entries in state.save_pending_by_chunk.values() {
-            for entry in entries {
-                Self::push_unsaved_entity_report(&saved_chunks, &mut seen, &mut reports, entry);
-            }
-        }
-
-        reports.sort_by_key(|report| (report.chunk.0.x, report.chunk.0.y, report.entity_id));
-        reports
-    }
-
     #[must_use]
     /// Gets entities that should be serialized for `chunk`.
     pub fn get_saveable_entities_for_chunk(&self, chunk: ChunkPos) -> Vec<SharedEntity> {
@@ -1856,24 +1752,6 @@ impl WorldEntityManager {
                 continue;
             };
             Self::push_saveable_entity(&mut result, &mut seen_ids, &mut seen_uuids, entry);
-        }
-
-        if let Some(entries) = state.deferred_by_chunk.get(&chunk) {
-            for entry in entries {
-                Self::push_saveable_entity(&mut result, &mut seen_ids, &mut seen_uuids, entry);
-            }
-        }
-
-        if let Some(entries) = state.unloading_by_chunk.get(&chunk) {
-            for entry in entries {
-                Self::push_saveable_entity(&mut result, &mut seen_ids, &mut seen_uuids, entry);
-            }
-        }
-
-        if let Some(entries) = state.save_pending_by_chunk.get(&chunk) {
-            for entry in entries {
-                Self::push_saveable_entity(&mut result, &mut seen_ids, &mut seen_uuids, entry);
-            }
         }
 
         result
@@ -1897,11 +1775,10 @@ impl WorldEntityManager {
     }
 
     /// Ticks live entities currently in the ticking visibility set.
-    pub fn tick_entities(&self, _tick_count: i32, runs_normally: bool) -> FxHashSet<ChunkPos> {
-        let mut dirty_chunks = FxHashSet::default();
+    pub fn tick_entities(&self, _tick_count: i32, runs_normally: bool) {
         let tick_candidates = self.ticking_entity_ids();
         for entity_id in tick_candidates {
-            let Some((entity, tick_context)) = self.entity_tick_context(entity_id) else {
+            let Some(entity) = self.tickable_entity(entity_id) else {
                 continue;
             };
 
@@ -1913,12 +1790,8 @@ impl WorldEntityManager {
                 continue;
             }
 
-            let entity_chunk = tick_context.manager_chunk;
             entity.check_despawn();
             if entity.is_removed() {
-                if let Some(chunk) = entity_chunk {
-                    dirty_chunks.insert(chunk);
-                }
                 continue;
             }
 
@@ -1928,22 +1801,12 @@ impl WorldEntityManager {
 
             // Vanilla deliberately has no same-tick de-duplication here. A relationship change
             // may make an entity tick once as a passenger and once from its later root-list slot.
-            self.tick_non_passenger(&entity, &mut dirty_chunks);
+            self.tick_non_passenger(&entity);
         }
-        dirty_chunks
     }
 
     fn ticking_entity_ids(&self) -> Vec<i32> {
         self.state.read().tick_list.snapshot_ids()
-    }
-
-    fn live_manager_owned_entity_chunk(&self, entity_id: i32) -> Option<ChunkPos> {
-        self.state
-            .read()
-            .live_by_id
-            .get(entity_id)
-            .filter(|entry| entry.ownership == EntityOwnership::ManagerOwned)
-            .map(|entry| entry.chunk)
     }
 
     fn chunk_visibility(state: &ManagerState, chunk: ChunkPos) -> EntityVisibility {
@@ -2122,71 +1985,43 @@ impl WorldEntityManager {
         }
     }
 
-    fn tick_non_passenger(&self, entity: &SharedEntity, dirty_chunks: &mut FxHashSet<ChunkPos>) {
+    fn tick_non_passenger(&self, entity: &SharedEntity) {
         snapshot_old_pos_and_rot_for_tick(entity.as_ref());
         entity.advance_tick_count();
-        Arc::clone(entity).tick();
-        self.mark_dirty_after_tick(entity, dirty_chunks);
-        self.tick_vehicle_passengers(entity.as_ref(), dirty_chunks);
+        entity.tick();
+        self.tick_vehicle_passengers(entity.as_ref());
     }
 
-    fn tick_vehicle_passengers(
-        &self,
-        vehicle: &dyn Entity,
-        dirty_chunks: &mut FxHashSet<ChunkPos>,
-    ) {
-        let mut post_tick = |entity: &SharedEntity| {
-            self.mark_dirty_after_tick(entity, dirty_chunks);
-        };
-        tick_vehicle_passengers_if(vehicle, &mut post_tick, &mut |entity| {
-            self.can_tick_entity_now(entity.id())
-        });
-    }
-
-    fn mark_dirty_after_tick(&self, entity: &SharedEntity, dirty_chunks: &mut FxHashSet<ChunkPos>) {
-        if self.live_manager_owned_entity_chunk(entity.id()).is_some() {
-            dirty_chunks.insert(ChunkPos::from_entity_pos(entity.position()));
-        }
+    fn tick_vehicle_passengers(&self, vehicle: &dyn Entity) {
+        tick_vehicle_passengers_if(vehicle, &mut |entity| self.can_tick_entity_now(entity.id()));
     }
 
     fn can_tick_entity_now(&self, entity_id: i32) -> bool {
-        self.tick_context(entity_id).is_some()
+        let state = self.state.read();
+        let Some(entry) = state.live_by_id.get(entity_id) else {
+            return false;
+        };
+        Self::can_tick_entry(&state, entity_id, entry)
     }
 
-    fn tick_context(&self, entity_id: i32) -> Option<TickContext> {
+    fn tickable_entity(&self, entity_id: i32) -> Option<SharedEntity> {
         let state = self.state.read();
         let entry = state.live_by_id.get(entity_id)?;
-        Self::tick_context_from_state(&state, entity_id, entry)
+        Self::can_tick_entry(&state, entity_id, entry).then(|| Arc::clone(&entry.entity))
     }
 
-    /// Resolves the entity handle and its pre-tick state under one lock.
-    fn entity_tick_context(&self, entity_id: i32) -> Option<(SharedEntity, TickContext)> {
-        let state = self.state.read();
-        let entry = state.live_by_id.get(entity_id)?;
-        let context = Self::tick_context_from_state(&state, entity_id, entry)?;
-        Some((Arc::clone(&entry.entity), context))
-    }
-
-    fn tick_context_from_state(
-        state: &ManagerState,
-        entity_id: i32,
-        entry: &EntityEntry,
-    ) -> Option<TickContext> {
+    fn can_tick_entry(state: &ManagerState, entity_id: i32, entry: &EntityEntry) -> bool {
         if Self::has_pending_world_change_in_vehicle_chain(&entry.entity) {
-            return None;
+            return false;
         }
 
         let in_tick_list = state.tick_list.contains(entity_id);
-        let can_tick = match entry.ownership {
+        match entry.ownership {
             EntityOwnership::External => {
                 entry.entity.entity_type() == &vanilla_entities::PLAYER || in_tick_list
             }
             EntityOwnership::ManagerOwned => in_tick_list,
-        };
-        can_tick.then_some(TickContext {
-            manager_chunk: (entry.ownership == EntityOwnership::ManagerOwned)
-                .then_some(entry.chunk),
-        })
+        }
     }
 
     fn insert_live_entry(state: &mut ManagerState, mut entry: EntityEntry) {
@@ -2219,6 +2054,11 @@ impl WorldEntityManager {
             .entry(entry.chunk)
             .or_default()
             .insert(entity_id);
+        if entry.ownership == EntityOwnership::ManagerOwned
+            && Self::chunk_visibility(state, entry.chunk) == EntityVisibility::Hidden
+        {
+            state.chunks_to_unload.insert(entry.chunk);
+        }
         let hard_collision_relevant = entry.hard_collision_relevant;
         let entity_slot = state.live_by_id.insert(entity_id, entry);
         Self::insert_into_spatial_indexes(state, entity_slot, hard_collision_relevant, None);
@@ -2226,44 +2066,6 @@ impl WorldEntityManager {
         if is_accessible {
             state.accessible_order.insert(entity_id);
         }
-    }
-
-    fn contains_uuid(state: &ManagerState, uuid: Uuid) -> bool {
-        state.live_by_uuid.contains_key(&uuid)
-            || state
-                .deferred_by_chunk
-                .values()
-                .flatten()
-                .any(|entry| entry.uuid == uuid)
-            || state
-                .unloading_by_chunk
-                .values()
-                .flatten()
-                .any(|entry| entry.uuid == uuid)
-            || state
-                .save_pending_by_chunk
-                .values()
-                .flatten()
-                .any(|entry| entry.uuid == uuid)
-    }
-
-    fn contains_id(state: &ManagerState, entity_id: i32) -> bool {
-        state.live_by_id.contains_key(entity_id)
-            || state
-                .deferred_by_chunk
-                .values()
-                .flatten()
-                .any(|entry| entry.entity.id() == entity_id)
-            || state
-                .unloading_by_chunk
-                .values()
-                .flatten()
-                .any(|entry| entry.entity.id() == entity_id)
-            || state
-                .save_pending_by_chunk
-                .values()
-                .flatten()
-                .any(|entry| entry.entity.id() == entity_id)
     }
 
     fn push_saveable_entity(
@@ -2281,26 +2083,6 @@ impl WorldEntityManager {
             entry.uuid
         );
         result.push(Arc::clone(&entry.entity));
-    }
-
-    fn push_unsaved_entity_report(
-        saved_chunks: &FxHashSet<ChunkPos>,
-        seen: &mut FxHashSet<i32>,
-        reports: &mut Vec<UnsavedEntityReport>,
-        entry: &EntityEntry,
-    ) {
-        if saved_chunks.contains(&entry.chunk)
-            || !entry.should_save()
-            || !seen.insert(entry.entity.id())
-        {
-            return;
-        }
-
-        reports.push(UnsavedEntityReport {
-            entity_id: entry.entity.id(),
-            uuid: entry.uuid,
-            chunk: entry.chunk,
-        });
     }
 
     fn remove_live_entry(state: &mut ManagerState, entity_id: i32) -> Option<EntityEntry> {

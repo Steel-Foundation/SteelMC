@@ -4,13 +4,14 @@ use std::thread;
 use std::time::Duration;
 
 use rustc_hash::FxHashMap;
+use tokio::runtime::Builder as RuntimeBuilder;
+use tokio::time::sleep;
+use toml::map::Map;
+
 use steel_utils::Identifier;
 use steel_utils::types::{Difficulty, GameType};
 use steel_worldgen::biomes::BiomeSourceKind;
 use steel_worldgen::density_functions::overworld::OverworldNoiseSettings;
-use tokio::runtime::Builder as RuntimeBuilder;
-use tokio::time::sleep;
-use toml::map::Map;
 
 use super::*;
 use crate::bootstrap::init_globals;
@@ -334,6 +335,11 @@ fn region_generation_rejects_unusable_requests() {
         panic!("a request lease should produce a receipt");
     };
     advance_until_receipt(chunk_map, added);
+    // Pin the holder so `process_unloads` keeps it in `unloading_chunks` for the MapInUse check.
+    let _pin = chunk_map
+        .chunks
+        .read_sync(&pos, |_, holder| Arc::clone(holder))
+        .expect("committed lease should install a holder");
     let Some(removed) = chunk_map.release_chunk_request_leases(&[pos], level) else {
         panic!("a request lease release should produce a receipt");
     };

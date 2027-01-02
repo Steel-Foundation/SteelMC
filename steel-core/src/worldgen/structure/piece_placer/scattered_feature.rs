@@ -1,6 +1,7 @@
 use std::sync::Weak;
 
 use glam::IVec3;
+
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::BlockStateProperties;
 use steel_registry::{Registry, vanilla_block_entity_types, vanilla_blocks};
@@ -8,13 +9,12 @@ use steel_utils::random::Random;
 use steel_utils::random::worldgen_random::WorldgenRandom;
 use steel_utils::{BlockPos, BlockStateId, BoundingBox, Direction, types::UpdateFlags};
 
+use super::StructurePiecePlacer;
 use crate::chunk::heightmap::HeightmapType;
 use crate::entity::SharedEntity;
 use crate::world::World;
 use crate::worldgen::region::WorldGenRegion;
 use crate::worldgen::template::StructureTemplate;
-
-use super::StructurePiecePlacer;
 
 pub(super) struct ScatteredFeaturePlacer<'a, 'world> {
     region: &'a mut WorldGenRegion<'world>,

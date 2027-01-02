@@ -6,6 +6,8 @@ use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::vanilla_damage_types;
 use steel_utils::{BlockPos, BlockStateId};
 
+use crate::entity::EntityCast as _;
+use crate::entity::Living;
 use crate::{
     behavior::{BlockBehavior, BlockPlaceContext},
     entity::{Entity, damage::DamageSource},
@@ -54,9 +56,10 @@ impl BlockBehavior for MagmaBlock {
     }
 
     fn step_on(&self, state: BlockStateId, world: &Arc<World>, pos: BlockPos, entity: &dyn Entity) {
-        if let Some(damage) =
-            Self::step_damage_amount(entity.is_stepping_carefully(), entity.is_living_entity())
-        {
+        if let Some(damage) = Self::step_damage_amount(
+            entity.is_stepping_carefully(),
+            entity.is_type::<Living<'_>>(),
+        ) {
             entity.hurt(
                 world,
                 &DamageSource::environment(&vanilla_damage_types::HOT_FLOOR),

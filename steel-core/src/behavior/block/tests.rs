@@ -1,7 +1,3 @@
-use crate::test_support::TestLevel;
-
-use super::*;
-
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{BlockStateProperties, SlabType};
 use steel_registry::init_vanilla_registry;
@@ -11,7 +7,9 @@ use steel_registry::vanilla_entities;
 use steel_registry::vanilla_fluids;
 use steel_registry::vanilla_items;
 
+use super::*;
 use crate::behavior::init_behaviors;
+use crate::test_support::TestLevel;
 
 #[test]
 fn default_spawn_rule_requires_full_up_support_and_low_light_emission() {
@@ -152,7 +150,7 @@ fn default_behavior_preserves_unported_simple_waterlogged_blocks() {
     );
     let behavior = DefaultBlockBehavior::new(&vanilla_blocks::LADDER);
     assert!(behavior.is_liquid_container(dry_ladder));
-    assert!(behavior.can_place_liquid(dry_ladder, &vanilla_fluids::WATER));
+    assert!(behavior.can_place_liquid(dry_ladder, FluidState::source(&vanilla_fluids::WATER),));
     assert!(behavior.place_liquid(
         &level,
         BlockPos::ZERO,
@@ -240,14 +238,15 @@ fn world_aabb_bounds_contains_all_boxes() {
 
 #[test]
 fn block_drops_and_harvesting_continue_their_named_sequences() {
+    use steel_registry::{item_stack::ItemStack, vanilla_blocks};
+    use steel_utils::random::Random;
+    use steel_utils::{BlockPos, ChunkPos};
+
     use crate::{
         behavior::{BlockLootContext, init_behaviors},
         loot::{LootContext, random_sequences::RandomSequences, vanilla_loot_tables},
         test_support::{fresh_test_world, insert_ready_full_chunk},
     };
-    use steel_registry::{item_stack::ItemStack, vanilla_blocks};
-    use steel_utils::random::Random;
-    use steel_utils::{BlockPos, ChunkPos};
 
     steel_registry::init_vanilla_registry();
     init_behaviors();

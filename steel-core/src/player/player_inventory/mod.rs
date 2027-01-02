@@ -2,11 +2,10 @@
 
 use std::sync::Arc;
 
-use smallvec::SmallVec;
 use text_components::TextComponent;
 
 use crate::{
-    inventory::{lock::ContainerId, menu::Menu},
+    inventory::menu::{Menu, OpenedContainers},
     player::Player,
     world::World,
 };
@@ -14,11 +13,12 @@ use crate::{
 mod container;
 mod core;
 mod equipment;
+mod loot;
 mod player_handlers;
 
+pub use self::core::PlayerInventory;
 pub use container::InvalidHotbarSlot;
 pub(crate) use container::armor_equipment;
-pub use core::PlayerInventory;
 pub use equipment::EquipmentSwapResult;
 
 /// Inputs supplied when an external menu factory is safe to execute.
@@ -113,7 +113,7 @@ impl PlayerInventorySyncState {
 struct OpenMenuDispatch {
     container_id: u8,
     overrides_player_slots: bool,
-    opened_containers: SmallVec<[ContainerId; 2]>,
+    opened_containers: OpenedContainers,
     actions: Vec<DeferredMenuAction>,
 }
 

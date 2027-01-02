@@ -1,24 +1,26 @@
 //! Context types and results for block and item interactions.
 
-use glam::DVec3;
 use std::sync::Arc;
+
+use glam::DVec3;
+
 use steel_math::{DEGREE_90, DEGREE_180, DEGREE_270};
 use steel_registry::blocks::properties::Direction;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::items::ItemRef;
+pub use steel_registry::items::item::BlockHitResult;
 use steel_utils::BlockPos;
 use steel_utils::locks::Shared;
 use steel_utils::types::InteractionHand;
 
 use crate::behavior::{BlockStateBehaviorExt, ITEM_BEHAVIORS};
-use crate::entity::{Entity, LivingEntity};
+use crate::entity::{Entity, Living};
 use crate::fluid::FluidStateExt;
 use crate::inventory::equipment::EquipmentSlot;
 use crate::inventory::lock::{ContainerLockGuard, ContainerRef};
 use crate::player::Player;
 use crate::player::player_inventory::PlayerInventory;
 use crate::world::World;
-pub use steel_registry::items::item::BlockHitResult;
 
 /// Result of an interaction (item use, block use, etc.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -717,7 +719,7 @@ enum InventoryTickSource<'a> {
         index: usize,
     },
     Equipment {
-        owner: &'a dyn LivingEntity,
+        owner: &'a Living<'a>,
         slot: EquipmentSlot,
     },
 }
@@ -755,7 +757,7 @@ impl<'a> InventoryTickContext<'a> {
 
     pub(crate) fn tick_equipment(
         world: &'a Arc<World>,
-        owner: &'a dyn LivingEntity,
+        owner: &'a Living<'a>,
         slots: impl IntoIterator<Item = EquipmentSlot>,
     ) {
         for slot in slots {
@@ -771,7 +773,7 @@ impl<'a> InventoryTickContext<'a> {
 
             let mut context = Self {
                 world,
-                owner,
+                owner: owner.entity(),
                 slot: Some(slot),
                 item,
                 source: InventoryTickSource::Equipment { owner, slot },

@@ -4,14 +4,6 @@ use std::sync::Arc;
 
 use rand::Rng;
 
-use crate::{
-    behavior::{
-        BlockBehavior, BlockPlaceContext, block::schedule_water_tick_if_waterlogged,
-        blocks::vegetation::bonemealable::Bonemealable,
-    },
-    fluid::fluid_state_to_block,
-    world::{LevelReader, ScheduledTickAccess, World},
-};
 use steel_macros::block_behavior;
 use steel_registry::{
     blocks::{
@@ -24,6 +16,14 @@ use steel_registry::{
 use steel_utils::{BlockPos, BlockStateId, types::UpdateFlags};
 
 use super::MangrovePropaguleBlock;
+use crate::{
+    behavior::{
+        BlockBehavior, BlockPlaceContext, block::schedule_water_tick_if_waterlogged,
+        blocks::vegetation::bonemealable::Bonemealable,
+    },
+    fluid::fluid_state_to_block,
+    world::{LevelReader, ScheduledTickAccess, World},
+};
 
 const DISTANCE: &IntProperty = &BlockStateProperties::DISTANCE;
 const PERSISTENT: &BoolProperty = &BlockStateProperties::PERSISTENT;
@@ -92,11 +92,10 @@ impl BlockBehavior for LeavesBlock {
         }
     }
     fn tick(&self, state: BlockStateId, world: &Arc<World>, pos: BlockPos) {
-        world.set_block(
-            pos,
-            Self::update_distance(state, world, pos),
-            UpdateFlags::UPDATE_ALL,
-        );
+        let new_state = Self::update_distance(state, world, pos);
+        if new_state != state {
+            world.set_block(pos, new_state, UpdateFlags::UPDATE_ALL);
+        }
     }
     fn update_shape(
         &self,
@@ -110,7 +109,7 @@ impl BlockBehavior for LeavesBlock {
         schedule_water_tick_if_waterlogged(state, world, pos);
 
         let distance_from_neighbor = Self::get_distance_at(neighbor_state) + 1;
-        if distance_from_neighbor != 1 || state.get_value(DISTANCE) != distance_from_neighbor {
+        if state.get_value(DISTANCE) != distance_from_neighbor {
             world.schedule_block_tick_default(pos, self.block, 1);
         }
         state
@@ -291,12 +290,11 @@ impl Bonemealable for MangroveLeavesBlock {
 mod tests {
     use steel_registry::{init_vanilla_registry, vanilla_blocks};
 
+    use super::*;
     use crate::{
         behavior::{BLOCK_BEHAVIORS, init_behaviors},
         test_support::TestLevel,
     };
-
-    use super::*;
 
     #[test]
     fn waterlogged_leaves_decay_into_water() {

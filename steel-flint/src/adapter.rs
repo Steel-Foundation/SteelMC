@@ -4,22 +4,25 @@
 //! allowing the Flint testing framework to create test worlds using the real steel-core
 //! World implementation.
 
-use crate::world::SteelTestWorld;
+use std::env::var;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
 use dotenvy::dotenv;
 use flint_core::results::TestSummary;
 use flint_core::test_spec::MinimalTestSpec;
 use flint_core::{FlintAdapter, FlintWorld, ServerInfo, TestLoader};
 use rustc_hash::FxHashSet;
 use serde::Deserialize;
-use std::env::var;
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
+use toml::from_str;
+
 use steel_core::behavior::block_behaviors::PLAIN_BLOCKS;
 use steel_core::behavior::{BLOCK_BEHAVIORS, ITEM_BEHAVIORS};
 use steel_core::entity::ENTITIES;
 use steel_registry::{REGISTRY, RegistryExt};
-use toml::from_str;
+
+use crate::world::SteelTestWorld;
 
 /// Adapter for running Flint tests against `SteelMC`.
 ///
@@ -312,9 +315,10 @@ pub fn print_failure_urls(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
     use crate::{TestLoader, TestRunner};
-    use std::sync::Arc;
 
     #[test]
     #[ignore = "needs FlintBenchmark tests (TEST_PATH); run with --ignored"]

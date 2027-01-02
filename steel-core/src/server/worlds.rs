@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 use small_map::FxSmallMap;
+
 use steel_utils::Identifier;
 
 use crate::config::{ResolvedDomainConfig, ResolvedWorldConfig};
@@ -249,26 +250,29 @@ mod tests {
 
     #[test]
     fn domain_uuid_lookup_excludes_replaced_worlds_without_retaining_worlds() {
-        use crate::entity::{SharedEntity, entities::PigEntity};
+        use std::sync::Arc;
+
+        use glam::DVec3;
+
+        use steel_registry::vanilla_entities;
+        use steel_utils::ChunkPos;
+
+        use crate::entity::{FromEntityBase as _, SharedEntity, entities::ChickenEntity};
         use crate::test_support::{
             fresh_test_derived_world, fresh_test_world_in_domain, insert_ready_full_chunk,
         };
-        use glam::DVec3;
-        use std::sync::Arc;
-        use steel_registry::vanilla_entities;
-        use steel_utils::ChunkPos;
 
         let primary_fixture = fresh_test_world_in_domain("directory", "overworld");
         let primary = &primary_fixture.world;
         let other_fixture = fresh_test_derived_world(primary, "other");
         let other = &other_fixture.world;
         insert_ready_full_chunk(other, ChunkPos::new(0, 0));
-        let owner: SharedEntity = Arc::new(PigEntity::new(
-            &vanilla_entities::PIG,
+        let owner: SharedEntity = ChickenEntity::new(
+            &vanilla_entities::CHICKEN,
             1,
             DVec3::ZERO,
             Arc::downgrade(other),
-        ));
+        );
         other
             .try_add_entity(Arc::clone(&owner))
             .expect("register owner");

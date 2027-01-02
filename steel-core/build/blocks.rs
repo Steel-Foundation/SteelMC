@@ -3,10 +3,11 @@
 //! Scans `src/behavior/blocks/**/*.rs` for structs annotated with `#[block_behavior]`,
 //! cross-references with `classes.json`, and generates `register_block_behaviors()`.
 
+use std::collections::BTreeSet;
+
 use proc_macro2::{Ident, Span};
 use quote::quote;
 use serde::Deserialize;
-use std::collections::BTreeSet;
 
 use crate::{
     common::{self, GeneratedImports, scan_object_behaviors},

@@ -4,6 +4,7 @@ use serde::{Deserialize, Deserializer, de::Error as _};
 use simdnbt::ToNbtTag;
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
 use smallvec::SmallVec;
+
 use steel_utils::Identifier;
 use steel_utils::random::Random;
 
@@ -143,7 +144,7 @@ pub fn pick_spawn_conditioned_entry<T: Copy>(
     biome: BiomeRef,
     random: &mut impl Random,
 ) -> Option<T> {
-    let mut selected = SmallVec::<[T; INLINE_MAX_PRIORITY_MATCHES]>::new();
+    let mut selected = SmallVec::<T, INLINE_MAX_PRIORITY_MATCHES>::new();
     let mut highest_priority = i32::MIN;
 
     for entry in entries {
@@ -194,9 +195,8 @@ pub fn insert_spawn_conditions(compound: &mut NbtCompound, entries: &[SpawnCondi
 mod tests {
     use steel_utils::random::{Random, RandomSplitter};
 
-    use crate::{init_vanilla_registry, vanilla_biomes};
-
     use super::{SpawnConditionEntry, pick_spawn_conditioned_entry};
+    use crate::{init_vanilla_registry, vanilla_biomes};
 
     static HIGH_DUPLICATE_SELECTORS: [SpawnConditionEntry; 2] = [
         SpawnConditionEntry {

@@ -5,12 +5,11 @@ use std::collections::BTreeSet;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
-use crate::density::{Axis, DensityFunction, MarkerType};
-
 use super::TranspilerInput;
 use super::context::TranspileContext;
 use super::graph::unwrap_markers;
 use super::naming::named_fn_ident;
+use crate::density::{Axis, DensityFunction, MarkerType};
 
 /// A deliberately small grammar: every accepted path preserves raw X and Z.
 /// References and unknown/coordinate-changing nodes decline the whole helper.

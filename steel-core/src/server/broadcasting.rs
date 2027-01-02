@@ -1,12 +1,14 @@
+use steel_protocol::packets::game::ChatTypeBound;
+use steel_registry::{RegistryEntry, vanilla_chat_types};
+
 use super::{
     Arc, CEntityEvent, CSystemChat, CTabList, CTickingState, CTickingStep, Color, CommandSender,
     CommandSource, DisplayResolutor, Entity, Modifier, Player, Server, SprintReport,
     TabListTickStats, TextComponent, Uuid, client_permission_event, command_tree_packet,
     translations,
 };
+use crate::entity::EntityMethods;
 use crate::player::chat::OutgoingChatMessage;
-use steel_protocol::packets::game::ChatTypeBound;
-use steel_registry::{RegistryEntry, vanilla_chat_types};
 
 impl Server {
     /// Logs and broadcasts a system chat message to online players.
@@ -110,14 +112,7 @@ impl Server {
 
     /// Broadcasts a sprint completion report to all players.
     pub(crate) fn broadcast_sprint_report(&self, report: &SprintReport) {
-        let message: TextComponent = translations::COMMANDS_TICK_SPRINT_REPORT
-            .message([
-                TextComponent::from(format!("{}", report.ticks_per_second)),
-                TextComponent::from(format!("{:.2}", report.ms_per_tick)),
-            ])
-            .into();
-
-        self.broadcast_system_chat(&message, None);
+        self.broadcast_system_chat(&report.message(), None);
     }
 
     pub(super) fn broadcast_player_join_message(

@@ -5,6 +5,7 @@ use std::str::FromStr;
 
 use simdnbt::FromNbtTag;
 use simdnbt::owned::NbtTag;
+
 use steel_utils::Identifier;
 use steel_utils::hash::{ComponentHasher, HashComponent};
 use steel_utils::serial::{ReadFrom, WriteTo};
@@ -82,6 +83,7 @@ mod tests {
 
     use simdnbt::FromNbtTag as _;
     use simdnbt::borrow::read_tag;
+
     use steel_utils::hash::HashComponent as _;
     use steel_utils::serial::{ReadFrom as _, WriteTo as _};
 
@@ -120,8 +122,9 @@ mod tests {
 
     #[test]
     fn direct_stream_holder_round_trips_but_is_not_persistent() {
-        use crate::painting_variant::PaintingVariantValue;
         use steel_utils::Identifier;
+
+        use crate::painting_variant::PaintingVariantValue;
 
         let component = PaintingVariantComponent::direct(PaintingVariantValue {
             width: -1,

@@ -1,14 +1,14 @@
-use steel_registry::vanilla_block_tags::BlockTag;
-
-use super::super::prelude::*;
-use super::super::runner::FeatureDecorationRunner;
-use crate::java_block_pos_set::JavaBlockPosSet;
-
-use rustc_hash::FxHashMap;
 use std::cell::{Cell, RefCell};
 
+use rustc_hash::FxHashMap;
+
+use steel_registry::vanilla_block_tags::BlockTag;
+
 use crate::block_entity::SharedBlockEntity;
+use crate::java_block_pos_set::JavaBlockPosSet;
 use crate::world::ScheduledTickAccess;
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 mod decorators;
 mod fallen;
@@ -20,7 +20,7 @@ mod trunk;
 
 /// Places a nested configured feature during tree decoration.
 pub(crate) type NestedFeaturePlacer<L> =
-    fn(&mut L, &Registry, &mut WorldgenRandom, &ConfiguredFeatureKind, BlockPos, i64) -> bool;
+    fn(&mut L, &Registry, &mut WorldgenRandom, &ConfiguredFeatureKind, BlockPos) -> bool;
 
 pub(crate) const fn no_nested_features<L>(
     _level: &mut L,
@@ -28,7 +28,6 @@ pub(crate) const fn no_nested_features<L>(
     _random: &mut WorldgenRandom,
     _kind: &ConfiguredFeatureKind,
     _origin: BlockPos,
-    _biome_zoom_seed: i64,
 ) -> bool {
     false
 }
@@ -40,7 +39,6 @@ impl FeatureDecorationRunner {
         random: &mut WorldgenRandom,
         config: &TreeConfiguration,
         origin: BlockPos,
-        biome_zoom_seed: i64,
         place_nested: NestedFeaturePlacer<L>,
     ) -> bool {
         if region.requires_live_write_preflight() {
@@ -73,7 +71,6 @@ impl FeatureDecorationRunner {
                 random,
                 &config.decorators,
                 &mut placement,
-                biome_zoom_seed,
                 place_nested,
             );
         }
@@ -487,9 +484,10 @@ const fn abs_i32(value: i32) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use steel_registry::{init_vanilla_registry, vanilla_blocks};
     use steel_worldgen::density_functions::overworld::OverworldNoiseSettings;
+
+    use super::*;
 
     struct WriteTestLevel {
         can_write: bool,

@@ -13,8 +13,118 @@ use std::{
 #[cfg(not(target_family = "wasm"))]
 use serde::{Serialize, de::DeserializeOwned};
 #[cfg(not(target_family = "wasm"))]
-use tokio::{fs, io::AsyncWriteExt};
+use tokio::fs;
 use wincode::{SchemaRead, SchemaWrite, config::DefaultConfig};
+
+#[cfg(not(target_family = "wasm"))]
+use crate::atomic_file;
+
+#[cfg(not(target_family = "wasm"))]
+const ZSTD_COMPRESSION_LEVEL: i32 = 3;
+
+#[cfg(not(target_family = "wasm"))]
+fn compress_wincode_payload(payload: &[u8]) -> io::Result<Vec<u8>> {
+    let mut compressor = zstd::bulk::Compressor::new(ZSTD_COMPRESSION_LEVEL)?;
+    compressor.include_checksum(true)?;
+    compressor.compress(payload)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn decompress_wincode_payload(path: &Path, compressed: &[u8]) -> io::Result<Vec<u8>> {
+    zstd::decode_all(compressed).map_err(|error| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "Invalid compressed binary saved data {}: {error}",
+                path.display()
+            ),
+        )
+    })
+}
+
+/// Monotonic revision token captured alongside a save snapshot.
+///
+/// Pass this back to [`DirtyRevision::mark_saved`] only after the snapshot is durably written.
+/// Failed, cancelled, or panicking writes—and mutations landing while a write is in flight—
+/// automatically leave the state dirty without manual rollback paths.
+#[must_use]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SaveRevision(u64);
+
+/// Revision-based dirty tracker for persistent state.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DirtyRevision {
+    current: u64,
+    saved: u64,
+}
+
+impl DirtyRevision {
+    /// Creates a clean tracker.
+    #[must_use]
+    pub const fn clean() -> Self {
+        Self {
+            current: 0,
+            saved: 0,
+        }
+    }
+
+    /// Creates a tracker that starts dirty (for example, when an initial file must be written).
+    #[must_use]
+    pub const fn dirty() -> Self {
+        Self {
+            current: 1,
+            saved: 0,
+        }
+    }
+
+    /// Creates a tracker from an initial boolean dirty flag.
+    #[must_use]
+    pub const fn from_dirty(is_dirty: bool) -> Self {
+        if is_dirty {
+            Self::dirty()
+        } else {
+            Self::clean()
+        }
+    }
+
+    /// Returns whether there are unsaved changes.
+    #[must_use]
+    pub const fn is_dirty(self) -> bool {
+        self.current != self.saved
+    }
+
+    /// Records a mutation, marking the tracker dirty.
+    pub const fn mark_dirty(&mut self) {
+        self.current = self.current.wrapping_add(1);
+        if self.current == self.saved {
+            self.current = self.current.wrapping_add(1);
+        }
+    }
+
+    /// Returns the revision to pass to [`Self::mark_saved`] if dirty, or `None` if clean.
+    #[must_use]
+    pub const fn pending(self) -> Option<SaveRevision> {
+        if self.is_dirty() {
+            Some(SaveRevision(self.current))
+        } else {
+            None
+        }
+    }
+
+    /// Marks `revision` as persisted.
+    ///
+    /// If no newer mutation occurred since `revision` was captured, the tracker becomes clean;
+    /// otherwise it remains dirty.
+    pub const fn mark_saved(&mut self, revision: SaveRevision) {
+        self.saved = revision.0;
+    }
+
+    /// Marks the current state clean without going through a snapshot token (for example,
+    /// after load or for RAM-only storage).
+    pub const fn mark_clean(&mut self) {
+        self.saved = self.current;
+    }
+}
 
 /// Built-in saved data entry names.
 pub mod names {
@@ -23,18 +133,21 @@ pub mod names {
     /// Vanilla `TicketStorage.TYPE`, persisted as `data/chunk_tickets.toml`.
     pub const CHUNK_TICKETS: SavedDataName = SavedDataName::trusted("chunk_tickets");
     /// Cached concentric-ring positions, persisted as `data/structure_rings.bin`.
+    /// v3: Zstd-compressed payload with frame checksum.
     pub const STRUCTURE_RINGS: WincodeSavedDataName =
-        WincodeSavedDataName::trusted("structure_rings", *b"STLR", 2);
+        WincodeSavedDataName::trusted("structure_rings", *b"STSR", 3);
     /// Domain command scoreboard, persisted through the domain default world.
     pub const SCOREBOARD: SavedDataName = SavedDataName::trusted("scoreboard");
-    /// Domain command storage, persisted through the domain default world.
-    pub const COMMAND_STORAGE: SavedDataName = SavedDataName::trusted("command_storage");
+    /// Domain command storage, persisted as `data/command_storage.bin`.
+    pub const COMMAND_STORAGE: WincodeSavedDataName =
+        WincodeSavedDataName::trusted("command_storage", *b"STCS", 1);
     /// Named random sequences shared by a domain's worlds.
     pub const RANDOM_SEQUENCES: SavedDataName = SavedDataName::trusted("random_sequences");
     /// Domain map ID allocation and the list of persisted maps.
     pub const MAP_INDEX: SavedDataName = SavedDataName::trusted("maps");
     /// Individual domain map pixels and persistent markers.
-    pub const MAP_DATA: WincodeSavedDataName = WincodeSavedDataName::trusted("map", *b"STLM", 1);
+    /// v2: Zstd-compressed payload with frame checksum and validated color array length.
+    pub const MAP_DATA: WincodeSavedDataName = WincodeSavedDataName::trusted("map", *b"STLM", 2);
 }
 
 /// Name of a per-world saved data entry.
@@ -153,13 +266,23 @@ impl SavedDataManager {
         let Some(path) = self.wincode_path_for(name) else {
             return Ok(());
         };
+        let bytes = Self::encode_wincode(name, data)?;
+        Self::write_entry(&path, &bytes).await
+    }
+
+    fn encode_wincode<T>(name: WincodeSavedDataName, data: &T) -> io::Result<Vec<u8>>
+    where
+        T: SchemaWrite<DefaultConfig, Src = T>,
+    {
         let payload = wincode::serialize(data)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+        #[cfg(not(target_family = "wasm"))]
+        let payload = compress_wincode_payload(&payload)?;
         let mut bytes = Vec::with_capacity(6 + payload.len());
         bytes.extend_from_slice(&name.magic);
         bytes.extend_from_slice(&name.version.to_le_bytes());
         bytes.extend_from_slice(&payload);
-        Self::write_atomic(&path, &bytes).await
+        Ok(bytes)
     }
 
     /// Creates saved-data storage rooted at `world_dir/data`.
@@ -181,11 +304,11 @@ impl SavedDataManager {
         let Some(path) = self.wincode_path_for(name) else {
             return Ok(None);
         };
-        if !path.exists() {
-            return Ok(None);
-        }
-
-        let bytes = sync_fs::read(&path)?;
+        let bytes = match sync_fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
         Self::decode_wincode(&path, &bytes, name).map(Some)
     }
 
@@ -212,6 +335,11 @@ impl SavedDataManager {
             ));
         }
 
+        #[cfg(not(target_family = "wasm"))]
+        let payload = decompress_wincode_payload(path, payload)?;
+        #[cfg(not(target_family = "wasm"))]
+        let payload = payload.as_slice();
+
         wincode::deserialize_exact(payload).map_err(|error| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -230,11 +358,11 @@ impl SavedDataManager {
         let Some(path) = self.path_for(name) else {
             return Ok(T::default());
         };
-        if !path.exists() {
-            return Ok(T::default());
-        }
-
-        let content = fs::read_to_string(&path).await?;
+        let content = match fs::read_to_string(&path).await {
+            Ok(content) => content,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(T::default()),
+            Err(error) => return Err(error),
+        };
         toml::from_str(&content).map_err(|error| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -255,13 +383,15 @@ impl SavedDataManager {
             sync_fs::create_dir_all(parent)?;
         }
 
-        let payload = wincode::serialize(data)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
-        let mut bytes = Vec::with_capacity(6 + payload.len());
-        bytes.extend_from_slice(&name.magic);
-        bytes.extend_from_slice(&name.version.to_le_bytes());
-        bytes.extend_from_slice(&payload);
-        sync_fs::write(path, bytes)
+        let bytes = Self::encode_wincode(name, data)?;
+        #[cfg(not(target_family = "wasm"))]
+        {
+            atomic_file::write_sync(&path, &bytes)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            sync_fs::write(path, bytes)
+        }
     }
 
     /// Saves a typed value by syncing a new file before replacing the saved file.
@@ -275,40 +405,15 @@ impl SavedDataManager {
         };
         let content = toml::to_string_pretty(data)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-        Self::write_atomic(&path, content.as_bytes()).await
+        Self::write_entry(&path, content.as_bytes()).await
     }
 
     #[cfg(not(target_family = "wasm"))]
-    async fn write_atomic(path: &Path, content: &[u8]) -> io::Result<()> {
+    async fn write_entry(path: &Path, content: &[u8]) -> io::Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).await?;
         }
-        let temp_path = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
-        let mut file = fs::File::create_new(&temp_path).await?;
-        let result = async {
-            file.write_all(content).await?;
-            file.sync_all().await?;
-            drop(file);
-            fs::rename(&temp_path, &path).await?;
-            if cfg!(unix)
-                && let Some(parent) = path.parent()
-            {
-                fs::File::open(parent).await?.sync_all().await?;
-            }
-            Ok(())
-        }
-        .await;
-        if result.is_err()
-            && let Err(error) = fs::remove_file(&temp_path).await
-            && error.kind() != io::ErrorKind::NotFound
-        {
-            tracing::warn!(
-                %error,
-                path = %temp_path.display(),
-                "Failed to remove an uncommitted saved-data temporary file"
-            );
-        }
-        result
+        atomic_file::write(path, content).await
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -342,7 +447,6 @@ mod tests {
     };
 
     use serde::{Deserialize, Serialize};
-
     use wincode::{SchemaRead, SchemaWrite};
 
     use super::{SavedDataManager, SavedDataName, WincodeSavedDataName, sync_fs};
@@ -519,6 +623,16 @@ mod tests {
         let error = manager
             .sync_load_wincode::<TestBinaryData>(newer_format)
             .expect_err("mismatched binary format version should fail");
+        assert_eq!(error.kind(), ErrorKind::InvalidData);
+
+        let mut corrupted = bytes;
+        let last = corrupted.len() - 1;
+        corrupted[last] ^= 0xFF;
+        sync_fs::write(dir.join("data").join("test_binary_data.bin"), corrupted)
+            .expect("corrupted binary file should write");
+        let error = manager
+            .sync_load_wincode::<TestBinaryData>(TEST_BINARY_DATA)
+            .expect_err("corrupted binary payload checksum should fail");
         assert_eq!(error.kind(), ErrorKind::InvalidData);
     }
 

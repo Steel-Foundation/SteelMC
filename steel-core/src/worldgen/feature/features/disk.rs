@@ -1,5 +1,5 @@
-use super::super::prelude::*;
-use super::super::runner::FeatureDecorationRunner;
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_disk_feature(
@@ -18,9 +18,7 @@ impl FeatureDecorationRunner {
             origin.offset(-radius, 0, -radius),
             origin.offset(radius, 0, radius),
             |column_pos| {
-                let dx = column_pos.x() - origin.x();
-                let dz = column_pos.z() - origin.z();
-                if dx * dx + dz * dz <= radius * radius {
+                if column_pos.squared_distance_2d(origin) <= i64::from(radius * radius) {
                     placed_any |= Self::place_disk_column(
                         region, registry, random, config, top, bottom, column_pos,
                     );

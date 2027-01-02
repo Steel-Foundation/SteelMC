@@ -7,7 +7,8 @@ use steel_registry::stat::vanilla_stat_types;
 use steel_registry::vanilla_items;
 
 use crate::behavior::{InteractionResult, ItemBehavior, UseItemContext};
-use crate::entity::Entity as _;
+use crate::entity::ItemSteerable;
+use crate::entity::prelude::*;
 use crate::player::Player;
 
 /// Food on a stick item behavior.
@@ -43,7 +44,7 @@ impl ItemBehavior for FoodOnAStickItem {
         if vehicle.entity_type() != self.can_interact_with {
             return Self::pass_without_boost(context.player, item);
         }
-        let Some(steerable) = vehicle.as_item_steerable() else {
+        let Some(steerable) = vehicle.cast::<dyn ItemSteerable>() else {
             return Self::pass_without_boost(context.player, item);
         };
         if !steerable.boost() {

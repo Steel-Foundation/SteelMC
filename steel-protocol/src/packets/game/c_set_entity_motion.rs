@@ -3,6 +3,7 @@
 use std::io::{Result, Write};
 
 use glam::DVec3;
+
 use steel_macros::ClientPacket;
 use steel_registry::packets::play::C_SET_ENTITY_MOTION;
 use steel_utils::{codec::VarInt, serial::WriteTo};

@@ -1,13 +1,4 @@
 //! Bucket item behavior implementation.
-use crate::behavior::context::InteractionResult;
-use crate::behavior::item_utils::create_filled_result;
-use crate::behavior::{
-    BLOCK_BEHAVIORS, BlockStateBehaviorExt, FLUID_BEHAVIORS, ItemBehavior, UseItemContext,
-    pickup_waterlogged_block,
-};
-use crate::entity::Entity;
-use crate::fluid::{fluid_state_to_block, is_lava_fluid, is_water_fluid};
-use crate::world::RaytraceAction;
 use steel_macros::item_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::Direction;
@@ -23,6 +14,16 @@ use steel_registry::vanilla_items;
 use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId};
 
+use crate::behavior::context::InteractionResult;
+use crate::behavior::item_utils::create_filled_result;
+use crate::behavior::{
+    BLOCK_BEHAVIORS, BlockStateBehaviorExt, FLUID_BEHAVIORS, ItemBehavior, UseItemContext,
+    pickup_waterlogged_block,
+};
+use crate::entity::Entity;
+use crate::entity::EntityMethods;
+use crate::fluid::{fluid_state_to_block, is_lava_fluid, is_water_fluid};
+use crate::world::RaytraceAction;
 use crate::world::game_event::GameEventContext;
 
 /// A bucket holding `content`, or the empty bucket when `content` is the empty fluid.
@@ -179,7 +180,11 @@ fn use_filled_bucket(fluid: FluidRef, context: &mut UseItemContext) -> Interacti
         let behavior = BLOCK_BEHAVIORS.get_behavior(state.get_block());
         let is_liquid_container = state.is_liquid_container();
         let can_place_liquid = is_liquid_container
-            && behavior.can_place_liquid_with_player(state, fluid, Some(context.player));
+            && behavior.can_place_liquid_with_player(
+                state,
+                FluidState::source(fluid),
+                Some(context.player),
+            );
         let can_replace = state.can_be_replaced_by_fluid(fluid);
 
         if !can_replace && !can_place_liquid {
@@ -189,6 +194,9 @@ fn use_filled_bucket(fluid: FluidRef, context: &mut UseItemContext) -> Interacti
         // Water-tagged fluids fizz out where water evaporates (e.g. the Nether).
         // TODO: Read the per-position WATER_EVAPORATES attribute once Steel has environment attributes.
         if is_water_fluid(fluid) && context.world.dimension_type.water_evaporates {
+            if !context.world.is_in_valid_bounds(pos) {
+                return false;
+            }
             context
                 .world
                 .level_event(level_events::PARTICLES_WATER_EVAPORATING, pos, 0, None);
@@ -263,9 +271,10 @@ fn use_filled_bucket(fluid: FluidRef, context: &mut UseItemContext) -> Interacti
 /// Whether the player may use the held bucket against the `direction` face of `pos`.
 fn may_use_bucket_at(context: &UseItemContext, pos: BlockPos, direction: Direction) -> bool {
     let item = context.inv.with_item(|item| item.clone());
-    context
-        .player
-        .may_use_item_at(direction.relative(pos), direction, &item)
+    context.world.may_interact(context.player, pos)
+        && context
+            .player
+            .may_use_item_at(direction.relative(pos), direction, &item)
 }
 
 fn play_empty_sound_and_event(context: &UseItemContext, pos: BlockPos, fluid: FluidRef) {
@@ -304,13 +313,10 @@ fn filled_bucket_primary_pos(
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        behavior::init_behaviors,
-        player::game_mode::use_item,
-        test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk},
-    };
-    use glam::DVec3;
     use std::sync::Arc;
+
+    use glam::DVec3;
+
     use steel_registry::{
         RegistryHolderSet,
         data_component_predicate::DataComponentMatchers,
@@ -327,6 +333,11 @@ mod tests {
     };
 
     use super::*;
+    use crate::{
+        behavior::init_behaviors,
+        player::game_mode::use_item,
+        test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk},
+    };
 
     #[test]
     fn filled_water_bucket_targets_non_waterlogged_liquid_container_in_place() {

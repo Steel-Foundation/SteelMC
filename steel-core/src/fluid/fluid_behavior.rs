@@ -4,13 +4,14 @@ use std::sync::Arc;
 
 use glam::DVec3;
 
-use crate::entity::{Entity, InsideBlockEffectCollector};
-use crate::world::World;
 use steel_registry::blocks::properties::Direction;
 use steel_registry::fluid::{FluidRef, FluidState};
 use steel_registry::items::ItemRef;
 use steel_registry::sound_event::SoundEventRef;
 use steel_utils::{BlockPos, BlockStateId};
+
+use crate::entity::{Entity, InsideBlockEffectCollector};
+use crate::world::World;
 
 /// Trait for fluid behavior implementations.
 /// Conceptual equivalent of Minecraft's `Fluid` class.
@@ -27,8 +28,6 @@ pub trait FluidBehavior: Send + Sync {
     /// Checks if this fluid is the same type as another fluid ref.
     ///
     /// Used to determine if fluids can flow into each other.
-    ///
-    /// **Override required** for any fluid that has both a source and a flowing variant
     fn is_same(&self, other: FluidRef) -> bool {
         self.fluid_type() == other
     }
@@ -68,7 +67,7 @@ pub trait FluidBehavior: Send + Sync {
         fluid_state: FluidState,
         world: &Arc<World>,
         pos: BlockPos,
-        other_fluid: FluidRef,
+        other_fluid: FluidState,
         direction: Direction,
     ) -> bool;
 
@@ -99,6 +98,11 @@ pub trait FluidBehavior: Send + Sync {
         entity: &dyn Entity,
         effect_collector: &mut InsideBlockEffectCollector,
     ) {
+    }
+
+    /// How strongly this fluid's current pushes entities.
+    fn entity_flow_scale(&self, _world: &Arc<World>) -> f64 {
+        0.0
     }
 
     /// Gets the explosion resistance of this fluid.

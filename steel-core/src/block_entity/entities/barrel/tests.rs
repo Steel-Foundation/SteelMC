@@ -1,4 +1,11 @@
+use std::sync::Arc;
+
+use simdnbt::owned::NbtTag;
+
+use steel_registry::data_components::vanilla_components::CONTAINER_LOOT;
 use steel_registry::{init_vanilla_registry, item_stack::ItemStack, vanilla_blocks, vanilla_items};
+use steel_utils::random::{Random as _, RandomSource, legacy_random::LegacyRandom};
+use steel_utils::{ChunkPos, Direction, Identifier, types::UpdateFlags};
 
 use super::*;
 use crate::inventory::container::Container as _;
@@ -8,11 +15,6 @@ use crate::{
     inventory::lock::ContainerLockGuard,
     test_support::{fresh_test_world, insert_ready_full_chunk},
 };
-use simdnbt::owned::NbtTag;
-use std::sync::Arc;
-use steel_registry::data_components::vanilla_components::CONTAINER_LOOT;
-use steel_utils::random::{Random as _, RandomSource, legacy_random::LegacyRandom};
-use steel_utils::{ChunkPos, Direction, Identifier, types::UpdateFlags};
 
 fn pending(seed: i64) -> SeededContainerLoot {
     SeededContainerLoot::new(Identifier::vanilla_static("chests/spawn_bonus_chest"), seed)
@@ -48,10 +50,8 @@ fn locked_barrel_preserves_custom_name_and_lock_on_reload() {
 
 #[test]
 fn placed_name_and_lock_survive_reload_and_control_opening() {
-    use crate::{
-        behavior::BlockLootContext,
-        test_support::{TestPlayerBuilder, use_block},
-    };
+    use text_components::TextComponent;
+
     use steel_registry::{
         RegistryHolderSet,
         data_component_predicate::DataComponentMatchers,
@@ -61,7 +61,11 @@ fn placed_name_and_lock_survive_reload_and_control_opening() {
         },
         item_predicate::{IntBounds, ItemPredicate, LockCode},
     };
-    use text_components::TextComponent;
+
+    use crate::{
+        behavior::BlockLootContext,
+        test_support::{TestPlayerBuilder, use_block},
+    };
 
     init_vanilla_registry();
     init_behaviors();
@@ -247,7 +251,13 @@ fn missing_loot_table_fills_as_empty_once_and_preserves_existing_items() {
             .container
             .lock()
             .set_item(0, ItemStack::with_count(&vanilla_items::STONE, 3));
-        *fixture.world.loot_random.lock() = RandomSource::Legacy(LegacyRandom::from_seed(42));
+        fixture
+            .world
+            .with_loot_random(None, 0, |random| {
+                *random = RandomSource::Legacy(LegacyRandom::from_seed(42));
+                Ok(())
+            })
+            .expect("reset world random");
         let mut expected_random = LegacyRandom::from_seed(42);
         if seed == 0 {
             // Vanilla fill shuffles empty slots even when the table has no pools.
@@ -273,7 +283,10 @@ fn missing_loot_table_fills_as_empty_once_and_preserves_existing_items() {
         assert!(saved.get("LootTable").is_none());
         assert!(saved.get("Items").is_some());
         assert_eq!(
-            fixture.world.loot_random.lock().next_i64(),
+            fixture
+                .world
+                .with_loot_random(None, 0, |random| Ok(random.next_i64()))
+                .expect("world random"),
             expected_random.next_i64()
         );
 
@@ -307,15 +320,17 @@ fn comparator_access_unpacks_pending_loot_without_recursive_locking() {
             world.as_ref(),
             pos,
             Direction::North,
-        );
+        )
+        .expect("analog output");
     assert!(signal > 0);
     assert!(loot.loot_table().is_none());
 }
 
 #[test]
 fn opening_generates_loot_but_spectators_leave_pending_barrels_closed() {
-    use crate::test_support::{TestPlayerBuilder, use_block};
     use steel_utils::types::GameType;
+
+    use crate::test_support::{TestPlayerBuilder, use_block};
 
     init_vanilla_registry();
     init_behaviors();
@@ -347,10 +362,11 @@ fn opening_generates_loot_but_spectators_leave_pending_barrels_closed() {
 
 #[test]
 fn barrel_tracks_viewers_and_rechecks_open_state() {
-    use crate::player::ResetReason;
-    use crate::test_support::{TestPlayerBuilder, tick_test_world, use_block};
     use steel_registry::blocks::block_state_ext::BlockStateExt as _;
     use steel_utils::types::GameType;
+
+    use crate::player::ResetReason;
+    use crate::test_support::{TestPlayerBuilder, tick_test_world, use_block};
 
     init_vanilla_registry();
     init_behaviors();
@@ -436,7 +452,7 @@ fn barrel_tracks_viewers_and_rechecks_open_state() {
     world.remove_player_for_world_change(&first);
     world.remove_player_for_world_change(&second);
     let chunk_map = &world.chunk_map;
-    chunk_map.stop_generation_refill_loop();
+    chunk_map.stop_generation_scheduler();
     chunk_map.task_tracker.close();
     chunk_map
         .chunk_runtime
@@ -496,4 +512,79 @@ fn pre_remove_preserves_slots_for_existing_menu_references() {
     let container = barrel.storage.container.lock();
     assert_eq!(container.items().len(), BARREL_SLOTS);
     assert!(container.items().iter().all(ItemStack::is_empty));
+}
+
+#[test]
+fn removing_a_barrel_updates_comparators_reading_through_a_block() {
+    use steel_registry::blocks::properties::BlockStateProperties;
+    use steel_utils::{ChunkPos, Direction, Downcast as _, types::UpdateFlags};
+
+    use crate::test_support::{fresh_test_world, insert_ready_full_chunk, tick_test_world};
+
+    init_vanilla_registry();
+    init_behaviors();
+    let world_fixture = fresh_test_world("barrel_removal_comparator");
+    let world = &world_fixture.world;
+    let barrel_pos = BlockPos::new(8, 64, 8);
+    let wall_pos = barrel_pos.relative(Direction::West);
+    let comparator_pos = wall_pos.relative(Direction::West);
+    insert_ready_full_chunk(world, ChunkPos::from_block_pos(barrel_pos));
+
+    assert!(world.set_block(
+        wall_pos,
+        vanilla_blocks::STONE.default_state(),
+        UpdateFlags::UPDATE_NONE,
+    ));
+    assert!(world.set_block(
+        comparator_pos.below(),
+        vanilla_blocks::STONE.default_state(),
+        UpdateFlags::UPDATE_NONE,
+    ));
+    assert!(world.set_block(
+        barrel_pos,
+        vanilla_blocks::BARREL.default_state(),
+        UpdateFlags::UPDATE_NONE,
+    ));
+    let comparator_state = vanilla_blocks::COMPARATOR
+        .default_state()
+        .set_value(&BlockStateProperties::HORIZONTAL_FACING, Direction::East);
+    assert!(world.set_block(comparator_pos, comparator_state, UpdateFlags::UPDATE_NONE));
+
+    let barrel = world
+        .get_block_entity(barrel_pos)
+        .expect("barrel block entity");
+    let barrel = barrel
+        .downcast_ref::<BarrelBlockEntity>()
+        .expect("barrel entity");
+    barrel
+        .storage
+        .container
+        .lock()
+        .set_item(0, ItemStack::new(&vanilla_items::STONE));
+    barrel.set_changed();
+
+    for tick in 1..=4 {
+        tick_test_world(world, tick, true);
+    }
+    assert!(
+        world
+            .get_block_state(comparator_pos)
+            .get_value(&BlockStateProperties::POWERED)
+    );
+
+    assert!(world.set_block(
+        barrel_pos,
+        vanilla_blocks::AIR.default_state(),
+        UpdateFlags::UPDATE_ALL,
+    ));
+    assert!(world.has_scheduled_block_tick(comparator_pos, &vanilla_blocks::COMPARATOR));
+
+    for tick in 5..=8 {
+        tick_test_world(world, tick, true);
+    }
+    assert!(
+        !world
+            .get_block_state(comparator_pos)
+            .get_value(&BlockStateProperties::POWERED)
+    );
 }

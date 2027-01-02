@@ -1,5 +1,5 @@
-use super::super::prelude::*;
-use super::super::runner::FeatureDecorationRunner;
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_block_pile_feature(
@@ -20,9 +20,7 @@ impl FeatureDecorationRunner {
             origin.offset(-x_radius, 0, -z_radius),
             origin.offset(x_radius, 1, z_radius),
             |pos| {
-                let dx = origin.x() - pos.x();
-                let dz = origin.z() - pos.z();
-                let distance_squared = (dx * dx + dz * dz) as f32;
+                let distance_squared = origin.squared_distance_2d(pos) as f32;
                 if distance_squared <= random.next_f32() * 10.0 - random.next_f32() * 6.0
                     || random.next_f32() < 0.031
                 {

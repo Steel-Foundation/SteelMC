@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_macros::item_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::item_stack::ItemStack;
@@ -11,7 +12,7 @@ use steel_utils::WorldAabb;
 
 use crate::behavior::{InteractionResult, ItemBehavior, UseOnContext};
 use crate::entity::entities::EndCrystalEntity;
-use crate::entity::next_entity_id;
+use crate::entity::{FromEntityBase as _, next_entity_id};
 use crate::world::game_event::GameEventContext;
 
 /// Places an end crystal on top of obsidian or bedrock.
@@ -48,7 +49,7 @@ impl ItemBehavior for EndCrystalItem {
             Arc::downgrade(world),
         );
         crystal.set_show_bottom(false);
-        if let Err(error) = world.try_add_entity(Arc::new(crystal)) {
+        if let Err(error) = world.try_add_entity(crystal) {
             log::warn!("Failed to add end crystal at {above:?}: {error}");
             return InteractionResult::Fail;
         }
@@ -69,6 +70,7 @@ mod tests {
     use std::sync::Arc;
 
     use glam::DVec3;
+
     use steel_registry::blocks::BlockRef;
     use steel_registry::item_stack::ItemStack;
     use steel_registry::{vanilla_blocks, vanilla_entities, vanilla_items};
@@ -79,7 +81,8 @@ mod tests {
     use crate::behavior::{BlockHitResult, InteractionResult};
     use crate::bootstrap::init_globals;
     use crate::entity::entities::EndCrystalEntity;
-    use crate::entity::{Entity as _, SharedEntity, next_entity_id};
+    use crate::entity::prelude::*;
+    use crate::entity::{SharedEntity, next_entity_id};
     use crate::player::{Player, game_mode::use_item_on};
     use crate::test_support::{
         TestPlayerBuilder, TestWorld, fresh_test_world, insert_ready_full_chunk,
@@ -193,9 +196,7 @@ mod tests {
             DVec3::new(8.5, 66.5, 8.5),
             Arc::downgrade(world),
         );
-        world
-            .try_add_entity(Arc::new(blocker))
-            .expect("blocker should spawn");
+        world.try_add_entity(blocker).expect("blocker should spawn");
 
         assert_eq!(use_crystal(&fixture), InteractionResult::Fail);
         assert_eq!(crystals(&fixture).len(), 1);

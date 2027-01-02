@@ -1,9 +1,10 @@
+use tokio::runtime::Builder;
+
 use steel_registry::dimension_type::DimensionTypeRef;
 use steel_registry::{
     init_vanilla_registry, vanilla_blocks, vanilla_dimension_types, vanilla_game_rules,
 };
 use steel_utils::types::UpdateFlags;
-use tokio::runtime::Builder;
 
 use super::*;
 use crate::behavior::init_behaviors;
@@ -25,7 +26,7 @@ fn with_search_world<R>(
     let world = &fixture.world;
     let result = test(world);
 
-    world.chunk_map.stop_generation_refill_loop();
+    world.chunk_map.stop_generation_scheduler();
     world.chunk_map.task_tracker.close();
     runtime.block_on(world.chunk_map.task_tracker.wait());
     result

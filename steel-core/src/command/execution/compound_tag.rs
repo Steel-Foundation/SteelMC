@@ -1,9 +1,11 @@
 //! Compound Tag command arguments.
 
-use crate::command::brigadier::{CommandSyntaxError, CommandSyntaxErrorKind, StringReader};
 use simdnbt::owned::NbtCompound;
-use steel_utils::nbt::parse_snbt_compound_argument;
 use text_components::TextComponent;
+
+use steel_utils::nbt::parse_snbt_compound_argument;
+
+use crate::command::brigadier::{CommandSyntaxError, CommandSyntaxErrorKind, StringReader};
 
 pub(super) fn parse_compound_tag(
     reader: &mut StringReader<'_>,

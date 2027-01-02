@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
+use steel_registry::data_components::vanilla_components::MAP_ID;
 use steel_registry::data_components::vanilla_components::MapId;
 use steel_utils::locks::SyncMutex;
 
 use super::MapItemSavedData;
 use crate::world::World;
 use crate::{inventory::container::Container, player::Player};
-use steel_registry::data_components::vanilla_components::MAP_ID;
 
 impl World {
     /// Resolves a map through the shared map namespace of this world's domain.

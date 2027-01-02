@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::BlockRef;
 use steel_registry::vanilla_blocks;
@@ -8,7 +10,6 @@ use super::spreading_grass_block::SpreadingGrassBlock;
 use crate::behavior::block::BlockBehavior;
 use crate::behavior::context::BlockPlaceContext;
 use crate::world::{ScheduledTickAccess, World};
-use std::sync::Arc;
 
 /// Behavior for grass blocks.
 // TODO: Implement bonemeal behavior.

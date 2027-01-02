@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use rand::{Rng, RngExt};
+
 use steel_macros::block_behavior;
 use steel_registry::{
     TagRef,
@@ -14,19 +15,14 @@ use steel_registry::{
 };
 use steel_utils::{BlockPos, BlockStateId, Direction, types::UpdateFlags};
 
-use crate::{
-    behavior::{
-        BlockBehavior, BlockPlaceContext,
-        blocks::vegetation::{
-            Vegetation,
-            crop_block::{CROP_GROWTH_CHANCE_BASE, crop_growth_speed},
-            default_surviving_state,
-            vegetation_block::{survival_update_shape, vegetation_can_survive},
-        },
-    },
-    block_entity::SharedBlockEntity,
-    world::{LevelAccessor, LevelReader, ScheduledTickAccess, World},
+use crate::behavior::blocks::vegetation::crop_block::{CROP_GROWTH_CHANCE_BASE, crop_growth_speed};
+use crate::behavior::blocks::vegetation::vegetation_block::{
+    survival_update_shape, vegetation_can_survive,
 };
+use crate::behavior::blocks::vegetation::{Vegetation, default_surviving_state};
+use crate::behavior::{BlockBehavior, BlockPlaceContext};
+use crate::block_entity::SharedBlockEntity;
+use crate::world::{LevelAccessor, LevelReader, ScheduledTickAccess, World};
 
 const AGE: &IntProperty = &BlockStateProperties::AGE_7;
 const FACING: &EnumProperty<Direction> = &BlockStateProperties::HORIZONTAL_FACING;
@@ -219,14 +215,14 @@ mod tests {
     use std::convert::Infallible;
 
     use rand::TryRng;
+
     use steel_registry::{
         init_vanilla_registry, vanilla_block_tags::BlockTag, vanilla_blocks, vanilla_items,
     };
 
-    use crate::{chunk::light::MAX_LIGHT_LEVEL, test_support::TestLevel};
-
-    use super::super::bonemealable::Bonemealable;
     use super::*;
+    use crate::behavior::blocks::vegetation::bonemealable::Bonemealable;
+    use crate::{chunk::light::MAX_LIGHT_LEVEL, test_support::TestLevel};
 
     #[derive(Default)]
     struct ZeroRng;

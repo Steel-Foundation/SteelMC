@@ -6,18 +6,20 @@ use std::{
 use simdnbt::ToNbtTag;
 use simdnbt::borrow::{BaseNbtCompound as BorrowedNbtCompound, NbtCompound as NbtCompoundView};
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
-use steel_registry::data_components::vanilla_components::{
-    CONTAINER, CONTAINER_LOOT, SeededContainerLoot,
+
+use steel_registry::data_components::{
+    DataComponentMap, ItemContainerContents,
+    vanilla_components::{CONTAINER, CONTAINER_LOOT, SeededContainerLoot},
 };
 use steel_registry::item_stack::ItemStack;
 use steel_registry::{RegistryExt, block_entity_type::BlockEntityTypeRef};
 use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey, locks::SyncMutex};
 
 use crate::block_entity::{BlockEntityBase, ImplicitComponentGetter, RandomizableContainer};
-use crate::entity::{LivingEntity, entity_loot_ref, living_loot_equipment};
+use crate::entity::{entity_loot_ref, living_entity::Parts as _, living_loot_equipment};
 use crate::inventory::container::{Container, load_all_items};
 use crate::inventory::lock::{ContainerRef, SharedContainer};
-use crate::loot::{GeneratedLoot, LOOT_TABLES, LootContext, LootError, LootResult};
+use crate::loot::{GeneratedLoot, LOOT_TABLES, LootContext, OperationResult};
 use crate::player::Player;
 use crate::world::World;
 
@@ -31,8 +33,6 @@ pub(crate) struct RandomizableContainerStorage {
 pub(crate) struct RandomizableContainerInventory {
     items: Vec<ItemStack>,
     loot_table: Option<SeededContainerLoot>,
-    generation: u64,
-    unpacking: bool,
 }
 
 // SAFETY: This key is owned by Steel and uniquely identifies the independently
@@ -55,8 +55,6 @@ impl RandomizableContainerStorage {
         let container = Arc::new(SyncMutex::new(RandomizableContainerInventory {
             items: vec![ItemStack::empty(); slots],
             loot_table: None,
-            generation: 0,
-            unpacking: false,
         }));
         let shared_container: SharedContainer =
             Arc::<SyncMutex<RandomizableContainerInventory>>::clone(&container);
@@ -73,21 +71,23 @@ impl RandomizableContainerStorage {
     }
 
     pub(crate) fn pre_remove_side_effects(&self, pos: BlockPos) {
+        let Some(world) = self.base.level() else {
+            Self::take_items(&self.container);
+            return;
+        };
         if let Err(error) = self.unpack_loot_table(None) {
             log::error!("Could not unpack container loot at {pos:?} before removal: {error}");
             return;
         }
-        let items = {
-            let mut container = self.container.lock();
-            let slots = container.items.len();
-            mem::replace(&mut container.items, vec![ItemStack::empty(); slots])
-        };
-        let Some(world) = self.base.level() else {
-            return;
-        };
-        for item in items {
+        for item in Self::take_items(&self.container) {
             world.drop_item_stack(pos, item);
         }
+    }
+
+    fn take_items(storage: &SyncMutex<RandomizableContainerInventory>) -> Vec<ItemStack> {
+        let mut container = storage.lock();
+        let slots = container.items.len();
+        mem::replace(&mut container.items, vec![ItemStack::empty(); slots])
     }
 
     pub(crate) fn load_additional(&self, nbt: &BorrowedNbtCompound<'_>) {
@@ -95,31 +95,7 @@ impl RandomizableContainerStorage {
         let nbt_view: NbtCompoundView<'_, '_> = nbt.into();
         let mut container = self.container.lock();
         container.items.fill(ItemStack::empty());
-        container.generation = container.generation.wrapping_add(1);
-        container.unpacking = false;
-        container.loot_table = nbt_view
-            .string("LootTable")
-            .and_then(|key| match key.to_string().parse() {
-                Ok(key) => Some(key),
-                Err(error) => {
-                    log::warn!("Invalid container LootTable: {error}");
-                    None
-                }
-            })
-            .map(|key| {
-                let seed = nbt_view
-                    .get("LootTableSeed")
-                    .and_then(|tag| {
-                        tag.long()
-                            .or_else(|| tag.int().map(i64::from))
-                            .or_else(|| tag.short().map(i64::from))
-                            .or_else(|| tag.byte().map(i64::from))
-                            .or_else(|| tag.float().map(|value| value as i64))
-                            .or_else(|| tag.double().map(|value| value.floor() as i64))
-                    })
-                    .unwrap_or(0);
-                SeededContainerLoot::new(key, seed)
-            });
+        container.loot_table = read_loot_table(nbt_view);
         if container.loot_table.is_some() {
             return;
         }
@@ -127,14 +103,34 @@ impl RandomizableContainerStorage {
         load_all_items(nbt_view, &mut container.items);
     }
 
+    /// Clears the items and loads only pending loot, for containers that store
+    /// their items in their own format. Returns whether loot was loaded.
+    ///
+    /// Vanilla parity: `RandomizableContainer.tryLoadLootTable`.
+    pub(crate) fn load_loot_table(&self, nbt: &BorrowedNbtCompound<'_>) -> bool {
+        let mut container = self.container.lock();
+        container.items.fill(ItemStack::empty());
+        container.loot_table = read_loot_table(nbt.into());
+        container.loot_table.is_some()
+    }
+
+    /// Saves only pending loot. Returns whether there was loot to save.
+    ///
+    /// Vanilla parity: `RandomizableContainer.trySaveLootTable`.
+    pub(crate) fn save_loot_table(&self, nbt: &mut NbtCompound) -> bool {
+        let container = self.container.lock();
+        let Some(loot) = &container.loot_table else {
+            return false;
+        };
+        write_loot_table(nbt, loot);
+        true
+    }
+
     pub(crate) fn save_additional(&self, nbt: &mut NbtCompound) {
         // Save items to NBT (only non-empty slots)
         let container = self.container.lock();
         if let Some(loot) = &container.loot_table {
-            nbt.insert("LootTable", loot.loot_table().to_string());
-            if loot.seed() != 0 {
-                nbt.insert("LootTableSeed", loot.seed());
-            }
+            write_loot_table(nbt, loot);
             return;
         }
         let mut items: Vec<NbtCompound> = Vec::new();
@@ -152,23 +148,37 @@ impl RandomizableContainerStorage {
 
     pub(crate) fn apply_implicit_components(&self, components: &mut ImplicitComponentGetter<'_>) {
         let mut container = self.container.lock();
-        if let Some(contents) = components.get(CONTAINER) {
-            container.items.fill(ItemStack::empty());
-            for (slot, template) in contents
-                .items()
-                .iter()
-                .take(container.items.len())
-                .enumerate()
-            {
-                if let Some(template) = template {
-                    container.items[slot] = template.create();
-                }
+        let contents = components.get_or_default(CONTAINER, ItemContainerContents::empty());
+        container.items.fill(ItemStack::empty());
+        for (slot, template) in contents
+            .items()
+            .iter()
+            .take(container.items.len())
+            .enumerate()
+        {
+            if let Some(template) = template {
+                container.items[slot] = template.create();
             }
         }
         if let Some(loot) = components.get(CONTAINER_LOOT) {
             container.loot_table = Some(loot);
-            container.generation = container.generation.wrapping_add(1);
-            container.unpacking = false;
+        }
+    }
+
+    pub(crate) fn collect_implicit_components(&self, components: &mut DataComponentMap) {
+        let (contents, loot) = {
+            let container = self.container.lock();
+            (
+                ItemContainerContents::from_items(&container.items),
+                container.loot_table.clone(),
+            )
+        };
+        match contents {
+            Ok(contents) => components.set(CONTAINER, Some(contents)),
+            Err(error) => log::error!("Invalid container contents at {:?}: {error}", self.base.pos),
+        }
+        if let Some(loot) = loot {
+            components.set(CONTAINER_LOOT, Some(loot));
         }
     }
 }
@@ -179,13 +189,10 @@ impl RandomizableContainer for RandomizableContainerStorage {
     }
 
     fn set_loot_table(&self, loot: Option<SeededContainerLoot>) {
-        let mut container = self.container.lock();
-        container.loot_table = loot;
-        container.generation = container.generation.wrapping_add(1);
-        container.unpacking = false;
+        self.container.lock().loot_table = loot;
     }
 
-    fn unpack_loot_table(&self, player: Option<&Player>) -> LootResult<()> {
+    fn unpack_loot_table(&self, player: Option<&Player>) -> OperationResult<()> {
         Self::unpack(&self.base, &self.container, player)
     }
 }
@@ -195,60 +202,72 @@ impl RandomizableContainerStorage {
         base: &BlockEntityBase,
         storage: &SyncMutex<RandomizableContainerInventory>,
         player: Option<&Player>,
-    ) -> LootResult<()> {
+    ) -> OperationResult<()> {
         let Some(world) = base.level() else {
             return Ok(());
         };
-        let (loot, generation) = {
-            let mut container = storage.lock();
-            let Some(loot) = container.loot_table.clone() else {
-                return Ok(());
-            };
-            if container.unpacking {
-                // TODO: Coordinate concurrent access with vanilla-compatible
-                // ordering. This error currently reaches comparator zero fallbacks.
-                return Err(LootError::ContainerChanged);
-            }
-            container.unpacking = true;
-            container.generation = container.generation.wrapping_add(1);
-            (loot, container.generation)
+        let Some(loot) = storage.lock().loot_table.clone() else {
+            return Ok(());
         };
-        let result = {
-            let table = LOOT_TABLES.by_key(loot.loot_table());
-            let equipment = player.map(living_loot_equipment);
-            world.with_loot_random(table, loot.seed(), |random| {
-                let mut context = LootContext::new(random)
-                    .with_world(&world)
-                    .with_origin(base.pos().get_center());
-                if let Some(player) = player {
-                    // TODO: Trigger GENERATE_LOOT once advancement criteria exist.
-                    context = context
-                        .with_luck(player.get_luck())
-                        .with_this_entity(entity_loot_ref(player, equipment.as_ref()));
-                }
-                let generated = match table {
-                    Some(table) => table.generate_for_container(&mut context)?,
-                    None => GeneratedLoot::new(Vec::new(), context.rng),
-                };
-                let mut container = storage.lock();
-                if container.generation != generation {
-                    return Err(LootError::ContainerChanged);
-                }
+        // TODO: Trigger GENERATE_LOOT once advancement criteria exist.
+        let table = LOOT_TABLES.by_key(loot.loot_table());
+        let equipment = player.map(|player| living_loot_equipment(&player.living()));
+        world.with_loot_random(table, loot.seed(), |random| {
+            let mut context = LootContext::new(random)
+                .with_world(&world)
+                .with_origin(base.pos().get_center());
+            if let Some(player) = player {
+                context = context
+                    .with_luck(player.living().luck())
+                    .with_this_entity(entity_loot_ref(player, equipment.as_ref()));
+            }
+            let generated = match table {
+                Some(table) => table.generate_for_container(&mut context)?,
+                None => GeneratedLoot::new(Vec::new(), context.rng),
+            };
+            // Swapping the table for its items under one lock keeps a concurrent
+            // save from writing neither of them.
+            let mut container = storage.lock();
+            if container.loot_table.as_ref() == Some(&loot) {
                 container.loot_table = None;
                 generated.fill(&mut *container);
-                Ok(())
-            })
-        };
-        {
-            let mut container = storage.lock();
-            if container.generation == generation {
-                container.unpacking = false;
             }
-        }
-        if result.is_ok() {
-            base.set_changed();
-        }
-        result
+            Ok(())
+        })?;
+        base.set_changed();
+        Ok(())
+    }
+}
+
+fn read_loot_table(nbt: NbtCompoundView<'_, '_>) -> Option<SeededContainerLoot> {
+    nbt.string("LootTable")
+        .and_then(|key| match key.to_string().parse() {
+            Ok(key) => Some(key),
+            Err(error) => {
+                log::warn!("Invalid container LootTable: {error}");
+                None
+            }
+        })
+        .map(|key| {
+            let seed = nbt
+                .get("LootTableSeed")
+                .and_then(|tag| {
+                    tag.long()
+                        .or_else(|| tag.int().map(i64::from))
+                        .or_else(|| tag.short().map(i64::from))
+                        .or_else(|| tag.byte().map(i64::from))
+                        .or_else(|| tag.float().map(|value| value as i64))
+                        .or_else(|| tag.double().map(|value| value.floor() as i64))
+                })
+                .unwrap_or(0);
+            SeededContainerLoot::new(key, seed)
+        })
+}
+
+fn write_loot_table(nbt: &mut NbtCompound, loot: &SeededContainerLoot) {
+    nbt.insert("LootTable", loot.loot_table().to_string());
+    if loot.seed() != 0 {
+        nbt.insert("LootTableSeed", loot.seed());
     }
 }
 

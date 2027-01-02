@@ -1,6 +1,6 @@
-use super::super::prelude::*;
-use super::super::runner::FeatureDecorationRunner;
 use crate::behavior::blocks::MossyCarpetBlock;
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_simple_block_feature(

@@ -1,10 +1,11 @@
+use enum_dispatch::enum_dispatch;
+use serde::Deserialize;
+
 use super::{
     Compiler, Ident, TokenStream,
     model::{Condition, Holder, LootPool, Modifier},
     quote,
 };
-use enum_dispatch::enum_dispatch;
-use serde::Deserialize;
 
 mod composite;
 mod single;
@@ -70,24 +71,22 @@ impl Compiler {
             .iter()
             .map(|entry| self.entry(entry).into_statements())
             .collect::<Vec<_>>();
-        let modifier = self.modifier(pool.modifier.as_ref());
         let name = self.name("pool");
-        self.definitions.extend(quote! {
-            fn #name(ctx: &mut LootContext<'_>, output: &mut LootOutput<'_>) -> LootResult<()> {
-                #guard
-                with_modifier(ctx, output, #modifier, |ctx, output| {
-                    let rolls = #rolls;
-                    let bonus = #bonus;
-                    let rolls = rolls.wrapping_add((bonus * ctx.luck).floor() as i32);
-                    for _ in 0..rolls {
-                        let mut candidates = Vec::new();
-                        #(#entries)*
-                        LootCandidate::select(&candidates, ctx, output)?;
-                    }
-                    Ok(())
-                })
-            }
-        });
+        let body = self.decorated_output(
+            pool.modifier.as_ref(),
+            quote! {
+                        let rolls = #rolls;
+                        let bonus = #bonus;
+                        let rolls = rolls.wrapping_add((bonus * ctx.luck).floor() as i32);
+                        for _ in 0..rolls {
+                            let mut candidates = Vec::new();
+                            #(#entries)*
+                            LootCandidate::select(&candidates, ctx, output)?;
+                        }
+                        Ok(())
+            },
+        );
+        self.output_function(&name, quote! { #guard #body });
         name
     }
 
@@ -95,7 +94,7 @@ impl Compiler {
         let (condition_input, modifier_input) = entry.decorations();
         let mut expansion = entry.compile_expansion(self);
         if let Some(modifier) = modifier_input {
-            let modifier = self.modifier(Some(modifier));
+            let modifier = self.modifier(modifier);
             expansion = expansion.with_modifier(&modifier);
         }
         if let Some(condition) = condition_input {
@@ -109,10 +108,8 @@ impl Compiler {
         expansion
     }
 
-    fn weighted_candidate(weight: i32, quality: i32, create: TokenStream) -> EntryExpansion {
-        EntryExpansion::Statements(quote! {
-            candidates.push(LootCandidate::new(#weight, #quality, ctx.luck, #create));
-        })
+    fn push_candidate(weight: i32, quality: i32, create: TokenStream) -> TokenStream {
+        quote! { candidates.push(LootCandidate::new(#weight, #quality, ctx.luck, #create)); }
     }
 }
 

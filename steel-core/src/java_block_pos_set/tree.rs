@@ -1,4 +1,5 @@
 use std::cmp::Ordering;
+
 use steel_utils::BlockPos;
 
 use super::{EMPTY, EqualHashOrder, JavaBlockPosSet, UNTREEIFY_THRESHOLD, spread};
@@ -190,7 +191,7 @@ impl JavaBlockPosSet {
     }
 
     // Both rotations change only the tree; iteration still follows next/prev.
-    pub(super) fn rotate(&mut self, mut root: u32, node: u32, left: bool) -> u32 {
+    fn rotate(&mut self, mut root: u32, node: u32, left: bool) -> u32 {
         let pivot = if left {
             self.links(node).right
         } else {

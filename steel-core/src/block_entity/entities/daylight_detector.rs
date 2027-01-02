@@ -4,6 +4,7 @@ use std::sync::{Arc, Weak};
 
 use simdnbt::borrow::BaseNbtCompound as BorrowedNbtCompound;
 use simdnbt::owned::NbtCompound;
+
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::BlockStateProperties;
 use steel_registry::vanilla_block_entity_types;
@@ -72,13 +73,13 @@ impl BlockEntity for DaylightDetectorBlockEntity {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::advance_test_game_time_to;
     use steel_registry::init_vanilla_registry;
     use steel_registry::{vanilla_blocks, vanilla_world_clocks};
     use steel_utils::ChunkPos;
 
     use super::*;
     use crate::behavior::init_behaviors;
+    use crate::test_support::advance_test_game_time_to;
     use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
 
     #[test]

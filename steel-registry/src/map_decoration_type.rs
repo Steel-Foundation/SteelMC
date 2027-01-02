@@ -1,6 +1,7 @@
 //! Map decoration type registry values extracted from Vanilla.
 
 use rustc_hash::FxHashMap;
+
 use steel_utils::Identifier;
 
 /// Registered visual and tracking behavior for a map decoration.

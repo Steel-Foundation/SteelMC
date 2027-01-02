@@ -1,5 +1,7 @@
 use std::sync::{Arc, Weak};
 
+use text_components::TextComponent;
+
 use steel_macros::block_behavior;
 use steel_registry::{
     block_entity_type::BlockEntityTypeRef,
@@ -13,9 +15,11 @@ use steel_registry::{
     items::item::BlockHitResult,
     vanilla_block_entity_types, vanilla_custom_stats,
 };
-use steel_utils::{BlockLocalAabb, BlockPos, BlockStateId, Direction, Downcast, translations};
-use text_components::TextComponent;
+use steel_utils::{
+    BlockLocalAabb, BlockPos, BlockStateId, Direction, Downcast, Identifier, translations,
+};
 
+use crate::loot::{DynamicDrops, OperationResult};
 use crate::{
     behavior::{
         BlockBehavior, BlockCollisionBoxes, BlockCollisionContext, BlockEntityCreation,
@@ -33,6 +37,10 @@ use crate::{
     player::Player,
     world::{LevelReader, World},
 };
+
+const CONTENTS: Identifier = Identifier::vanilla_static("contents");
+const FULL_BLOCK_BOXES: BlockCollisionBoxes =
+    BlockCollisionBoxes::inline([BlockLocalAabb::FULL_BLOCK]);
 
 /// Behavior for shulker box blocks.
 #[block_behavior]
@@ -142,16 +150,19 @@ impl BlockBehavior for ShulkerBoxBlock {
         state
     }
 
-    fn get_drops(
+    fn get_drops<'a>(
         &self,
-        state: BlockStateId,
-        context: &BlockLootContext<'_>,
+        _state: BlockStateId,
+        context: &BlockLootContext<'a>,
+        dynamic_drops: &mut DynamicDrops<'a>,
     ) -> Option<Vec<ItemStack>> {
-        let block_entity = context.block_entity()?;
-        let shulker_box_block_entity = block_entity.downcast_ref::<ShulkerBoxBlockEntity>()?;
-
-        let item = shulker_box_block_entity.shulker_box_as_item(state);
-        Some(vec![item])
+        if let Some(shulker) = context
+            .block_entity()
+            .and_then(|entity| entity.downcast_ref::<ShulkerBoxBlockEntity>())
+        {
+            dynamic_drops.register(CONTENTS, move || shulker.loot_items());
+        }
+        None
     }
 
     fn new_block_entity(
@@ -209,12 +220,10 @@ impl BlockBehavior for ShulkerBoxBlock {
             && let Some(shulker_box_block_entity) =
                 block_entity.downcast_ref::<ShulkerBoxBlockEntity>()
         {
-            return BlockCollisionBoxes::from_slice(&[
-                shulker_box_block_entity.get_bounding_box(state)
-            ]);
+            return BlockCollisionBoxes::from([shulker_box_block_entity.get_bounding_box(state)]);
         }
 
-        BlockCollisionBoxes::from_slice(VoxelShape::FULL_BLOCK.boxes())
+        FULL_BLOCK_BOXES
     }
 
     fn get_block_support_boxes(
@@ -223,19 +232,20 @@ impl BlockBehavior for ShulkerBoxBlock {
         world: &dyn LevelReader,
         pos: BlockPos,
     ) -> BlockCollisionBoxes {
-        let shape = if let Some(block_entity) = world.get_block_entity(pos)
+        if let Some(block_entity) = world.get_block_entity(pos)
             && let Some(shulker_box_block_entity) =
                 block_entity.downcast_ref::<ShulkerBoxBlockEntity>()
             && !matches!(
                 shulker_box_block_entity.animation_status(),
                 AnimationStatus::Closed
-            ) {
-            open_support_shape(state.get_value(Self::FACING).opposite())
+            )
+        {
+            BlockCollisionBoxes::from(
+                open_support_shape(state.get_value(Self::FACING).opposite()).boxes(),
+            )
         } else {
-            VoxelShape::FULL_BLOCK
-        };
-
-        BlockCollisionBoxes::from_slice(shape.boxes())
+            FULL_BLOCK_BOXES
+        }
     }
 
     fn affect_neighbors_after_removal(
@@ -258,19 +268,17 @@ impl BlockBehavior for ShulkerBoxBlock {
         world: &World,
         pos: BlockPos,
         _direction: Direction,
-    ) -> i32 {
+    ) -> OperationResult<i32> {
         let Some(container_ref) = world
             .get_block_entity(pos)
             .and_then(ContainerRef::from_block_entity)
         else {
-            return 0;
+            return Ok(0);
         };
-        let Ok(guard) = ContainerLockGuard::lock_all(&[&container_ref]) else {
-            // TODO: Handle preparation failures without reporting an empty
-            // inventory if lazy access is added to shulker-box storage.
-            return 0;
-        };
-        calculate_redstone_signal_from_containers(guard.get(container_ref.container_id()))
+        let guard = ContainerLockGuard::lock_all(&[&container_ref])?;
+        Ok(calculate_redstone_signal_from_containers(
+            guard.get(container_ref.container_id()),
+        ))
     }
 
     fn fits_inside_container_items(&self) -> bool {

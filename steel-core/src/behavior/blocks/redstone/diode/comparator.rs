@@ -19,7 +19,9 @@ use crate::behavior::{
     InteractionResult, InventoryAccess, PlacementSource,
 };
 use crate::block_entity::entities::ComparatorBlockEntity;
+use crate::entity::EntityCast as _;
 use crate::entity::{Entity, ItemFrame};
+use crate::loot::OperationResult;
 use crate::player::Player;
 use crate::world::tick_scheduler::TickPriority;
 use crate::world::{
@@ -79,7 +81,7 @@ impl ComparatorBlock {
         );
         let frames = world.get_entities_in_aabb_matching(&bounds, |entity| {
             entity
-                .as_item_frame()
+                .cast::<dyn ItemFrame>()
                 .is_some_and(|frame| frame.direction() == direction)
         });
         if frames.len() != 1 {
@@ -87,11 +89,15 @@ impl ComparatorBlock {
         }
         frames[0]
             .as_ref()
-            .as_item_frame()
+            .cast::<dyn ItemFrame>()
             .map(ItemFrame::analog_output)
     }
 
-    fn get_input_signal(world: &Arc<World>, pos: BlockPos, state: BlockStateId) -> i32 {
+    fn get_input_signal(
+        world: &Arc<World>,
+        pos: BlockPos,
+        state: BlockStateId,
+    ) -> OperationResult<i32> {
         let mut result = DiodeBlock::get_input_signal(world.as_ref(), pos, state);
         let direction = state.get_value(HORIZONTAL_FACING);
         let mut target_pos = pos.relative(direction);
@@ -109,7 +115,7 @@ impl ComparatorBlock {
         if result >= MAX_REDSTONE_SIGNAL
             || !is_redstone_conductor(world.as_ref(), target_state, target_pos)
         {
-            return result;
+            return Ok(result);
         }
 
         target_pos = target_pos.relative(direction);
@@ -125,7 +131,8 @@ impl ComparatorBlock {
                     target_pos,
                     direction.opposite(),
                 )
-            });
+            })
+            .transpose()?;
         if let Some(analog_signal) = match (frame_signal, block_signal) {
             (Some(frame), Some(block)) => Some(frame.max(block)),
             (Some(frame), None) => Some(frame),
@@ -134,7 +141,7 @@ impl ComparatorBlock {
         } {
             result = analog_signal;
         }
-        result
+        Ok(result)
     }
 
     const fn calculate_output_signal(input: i32, alternate: i32, mode: ComparatorMode) -> i32 {
@@ -147,31 +154,24 @@ impl ComparatorBlock {
         }
     }
 
-    fn calculate_output(world: &Arc<World>, pos: BlockPos, state: BlockStateId) -> i32 {
-        let input = Self::get_input_signal(world, pos, state);
-        let alternate = DiodeBlock::get_alternate_signal(world.as_ref(), pos, state, false);
-        Self::calculate_output_signal(input, alternate, state.get_value(MODE_COMPARATOR))
-    }
-
     const fn should_turn_on_from_signals(input: i32, alternate: i32, mode: ComparatorMode) -> bool {
         input != MIN_REDSTONE_SIGNAL
             && (input > alternate
                 || (input == alternate && matches!(mode, ComparatorMode::Compare)))
     }
 
-    fn should_turn_on(world: &Arc<World>, pos: BlockPos, state: BlockStateId) -> bool {
-        let input = Self::get_input_signal(world, pos, state);
-        let alternate = DiodeBlock::get_alternate_signal(world.as_ref(), pos, state, false);
-        Self::should_turn_on_from_signals(input, alternate, state.get_value(MODE_COMPARATOR))
-    }
-
     fn check_tick_on_neighbor(&self, world: &Arc<World>, pos: BlockPos, state: BlockStateId) {
         if world.will_tick_block_this_tick(pos, self.diode.block) {
             return;
         }
-        let output = Self::calculate_output(world, pos, state);
+        let Some(input) = Self::input_signal_or_log(world, pos, state) else {
+            return;
+        };
+        let alternate = DiodeBlock::get_alternate_signal(world.as_ref(), pos, state, false);
+        let mode = state.get_value(MODE_COMPARATOR);
+        let output = Self::calculate_output_signal(input, alternate, mode);
         if output == Self::output_signal(world.as_ref(), pos)
-            && state.get_value(POWERED) == Self::should_turn_on(world, pos, state)
+            && state.get_value(POWERED) == Self::should_turn_on_from_signals(input, alternate, mode)
         {
             return;
         }
@@ -184,13 +184,18 @@ impl ComparatorBlock {
     }
 
     fn refresh_output_state(&self, world: &Arc<World>, pos: BlockPos, state: BlockStateId) {
-        let output = Self::calculate_output(world, pos, state);
+        let Some(input) = Self::input_signal_or_log(world, pos, state) else {
+            return;
+        };
+        let alternate = DiodeBlock::get_alternate_signal(world.as_ref(), pos, state, false);
+        let mode = state.get_value(MODE_COMPARATOR);
+        let output = Self::calculate_output_signal(input, alternate, mode);
         let old_output = Self::set_output_signal(world, pos, output);
         if old_output == output && state.get_value(MODE_COMPARATOR) != ComparatorMode::Compare {
             return;
         }
 
-        let should_turn_on = Self::should_turn_on(world, pos, state);
+        let should_turn_on = Self::should_turn_on_from_signals(input, alternate, mode);
         let powered = state.get_value(POWERED);
         if powered != should_turn_on {
             world.set_block(
@@ -200,6 +205,24 @@ impl ComparatorBlock {
             );
         }
         self.diode.update_neighbors_in_front(world, pos, state);
+    }
+
+    fn input_signal_or_log(world: &Arc<World>, pos: BlockPos, state: BlockStateId) -> Option<i32> {
+        Self::get_input_signal(world, pos, state)
+            .inspect_err(|error| log::error!("Could not read comparator input at {pos:?}: {error}"))
+            .ok()
+    }
+
+    fn check_placed_input(&self, world: &Arc<World>, pos: BlockPos, state: BlockStateId) {
+        let Some(input) = Self::input_signal_or_log(world, pos, state) else {
+            return;
+        };
+        let alternate = DiodeBlock::get_alternate_signal(world.as_ref(), pos, state, false);
+        self.diode.set_placed_by(
+            world,
+            pos,
+            Self::should_turn_on_from_signals(input, alternate, state.get_value(MODE_COMPARATOR)),
+        );
     }
 }
 
@@ -293,8 +316,7 @@ impl BlockBehavior for ComparatorBlock {
         pos: BlockPos,
         _source: &PlacementSource<'_>,
     ) {
-        self.diode
-            .set_placed_by(world, pos, Self::should_turn_on(world, pos, state));
+        self.check_placed_input(world, pos, state);
     }
 
     fn on_place(
@@ -387,55 +409,17 @@ impl BlockBehavior for ComparatorBlock {
 
 #[cfg(test)]
 mod tests {
-    use crate::entity::HangingEntity;
-    use glam::DVec3;
-    use steel_registry::entity_type::EntityTypeRef;
     use steel_registry::init_vanilla_registry;
     use steel_registry::item_stack::ItemStack;
-    use steel_registry::{vanilla_blocks, vanilla_entities};
+    use steel_registry::{vanilla_blocks, vanilla_entities, vanilla_items};
     use steel_utils::ChunkPos;
 
     use super::*;
-    use crate::entity::{EntityBase, SharedEntity};
-    use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
-
-    struct TestItemFrame {
-        base: EntityBase,
-        direction: Direction,
-        analog_output: i32,
-    }
-
-    crate::entity::impl_test_downcast_type!(TestItemFrame);
-
-    impl Entity for TestItemFrame {
-        fn base(&self) -> &EntityBase {
-            &self.base
-        }
-
-        fn entity_type(&self) -> EntityTypeRef {
-            &vanilla_entities::ITEM_FRAME
-        }
-    }
-
-    impl HangingEntity for TestItemFrame {
-        fn pop_box(&self) -> WorldAabb {
-            self.bounding_box()
-        }
-
-        fn direction(&self) -> Direction {
-            self.direction
-        }
-    }
-
-    impl ItemFrame for TestItemFrame {
-        fn item(&self) -> ItemStack {
-            ItemStack::empty()
-        }
-
-        fn analog_output(&self) -> i32 {
-            self.analog_output
-        }
-    }
+    use crate::{
+        bootstrap::init_globals,
+        entity::entities::ItemFrameEntity,
+        test_support::{fresh_test_world, insert_ready_full_chunk},
+    };
 
     #[test]
     fn output_calculation_matches_compare_and_subtract_modes() {
@@ -492,23 +476,27 @@ mod tests {
     }
 
     #[test]
-    fn item_frame_signal_uses_item_frame_capability() {
-        init_vanilla_registry();
-        let world_fixture = fresh_test_world("comparator_item_frame_capability");
+    fn item_frame_signal_reads_displayed_item_rotation() {
+        init_globals();
+        let world_fixture = fresh_test_world("comparator_item_frame_rotation");
         let world = &world_fixture.world;
         let pos = BlockPos::new(8, 64, 8);
         insert_ready_full_chunk(world, ChunkPos::from_block_pos(pos));
+        assert!(world.set_block(
+            pos.relative(Direction::South),
+            vanilla_blocks::STONE.default_state(),
+            UpdateFlags::UPDATE_NONE,
+        ));
 
-        let frame: SharedEntity = Arc::new(TestItemFrame {
-            base: EntityBase::new(
-                9_001,
-                DVec3::new(8.5, 64.25, 8.5),
-                vanilla_entities::ITEM_FRAME.dimensions,
-                Arc::downgrade(world),
-            ),
-            direction: Direction::North,
-            analog_output: 6,
-        });
+        let frame = ItemFrameEntity::new_attached(
+            &vanilla_entities::ITEM_FRAME,
+            1,
+            pos,
+            Direction::North,
+            Arc::downgrade(world),
+        );
+        frame.set_item(ItemStack::new(&vanilla_items::STICK));
+        frame.set_rotation(5);
         world
             .try_add_entity(frame)
             .expect("test item frame should enter loaded chunk");

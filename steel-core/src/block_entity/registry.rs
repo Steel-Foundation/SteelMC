@@ -5,6 +5,7 @@ use std::sync::{Arc, OnceLock, Weak};
 
 use simdnbt::borrow::BaseNbtCompound as BorrowedNbtCompound;
 use simdnbt::owned::NbtCompound;
+
 use steel_macros::register_block_entities;
 use steel_registry::block_entity_type::BlockEntityTypeRef;
 use steel_registry::{REGISTRY, RegistryEntry, RegistryExt};
@@ -189,6 +190,7 @@ pub fn init_block_entities() {
             HANGING_SIGN => SignBlockEntity::new_hanging,
             CHEST => ChestBlockEntity::new,
             BARREL => BarrelBlockEntity::new,
+            BREWING_STAND => BrewingStandBlockEntity::new,
             BEACON => BeaconBlockEntity::new,
             CONDUIT => ConduitBlockEntity::new,
             FURNACE => FurnaceBlockEntity::new,
@@ -197,6 +199,7 @@ pub fn init_block_entities() {
             CAMPFIRE => CampfireBlockEntity::new,
             CHISELED_BOOKSHELF => ChiseledBookShelfBlockEntity::new,
             JUKEBOX => JukeboxBlockEntity::new,
+            DECORATED_POT => DecoratedPotBlockEntity::new,
             BEEHIVE => BeehiveBlockEntity::new,
             BELL => BellBlockEntity::new,
             COMPARATOR => ComparatorBlockEntity::new,

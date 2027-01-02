@@ -5,12 +5,12 @@
 
 use std::io::{self, Cursor};
 
+use glam::DVec3;
+
 use steel_utils::BlockPos;
 use steel_utils::serial::ReadFrom;
 
 use crate::blocks::properties::Direction;
-
-use glam::DVec3;
 
 /// Result of a ray cast hitting a block.
 ///

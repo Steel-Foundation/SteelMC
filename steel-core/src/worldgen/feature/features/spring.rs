@@ -1,5 +1,5 @@
-use super::super::prelude::*;
-use super::super::runner::FeatureDecorationRunner;
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_spring_feature(
@@ -75,7 +75,7 @@ impl FeatureDecorationRunner {
             return false;
         }
 
-        let fluid_state = Self::fluid_state_from_data(&config.state);
+        let fluid_state = config.state;
         let block_state = Self::legacy_block_from_fluid_state(registry, fluid_state);
         let placed = region.set_block_state(origin, block_state, UpdateFlags::UPDATE_CLIENTS);
         if placed {

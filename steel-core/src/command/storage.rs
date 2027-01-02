@@ -7,19 +7,20 @@ use std::{
 };
 
 use rustc_hash::FxHashMap;
-use serde::{Deserialize, Serialize};
 use simdnbt::owned::{NbtCompound, read_compound};
+use wincode::{SchemaRead, SchemaWrite};
+
+use steel_utils::saved_data::names as saved_data_names;
 use steel_utils::{
     Identifier,
     locks::{AsyncMutex, SyncRwLock},
 };
 
 use crate::{server::worlds::WorldMap, world::World};
-use steel_utils::saved_data::names as saved_data_names;
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Default, SchemaWrite, SchemaRead)]
 struct PersistentCommandStorage {
-    entries: BTreeMap<String, Vec<u8>>,
+    entries: Vec<(Identifier, Vec<u8>)>,
 }
 
 struct CommandStorageSaveSnapshot {
@@ -47,13 +48,7 @@ impl CommandStorage {
 
     fn from_persistent(persistent: PersistentCommandStorage) -> io::Result<Self> {
         let mut entries = FxHashMap::default();
-        for (raw_key, bytes) in persistent.entries {
-            let key = raw_key.parse::<Identifier>().map_err(|error| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("invalid command storage key '{raw_key}': {error}"),
-                )
-            })?;
+        for (key, bytes) in persistent.entries {
             let mut cursor = Cursor::new(bytes.as_slice());
             let compound = read_compound(&mut cursor).map_err(|error| {
                 io::Error::new(
@@ -114,14 +109,15 @@ impl CommandStorage {
             return None;
         }
 
-        let entries = entries
+        let mut entries = entries
             .iter()
             .map(|(key, compound)| {
                 let mut bytes = Vec::new();
                 compound.write(&mut bytes);
-                (key.to_string(), bytes)
+                (key.clone(), bytes)
             })
-            .collect();
+            .collect::<Vec<_>>();
+        entries.sort_by(|(a, _), (b, _)| a.cmp(b));
         Some(CommandStorageSaveSnapshot {
             revision,
             state: PersistentCommandStorage { entries },
@@ -155,9 +151,10 @@ impl DomainCommandStorage {
             let world = domain_default_world(worlds, domain)?;
             let persistent: PersistentCommandStorage = world
                 .saved_data
-                .load_or_default(saved_data_names::COMMAND_STORAGE)
+                .load_wincode(saved_data_names::COMMAND_STORAGE)
                 .await
-                .map_err(|error| storage_io_error(domain, error))?;
+                .map_err(|error| storage_io_error(domain, error))?
+                .unwrap_or_default();
             let storage = CommandStorage::from_persistent(persistent)
                 .map_err(|error| storage_io_error(domain, error))?;
             storages.insert(domain.to_owned(), storage);
@@ -185,7 +182,7 @@ impl DomainCommandStorage {
             let world = domain_default_world(worlds, domain)?;
             world
                 .saved_data
-                .save(saved_data_names::COMMAND_STORAGE, &snapshot.state)
+                .save_wincode(saved_data_names::COMMAND_STORAGE, &snapshot.state)
                 .await
                 .map_err(|error| storage_io_error(domain, error))?;
             storage.mark_saved(snapshot.revision);
@@ -223,9 +220,9 @@ mod tests {
     };
 
     use simdnbt::owned::{NbtCompound, NbtTag};
-    use steel_utils::Identifier;
     use tokio::fs;
 
+    use steel_utils::Identifier;
     use steel_utils::saved_data::SavedDataManager;
 
     use super::*;
@@ -264,16 +261,17 @@ mod tests {
 
         let snapshot = storage.pending_save().expect("storage should become dirty");
         manager
-            .save(saved_data_names::COMMAND_STORAGE, &snapshot.state)
+            .save_wincode(saved_data_names::COMMAND_STORAGE, &snapshot.state)
             .await
             .expect("command storage should save");
         storage.mark_saved(snapshot.revision);
         assert!(storage.pending_save().is_none());
 
         let persistent: PersistentCommandStorage = manager
-            .load_or_default(saved_data_names::COMMAND_STORAGE)
+            .load_wincode(saved_data_names::COMMAND_STORAGE)
             .await
-            .expect("command storage should load");
+            .expect("command storage should load")
+            .expect("command storage should exist");
         let restored =
             CommandStorage::from_persistent(persistent).expect("stored NBT should validate");
         assert_eq!(restored.get(&key), value);
@@ -300,7 +298,7 @@ mod tests {
             .pending_save()
             .expect("newer mutation should remain dirty");
         assert!(pending.revision > snapshot.revision);
-        assert!(pending.state.entries.contains_key(&second.to_string()));
+        assert!(pending.state.entries.iter().any(|(key, _)| key == &second));
     }
 
     #[test]
@@ -334,7 +332,7 @@ mod tests {
     #[test]
     fn invalid_persisted_nbt_is_rejected() {
         let persistent = PersistentCommandStorage {
-            entries: [("steel:data".to_owned(), vec![10])].into_iter().collect(),
+            entries: vec![(Identifier::from_steel("data"), vec![10])],
         };
 
         let error = CommandStorage::from_persistent(persistent)

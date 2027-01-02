@@ -2,12 +2,12 @@ use std::mem;
 use std::sync::{Arc, Weak};
 
 use rustc_hash::FxHashMap;
+
 use steel_utils::locks::SyncMutex;
 
+use super::DamageSource;
 use crate::entity::{EntityBase, EntityGeneration};
 use crate::level_data::GameTime;
-
-use super::DamageSource;
 
 mod binding;
 mod source;
@@ -17,7 +17,6 @@ use binding::DamageHistoryVictim;
 pub use source::RecentDamageSource;
 use source::WeakDamageSource;
 
-/// Maximum retained age from vanilla `LivingEntity.getLastDamageSource`.
 const MAX_DAMAGE_SOURCE_AGE_TICKS: i64 = 40;
 
 struct DamageRecord {
@@ -26,14 +25,15 @@ struct DamageRecord {
     owner: Weak<()>,
     source: WeakDamageSource,
     retained: Option<DamageSource>,
-    timestamp: i64,
-    clock: Arc<GameTime>,
+    recorded_at: Option<(Arc<GameTime>, i64)>,
 }
 
 impl DamageRecord {
     fn is_expired(&self) -> bool {
         self.victim_lifetime.strong_count() == 0
-            || self.clock.ticks().wrapping_sub(self.timestamp) > MAX_DAMAGE_SOURCE_AGE_TICKS
+            || self.recorded_at.as_ref().is_some_and(|(clock, timestamp)| {
+                clock.ticks().wrapping_sub(*timestamp) > MAX_DAMAGE_SOURCE_AGE_TICKS
+            })
     }
 }
 
@@ -57,7 +57,18 @@ impl DamageHistory {
     ) {
         victim
             .damage_history()
-            .record(self, victim.generation(), source, clock);
+            .record(self, victim.generation(), source, Some(clock));
+    }
+
+    /// keeps death attribution available for as long as the destroyed entity exists
+    pub(crate) fn record_death_source(
+        self: &Arc<Self>,
+        victim: &EntityBase,
+        source: &DamageSource,
+    ) {
+        victim
+            .damage_history()
+            .record(self, victim.generation(), source, None);
     }
 
     pub(crate) fn last_damage_source(

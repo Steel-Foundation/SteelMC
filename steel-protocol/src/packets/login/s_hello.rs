@@ -1,5 +1,6 @@
-use steel_macros::{ReadFrom, ServerPacket};
 use uuid::Uuid;
+
+use steel_macros::{ReadFrom, ServerPacket};
 
 #[derive(ReadFrom, ServerPacket, Clone, Debug)]
 pub struct SHello {

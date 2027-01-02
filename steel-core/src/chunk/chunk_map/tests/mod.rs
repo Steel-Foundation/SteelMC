@@ -1,3 +1,20 @@
+use std::io::Cursor;
+
+use text_components::TextComponent;
+
+use steel_protocol::packet_traits::CompressionInfo;
+use steel_registry::{
+    init_vanilla_registry,
+    packets::play::{C_BLOCK_CHANGED_ACK, C_BLOCK_UPDATE},
+    vanilla_blocks,
+    vanilla_dimension_types::OVERWORLD,
+    vanilla_fluids,
+};
+use steel_utils::codec::VarInt;
+use steel_utils::serial::ReadFrom;
+use steel_utils::types::UpdateFlags;
+use steel_worldgen::structure::{StructureReferenceMap, StructureStartMap};
+
 use super::*;
 use crate::behavior::init_behaviors;
 use crate::block_entity::{
@@ -17,20 +34,6 @@ use crate::test_support::{
 };
 use crate::world::tick_scheduler::{BlockTickList, FluidTickList, SavedTick, TickPriority};
 use crate::worldgen::EmptyChunkGenerator;
-use std::io::Cursor;
-use steel_protocol::packet_traits::CompressionInfo;
-use steel_registry::{
-    init_vanilla_registry,
-    packets::play::{C_BLOCK_CHANGED_ACK, C_BLOCK_UPDATE},
-    vanilla_blocks,
-    vanilla_dimension_types::OVERWORLD,
-    vanilla_fluids,
-};
-use steel_utils::codec::VarInt;
-use steel_utils::serial::ReadFrom;
-use steel_utils::types::UpdateFlags;
-use steel_worldgen::structure::{StructureReferenceMap, StructureStartMap};
-use text_components::TextComponent;
 
 const TEST_SIMULATION_DISTANCE_CHUNKS: u8 = 0;
 const TEST_VIEW_DISTANCE_CHUNKS: u8 = 0;
@@ -100,7 +103,7 @@ fn advance_until_receipt(chunk_map: &Arc<ChunkMap>, receipt: ChunkTicketReceipt)
 }
 
 fn stop_chunk_tasks(world: &Arc<World>) {
-    world.chunk_map.stop_generation_refill_loop();
+    world.chunk_map.stop_generation_scheduler();
     world.chunk_map.task_tracker.close();
     world
         .chunk_map
@@ -215,7 +218,7 @@ fn assert_postprocessing_drained(holder: &ChunkHolder) {
 fn test_chunk_map() -> Arc<ChunkMap> {
     init_vanilla_registry();
     init_behaviors();
-    Arc::new(ChunkMap::new_with_storage(
+    ChunkMap::new_with_storage(
         Arc::new(Runtime::new().expect("test runtime should initialize")),
         Weak::new(),
         &OVERWORLD,
@@ -230,7 +233,7 @@ fn test_chunk_map() -> Arc<ChunkMap> {
                 .build()
                 .expect("test generation pool should initialize"),
         ),
-    ))
+    )
 }
 
 fn unloaded_light_holder(pos: ChunkPos) -> Arc<ChunkHolder> {
@@ -249,6 +252,7 @@ fn unloaded_light_holder(pos: ChunkPos) -> Arc<ChunkHolder> {
         0,
         Weak::new(),
         ChunkLightData::for_valid_world_height(0, 16),
+        None,
     );
     let holder = Arc::new(ChunkHolder::new(
         pos,

@@ -1,10 +1,11 @@
+use text_components::TextComponent;
+use uuid::Uuid;
+
 use steel_macros::ClientPacket;
 use steel_registry::GameProfile;
 use steel_registry::packets::play::C_PLAYER_INFO_UPDATE;
 use steel_utils::codec::VarInt;
 use steel_utils::serial::PrefixedWrite;
-use text_components::TextComponent;
-use uuid::Uuid;
 
 // Import RemoteChatSessionData for chat session transmission
 use super::ProtocolRemoteChatSessionData;
@@ -345,13 +346,13 @@ impl steel_utils::serial::WriteTo for CPlayerInfoUpdate {
 mod tests {
     use std::io::Cursor;
 
+    use uuid::Uuid;
+
+    use steel_registry::{GameProfile, ProfileProperty};
     use steel_utils::{
         codec::VarInt,
         serial::{PrefixedRead as _, ReadFrom as _, WriteTo as _},
     };
-    use uuid::Uuid;
-
-    use steel_registry::{GameProfile, ProfileProperty};
 
     use super::{CPlayerInfoUpdate, PLAYER_INFO_INIT_ACTIONS};
 

@@ -1,9 +1,11 @@
+use glam::IVec3;
+
+use steel_math::{lerp, vector::lerp_vec3};
+use steel_registry::blocks::BlockRef;
+
 use super::*;
 use crate::chunk::gameplay_chunk_lookup_cache::LocalFullChunkHolderCache;
 use crate::physics::block_has_extensible_collision_behavior;
-use glam::IVec3;
-use steel_math::{lerp, vector::lerp_vec3};
-use steel_registry::blocks::BlockRef;
 
 /// Controls how a block position is treated during a raytrace traversal.
 ///
@@ -27,11 +29,6 @@ pub enum ClipBlockShape {
     Outline,
     /// `ClipContext.Block.VISUAL`
     Visual,
-    /// `ClipContext.Block.FALLDAMAGE_RESETTING`
-    FallDamageResetting {
-        /// Whether the clip context entity is a player.
-        entity_is_player: bool,
-    },
 }
 
 /// Fluid shape filter used by vanilla-style world clipping.
@@ -937,42 +934,7 @@ impl World {
             ClipBlockShape::Visual => {
                 Self::clip_shape(pos, from, to, state.get_visual_shape_at(pos))
             }
-            ClipBlockShape::FallDamageResetting { entity_is_player } => Self::clip_shape(
-                pos,
-                from,
-                to,
-                OffsetVoxelShape::without_offset(
-                    self.fall_damage_resetting_shape(state, entity_is_player),
-                ),
-            ),
         }
-    }
-
-    pub(super) fn fall_damage_resetting_shape(
-        &self,
-        state: BlockStateId,
-        entity_is_player: bool,
-    ) -> VoxelShape {
-        let block = state.get_block();
-        if block.has_tag(BlockTag::FALL_DAMAGE_RESETTING) {
-            return VoxelShape::FULL_BLOCK;
-        }
-
-        if !entity_is_player {
-            return VoxelShape::EMPTY;
-        }
-
-        if block == &vanilla_blocks::END_GATEWAY || block == &vanilla_blocks::END_PORTAL {
-            return VoxelShape::FULL_BLOCK;
-        }
-
-        if block == &vanilla_blocks::NETHER_PORTAL
-            && self.get_game_rule(&PLAYERS_NETHER_PORTAL_DEFAULT_DELAY) == 0
-        {
-            return VoxelShape::FULL_BLOCK;
-        }
-
-        VoxelShape::EMPTY
     }
 
     pub(super) fn clip_fluid_shape(
@@ -1022,7 +984,7 @@ impl World {
         }
     }
 
-    pub(super) fn clip_shape(
+    pub(crate) fn clip_shape(
         block_pos: BlockPos,
         from: DVec3,
         to: DVec3,
@@ -1183,7 +1145,14 @@ impl World {
         result
     }
 
-    /// Mirrors Minecraft  `AABB.getDirection` for one block-local shape box.
+    /// Entry point on the box, if the segment crosses a face.
+    pub(crate) fn clip_entity_box(aabb: WorldAabb, from: DVec3, to: DVec3) -> Option<DVec3> {
+        let (scale, _) =
+            Self::intersects_aabb_with_t(from, to, aabb.min_corner(), aabb.max_corner())?;
+        Some(from + (to - from) * scale)
+    }
+
+    /// Mirrors Minecraft `AABB.getDirection` for one block-local shape box.
     pub(crate) fn intersects_aabb_with_t(
         start: DVec3,
         end: DVec3,
@@ -1621,12 +1590,13 @@ mod voxel_shape_clip_tests {
 
 #[cfg(test)]
 mod explosion_exposure_cache_tests {
-    use super::*;
-    use crate::test_support::fresh_test_world;
     use steel_registry::{
         blocks::{Block, behavior::BlockConfig},
         vanilla_blocks,
     };
+
+    use super::*;
+    use crate::test_support::fresh_test_world;
 
     const TEST_DDA_MAX_STEPS: usize = 64;
 

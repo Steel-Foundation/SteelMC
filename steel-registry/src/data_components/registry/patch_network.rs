@@ -63,13 +63,11 @@ impl ReadFrom for DataComponentPatch {
         let added_count = read_component_count(data, "added")?;
         let removed_count = read_component_count(data, "removed")?;
 
-        log::info!("Reading DataComponentPatch: added={added_count}, removed={removed_count}");
-
         let mut patch = Self::new();
 
         // Read added components
-        for i in 0..added_count {
-            let pos_before = data.position();
+        // Don't log in this loop: the input is client-controlled and it will spam the log.
+        for _ in 0..added_count {
             let type_id = read_non_negative_varint(data, "component type id")?;
 
             let key = REGISTRY
@@ -80,8 +78,6 @@ impl ReadFrom for DataComponentPatch {
                 })?
                 .clone();
 
-            log::info!("  [{i}] Reading component {key} (id={type_id}) at pos {pos_before}");
-
             let entry = REGISTRY
                 .data_components
                 .by_id(type_id)
@@ -91,9 +87,6 @@ impl ReadFrom for DataComponentPatch {
                 log::error!("    Failed to read component {key}: {e}");
                 e
             })?;
-
-            let pos_after = data.position();
-            log::info!("    Read {} bytes for {key}", pos_after - pos_before);
 
             patch
                 .entries
@@ -125,8 +118,9 @@ impl DataComponentPatch {
     /// Vanilla uses this for untrusted client packets (e.g., creative mode slot)
     /// via `DataComponentPatch.DELIMITED_STREAM_CODEC`.
     pub fn read_delimited(data: &mut Cursor<&[u8]>) -> Result<Self> {
-        use crate::{REGISTRY, RegistryExt};
         use std::io::Read;
+
+        use crate::{REGISTRY, RegistryExt};
 
         let added_count = read_component_count(data, "added")?;
         let removed_count = read_component_count(data, "removed")?;

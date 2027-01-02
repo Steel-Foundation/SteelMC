@@ -4,12 +4,11 @@
 //! loaded runtime worlds and reserves "dimension type" for the vanilla registry
 //! entry that defines world rules.
 
-use crate::chunk::chunk_request::ChunkRequestHandle;
-use crate::entity::{Entity, PendingWorldChangeToken};
-use crate::world::World;
+use std::sync::Arc;
+
 use glam::DVec3;
 use smallvec::SmallVec;
-use std::sync::Arc;
+
 use steel_math::{
     DEGREE_90,
     vector::{x_rot, y_rot},
@@ -21,10 +20,18 @@ use steel_registry::vanilla_game_rules::{
 };
 use steel_utils::BlockPos;
 
+use crate::chunk::chunk_request::ChunkRequestHandle;
+use crate::entity::EntityCast as _;
+use crate::entity::{Entity, PendingWorldChangeToken};
+use crate::player::Player;
+use crate::world::World;
+
 pub(crate) mod end_gateway;
 pub(crate) mod end_portal;
 pub(crate) mod nether_portal;
 pub mod portal_shape;
+
+const INLINE_TELEPORT_POST_ACTIONS: usize = 2;
 
 /// Vanilla portal behavior kind tracked by an entity while it is inside a portal.
 ///
@@ -47,7 +54,7 @@ impl PortalKind {
     #[must_use]
     pub fn transition_time(self, world: &World, entity: &(impl Entity + ?Sized)) -> i32 {
         let player_invulnerable = entity
-            .as_player()
+            .cast::<Player>()
             .map(|player| player.abilities.lock().invulnerable);
         self.transition_time_for_player_state(world, player_invulnerable)
     }
@@ -228,13 +235,13 @@ pub struct TeleportTransition {
 /// Vanilla post-teleport side effects, composed in transition order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TeleportPostTransition {
-    actions: SmallVec<[TeleportPostAction; 2]>,
+    actions: SmallVec<TeleportPostAction, INLINE_TELEPORT_POST_ACTIONS>,
 }
 
 impl TeleportPostTransition {
     /// No post-transition work.
     #[must_use]
-    pub fn do_nothing() -> Self {
+    pub const fn do_nothing() -> Self {
         Self {
             actions: SmallVec::new(),
         }
@@ -242,13 +249,13 @@ impl TeleportPostTransition {
 
     /// Plays vanilla's portal travel level event for players.
     #[must_use]
-    pub fn play_portal_sound() -> Self {
+    pub const fn play_portal_sound() -> Self {
         Self::single(TeleportPostAction::PlayPortalSound)
     }
 
     /// Places a portal chunk ticket after the transition.
     #[must_use]
-    pub fn place_portal_ticket(target: PortalTicketTarget) -> Self {
+    pub const fn place_portal_ticket(target: PortalTicketTarget) -> Self {
         Self::single(TeleportPostAction::PlacePortalTicket(target))
     }
 
@@ -265,10 +272,10 @@ impl TeleportPostTransition {
         self.actions.as_slice()
     }
 
-    fn single(action: TeleportPostAction) -> Self {
-        let mut actions = SmallVec::new();
-        actions.push(action);
-        Self { actions }
+    const fn single(action: TeleportPostAction) -> Self {
+        Self {
+            actions: SmallVec::inline([action]),
+        }
     }
 }
 
@@ -487,6 +494,7 @@ pub enum WorldChangeRequest {
 #[cfg(test)]
 mod tests {
     use glam::DVec3;
+
     use steel_protocol::packets::game::RelativeMovement;
     use steel_registry::vanilla_game_rules::{
         PLAYERS_NETHER_PORTAL_CREATIVE_DELAY, PLAYERS_NETHER_PORTAL_DEFAULT_DELAY,

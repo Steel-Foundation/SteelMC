@@ -1,20 +1,20 @@
 use std::sync::Arc;
 
 use rand::random_range;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::Direction;
+use steel_registry::items::item::BlockHitResult;
 use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId};
 
+use super::FallingBlock;
 use crate::behavior::{BlockBehavior, BlockPlaceContext, InteractionResult, InventoryAccess};
 use crate::entity::ai::path::PathComputationType;
 use crate::player::Player;
 use crate::world::{LevelAccessor, ScheduledTickAccess, World};
-use steel_registry::items::item::BlockHitResult;
-
-use super::FallingBlock;
 
 const DRAGON_EGG_FALL_DELAY: i32 = 5;
 const DRAGON_EGG_MAX_TELEPORTS: u32 = 1000;

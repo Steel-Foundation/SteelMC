@@ -13,6 +13,7 @@
 use std::{array, collections::VecDeque, sync::LazyLock};
 
 use rustc_hash::{FxHashMap, FxHashSet};
+
 use steel_registry::{
     REGISTRY,
     blocks::{

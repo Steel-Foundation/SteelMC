@@ -326,10 +326,11 @@ fn loading_updates_match_reference_across_generation_levels() {
 
 #[test]
 fn moving_player_loading_coverage_preserves_overlaps_and_generation_moat() {
+    use uuid::Uuid;
+
     use crate::chunk::chunk_ticket_manager::LoadTicketManager;
     use crate::chunk::chunk_ticket_storage::ChunkTicketStorage;
     use crate::chunk::player_ticket_tracker::PlayerTicketTracker;
-    use uuid::Uuid;
 
     let mut storage = ChunkTicketStorage::new();
     let mut players = PlayerTicketTracker::new(2, 2);

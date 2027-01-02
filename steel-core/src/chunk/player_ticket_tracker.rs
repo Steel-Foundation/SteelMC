@@ -3,9 +3,10 @@
 use std::collections::hash_map::Entry;
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use uuid::Uuid;
+
 use steel_registry::vanilla_ticket_types::{PLAYER_LOADING, PLAYER_SIMULATION};
 use steel_utils::ChunkPos;
-use uuid::Uuid;
 
 use super::{
     chunk_ticket::ChunkTicket,

@@ -11,6 +11,7 @@ use std::str::FromStr;
 use rustc_hash::FxHashMap;
 use simdnbt::ToNbtTag;
 use simdnbt::owned::{NbtList, NbtTag};
+
 use steel_utils::codec::VarInt;
 use steel_utils::hash::{ComponentHasher, HashComponent};
 use steel_utils::serial::{ReadFrom, WriteTo};
@@ -33,7 +34,7 @@ pub struct BlockTransformer {
 #[derive(Debug, Clone)]
 pub struct BlockTransformData {
     pub block_state_provider: BlockStateProviderKind,
-    pub sound: SoundEventHolder,
+    pub sound: Option<SoundEventHolder>,
     pub particle: TransformParticle,
     pub disallowed_faces: Vec<Direction>,
     pub loot: Option<Identifier>,

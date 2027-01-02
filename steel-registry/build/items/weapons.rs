@@ -1,6 +1,6 @@
 use super::{
-    FromStr, Identifier, TokenStream, Value, block_ref_token, generate_sound_event_ref,
-    identifier_token, quote,
+    FromStr, Identifier, TokenStream, Value, block_ref_token, identifier_token,
+    optional_sound_event_holder_token, quote,
 };
 
 pub(super) fn generate_weapon_component(value: &Value) -> TokenStream {
@@ -56,49 +56,6 @@ pub(super) fn generate_attack_range_component(value: &Value) -> TokenStream {
             hitbox_margin: #hitbox_margin,
             mob_factor: #mob_factor,
         }
-    }
-}
-
-pub(super) fn optional_sound_event_holder_token(value: &Value, field: &str) -> TokenStream {
-    let Some(value) = value.get(field) else {
-        return quote! { None };
-    };
-
-    if let Some(sound) = value.as_str() {
-        let id = Identifier::from_str(sound).unwrap_or_else(|error| {
-            panic!("invalid sound event id {sound:?} in piercing weapon field {field}: {error}")
-        });
-        let sound = generate_sound_event_ref(&id);
-        return quote! { Some(crate::sound_event::SoundEventHolder::registry(#sound)) };
-    }
-
-    let Some(sound) = value.as_object() else {
-        panic!("piercing weapon field {field} must be a sound id string or direct sound object");
-    };
-    let sound_id_value = sound
-        .get("sound_id")
-        .and_then(Value::as_str)
-        .unwrap_or_else(|| panic!("direct piercing weapon sound field {field} missing sound_id"));
-    Identifier::from_str(sound_id_value).unwrap_or_else(|error| {
-        panic!(
-            "invalid direct piercing weapon sound id {sound_id_value:?} in field {field}: {error}"
-        )
-    });
-    let sound_id = identifier_token(sound_id_value);
-    let fixed_range = sound.get("range").map_or_else(
-        || quote! { None },
-        |range| {
-            let range = range.as_f64().unwrap_or_else(|| {
-                panic!("direct piercing weapon sound field {field} range must be a number")
-            }) as f32;
-            quote! { Some(#range) }
-        },
-    );
-    quote! {
-        Some(crate::sound_event::SoundEventHolder::Direct {
-            sound_id: #sound_id,
-            fixed_range: #fixed_range,
-        })
     }
 }
 

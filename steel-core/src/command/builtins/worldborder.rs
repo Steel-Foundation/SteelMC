@@ -1,9 +1,10 @@
 //! World border command.
 
-use steel_utils::{Identifier, translations};
 use text_components::{TextComponent, translation::Translation};
 
-use super::super::{
+use steel_utils::{Identifier, translations};
+
+use crate::command::{
     brigadier::{ArgumentType, CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument,

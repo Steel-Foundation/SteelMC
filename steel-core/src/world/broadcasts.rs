@@ -1,9 +1,14 @@
+use std::sync::Arc;
+
+use glam::DVec3;
+
+use steel_protocol::packets::game::ChatTypeBound;
+
 use super::{
     CPlayerChat, CSystemChat, ChunkPos, ClientPacket, ConnectionProtocol, EncodedPacket, Entity,
     EntityMovementSyncPacket, NetworkConnection, Player, PlayerChunkView, World,
 };
 use crate::player::chat::OutgoingChatMessage;
-use steel_protocol::packets::game::ChatTypeBound;
 
 impl World {
     /// Broadcasts a chat message (signed or not) to all players
@@ -123,6 +128,32 @@ impl World {
             if let Some(player) = self.players.get_by_entity_id(entity_id) {
                 player.connection.send_encoded(packet.clone());
             }
+        }
+    }
+
+    /// Broadcasts a packet to all players less than `radius` blocks from `center`.
+    pub fn broadcast_within<P: ClientPacket>(&self, center: DVec3, radius: f64, packet: P) {
+        let mut recipients = Vec::new();
+        self.players.iter_players(|_, player| {
+            if player.position().distance_squared(center) < radius * radius {
+                recipients.push(Arc::clone(player));
+            }
+            true
+        });
+        if recipients.is_empty() {
+            return;
+        }
+
+        let encoded =
+            match EncodedPacket::from_bare(packet, self.compression, ConnectionProtocol::Play) {
+                Ok(encoded) => encoded,
+                Err(error) => {
+                    tracing::warn!(?error, "Failed to encode packet for nearby players");
+                    return;
+                }
+            };
+        for player in recipients {
+            player.connection.send_encoded(encoded.clone());
         }
     }
 

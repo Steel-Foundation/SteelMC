@@ -2,11 +2,12 @@
 
 use std::slice;
 
-use steel_registry::data_components::vanilla_components::SwingAnimation;
-use steel_utils::{Identifier, translations, types::InteractionHand};
 use text_components::TextComponent;
 
-use super::super::{
+use steel_registry::data_components::vanilla_components::SwingAnimation;
+use steel_utils::{Identifier, translations, types::InteractionHand};
+
+use crate::command::{
     brigadier::{CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument,
@@ -14,6 +15,8 @@ use super::super::{
     },
     registration::CommandRegistration,
 };
+use crate::entity::EntityCast as _;
+use crate::entity::Living;
 use crate::entity::SharedEntity;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
@@ -91,7 +94,7 @@ fn swing_entities(
 ) -> Result<(i32, TextComponent), CommandSyntaxError> {
     let living_targets = targets
         .iter()
-        .filter_map(|target| target.as_living_entity())
+        .filter_map(|target| target.cast::<Living<'_>>())
         .collect::<Vec<_>>();
 
     if living_targets.is_empty() {

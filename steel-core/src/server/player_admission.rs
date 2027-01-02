@@ -2,10 +2,11 @@ use steel_utils::translations;
 
 use super::{
     Arc, CPlayerInfoUpdate, CRemovePlayerInfo, CancellationToken, ClientPacket, ConnectionProtocol,
-    DomainPlayerState, EncodedPacket, Entity, GlobalPlayerData, Instant, JoinSet,
-    NetworkConnection, PLAYER_INFO_INIT_ACTIONS, PendingWorldChangeToken, PersistentPlayerData,
-    Player, PlayerInfoEntry, ResetReason, SegQueue, Server, SyncMutex, Uuid, mpsc,
+    DomainPlayerState, EncodedPacket, Entity, Instant, JoinSet, NetworkConnection,
+    PLAYER_INFO_INIT_ACTIONS, PendingWorldChangeToken, PersistentPlayerData, Player,
+    PlayerInfoEntry, PlayerSaveTicket, ResetReason, SegQueue, Server, SyncMutex, Uuid, mpsc,
 };
+use crate::entity::prelude::*;
 
 pub(super) struct PendingPlayerJoin {
     pub(super) player: Arc<Player>,
@@ -16,6 +17,7 @@ pub(super) struct PendingPlayerDisconnect {
     player: Arc<Player>,
     domain: String,
     player_data: Arc<PersistentPlayerData>,
+    save_ticket: PlayerSaveTicket,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -157,39 +159,29 @@ impl Server {
         connection_cancel: &CancellationToken,
         login_deadline_tick: u64,
     ) -> Result<(), DuplicatePlayerWaitError> {
-        loop {
-            let admission_changed = self.player_admission_changed.notified();
-            tokio::pin!(admission_changed);
-            admission_changed.as_mut().enable();
+        tokio::select! {
+            // A UUID freed on the deadline tick is still admitted, so check it first.
+            biased;
+            () = self.player_admission_changed.wait_for(|| {
+                let existing = {
+                    let admissions = self.player_admissions.lock();
+                    let existing = self.online_players.get_by_uuid(&uuid);
+                    if existing.is_none() && !admissions.contains_key(&uuid) {
+                        return true;
+                    }
+                    existing
+                };
 
-            let existing = {
-                let admissions = self.player_admissions.lock();
-                let existing = self.online_players.get_by_uuid(&uuid);
-                if existing.is_none() && !admissions.contains_key(&uuid) {
-                    return Ok(());
+                if let Some(existing) = existing
+                    && !existing.connection.closed()
+                {
+                    existing.disconnect(translations::MULTIPLAYER_DISCONNECT_DUPLICATE_LOGIN.msg());
                 }
-                existing
-            };
-
-            if let Some(existing) = existing
-                && !existing.connection.closed()
-            {
-                existing.disconnect(translations::MULTIPLAYER_DISCONNECT_DUPLICATE_LOGIN.msg());
-            }
-
-            tokio::select! {
-                biased;
-                () = connection_cancel.cancelled() => {
-                    return Err(DuplicatePlayerWaitError::Cancelled);
-                }
-                () = self.cancel_token.cancelled() => {
-                    return Err(DuplicatePlayerWaitError::Cancelled);
-                }
-                () = &mut admission_changed => {}
-                () = self.wait_until_tick(login_deadline_tick) => {
-                    return Err(DuplicatePlayerWaitError::TimedOut);
-                }
-            }
+                false
+            }) => Ok(()),
+            () = connection_cancel.cancelled() => Err(DuplicatePlayerWaitError::Cancelled),
+            () = self.cancel_token.cancelled() => Err(DuplicatePlayerWaitError::Cancelled),
+            () = self.wait_until_tick(login_deadline_tick) => Err(DuplicatePlayerWaitError::TimedOut),
         }
     }
 
@@ -221,6 +213,26 @@ impl Server {
     }
 
     async fn prepare_and_queue_player_join(server: Arc<Self>, player: Arc<Player>) {
+        struct JoinAdmissionGuard<'a> {
+            server: &'a Server,
+            uuid: Uuid,
+            handed_off: bool,
+        }
+
+        impl Drop for JoinAdmissionGuard<'_> {
+            fn drop(&mut self) {
+                if !self.handed_off {
+                    self.server
+                        .release_player_admission(self.uuid, PlayerAdmissionState::Joining);
+                }
+            }
+        }
+
+        let mut guard = JoinAdmissionGuard {
+            server: &server,
+            uuid: player.gameprofile.id(),
+            handed_off: false,
+        };
         let state = match server.load_join_domain(&player).await {
             Ok(target_domain) => {
                 server
@@ -229,6 +241,7 @@ impl Server {
             }
             Err(error) => Err(error),
         };
+        guard.handed_off = true;
         server
             .pending_player_joins
             .send(PendingPlayerJoin { player, state });
@@ -261,6 +274,12 @@ impl Server {
             }
         };
 
+        if !player.session.is_current_player(&player) {
+            self.release_player_admission(uuid, PlayerAdmissionState::Joining);
+            return;
+        }
+        player.set_world(Arc::clone(&state.world));
+
         if let Err(error) = self.admit_reserved_player(Arc::clone(&player)) {
             let reason = match error {
                 PlayerJoinError::DuplicateLogin => {
@@ -275,10 +294,9 @@ impl Server {
         }
 
         self.apply_cached_or_default_permission_state(&player);
-        Self::apply_domain_player_state(&player, &state);
-        self.send_login_packet(&player, &state.world);
+        self.send_login_packet(&player, &state);
 
-        player.reset(Arc::clone(&state.world), ResetReason::InitialJoin);
+        player.reset_for_initial_join();
         Self::apply_domain_player_state(&player, &state);
         let residence_token = player.domain_residence_token();
         let restores = self.prepare_domain_restores(&player, &state, true);
@@ -293,6 +311,7 @@ impl Server {
         }
         let pos = player.position();
         let rotation = player.rotation();
+        self.send_domain_teams(&player, state.world.domain());
         // The client drops a player entity spawn when it does not already know that
         // player's profile. Vanilla publishes player info before adding the player to
         // the level, which can immediately start entity tracking for existing players.
@@ -448,6 +467,21 @@ impl Server {
         removed
     }
 
+    pub(crate) fn owns_player_for_world_change(
+        &self,
+        player: &Arc<Player>,
+        relocating: bool,
+    ) -> bool {
+        player.session.is_current_player(player)
+            && self.owns_online_player(player)
+            && self
+                .player_admissions
+                .lock()
+                .get(&player.gameprofile.id())
+                .copied()
+                == relocating.then_some(PlayerAdmissionState::Relocating)
+    }
+
     /// Replaces the exact online player incarnation without changing UUID availability.
     ///
     /// Respawn cannot take ownership while a join, relocation, or disconnect transition
@@ -540,6 +574,7 @@ impl Server {
             return;
         }
 
+        let save_ticket = self.player_data_storage.reserve_player_save(uuid);
         self.broadcast_player_leave_message(&player);
         let _ = self.remove_online_player_sync(&player);
         self.broadcast_to_online(CRemovePlayerInfo { uuids: vec![uuid] });
@@ -548,6 +583,7 @@ impl Server {
                 player,
                 domain,
                 player_data,
+                save_ticket,
             });
     }
 
@@ -583,12 +619,12 @@ impl Server {
         &self,
         player: Arc<Player>,
     ) -> Option<PendingPlayerDisconnect> {
+        let world = player.get_world();
         let uuid = player.gameprofile.id();
         if !self.reserve_player_disconnect(&player) {
             return None;
         }
 
-        let world = player.get_world();
         let (player, domain, player_data) = world.detach_player_for_disconnect(player);
 
         // Vanilla broadcasts before removing the player from its global player list.
@@ -600,10 +636,12 @@ impl Server {
             return None;
         };
 
+        let save_ticket = self.player_data_storage.reserve_player_save(uuid);
         Some(PendingPlayerDisconnect {
             player,
             domain,
             player_data: Arc::new(player_data),
+            save_ticket,
         })
     }
 
@@ -612,28 +650,17 @@ impl Server {
             player,
             domain,
             player_data,
+            save_ticket,
         } = pending;
         let uuid = player.gameprofile.id();
         let start = Instant::now();
 
         if let Err(e) = self
             .player_data_storage
-            .save_domain_data(&domain, uuid, player_data.as_ref())
+            .save_domain_and_global_if_current(&domain, save_ticket, player_data.as_ref())
             .await
         {
-            log::error!("Failed to save player domain data for {uuid}: {e}");
-        }
-        if let Err(e) = self
-            .player_data_storage
-            .save_global(
-                uuid,
-                &GlobalPlayerData {
-                    last_active_domain: domain,
-                },
-            )
-            .await
-        {
-            log::error!("Failed to save global player data for {uuid}: {e}");
+            log::error!("Failed to save player data for {uuid} on disconnect: {e}");
         }
 
         player.cleanup();

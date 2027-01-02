@@ -1,7 +1,9 @@
 //! `SaturationMobEffect` behavior.
 
 use super::{InstantaneousMobEffect, MobEffectBehavior};
-use crate::entity::LivingEntity;
+use crate::entity::EntityCast as _;
+use crate::entity::Living;
+use crate::player::Player;
 use crate::world::World;
 
 /// Mirrors vanilla `SaturationMobEffect`. Only overrides `applyEffectTick`;
@@ -14,8 +16,8 @@ impl MobEffectBehavior for SaturationBehavior {
         Some(self)
     }
 
-    fn apply_effect_tick(&self, _world: &World, user: &dyn LivingEntity, amplifier: i32) -> bool {
-        if let Some(player) = user.as_player() {
+    fn apply_effect_tick(&self, _world: &World, user: &Living<'_>, amplifier: i32) -> bool {
+        if let Some(player) = user.cast::<Player>() {
             player.food_data.lock().eat(amplifier + 1, 1.0);
         }
         true

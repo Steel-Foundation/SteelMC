@@ -1,14 +1,14 @@
 use std::sync::Arc;
 
-use glam::IVec3;
 use rustc_hash::FxHashMap;
+
 use steel_registry::structure::TerrainAdjustment;
 use steel_utils::{ChunkPos, Identifier};
 use steel_worldgen::noise::Beardifier;
 use steel_worldgen::structure::StructureStart;
 
 use crate::chunk::{
-    chunk_generation_task::ChunkHolderCache, chunk_holder::ChunkHolder, chunk_pyramid::ChunkStep,
+    chunk_holder::ChunkHolder, chunk_holder_cache::ChunkHolderCache, chunk_pyramid::ChunkStep,
     status::ChunkStatus,
 };
 use crate::worldgen::generator::context::WorldGenContext;
@@ -17,39 +17,17 @@ use crate::worldgen::generator::{ChunkGenerator, GenerationChunk, TerrainPhase};
 type StructureReferencesForTerrain = Vec<(Identifier, Vec<ChunkPos>)>;
 
 pub(crate) fn generate(
-    context: Arc<WorldGenContext>,
+    context: &WorldGenContext,
     _step: &ChunkStep,
     cache: &Arc<ChunkHolderCache>,
-    holder: Arc<ChunkHolder>,
+    holder: &Arc<ChunkHolder>,
 ) {
     let (chunk_x, chunk_z, references) = collect_structure_references(holder.as_ref());
     let beardifier = build_beardifier(cache, &references, chunk_x, chunk_z);
-    let chunk = GenerationChunk::<TerrainPhase>::acquire(&holder);
+    let chunk = GenerationChunk::<TerrainPhase>::acquire(holder);
 
-    let min_quart_y = chunk.min_y() >> 2;
-    let quart_height = (chunk.section_count() * 4) as i32;
-    let neighbor_biomes = |quart_pos: IVec3| -> u16 {
-        let neighbor_chunk_x = quart_pos.x >> 2;
-        let neighbor_chunk_z = quart_pos.z >> 2;
-        let neighbor = cache.get(neighbor_chunk_x, neighbor_chunk_z);
-        let neighbor_chunk = neighbor
-            .try_chunk(ChunkStatus::Biomes)
-            .expect("neighbor chunk is not at Biomes status");
-        let sections = neighbor_chunk.sections();
-        let local_quart_x = (quart_pos.x - neighbor_chunk_x * 4) as usize;
-        let local_quart_z = (quart_pos.z - neighbor_chunk_z * 4) as usize;
-        let local_quart_y = (quart_pos.y - min_quart_y).clamp(0, quart_height - 1) as usize;
-        let section_index = local_quart_y / 4;
-        sections.sections[section_index].read().biomes.get(
-            local_quart_x,
-            local_quart_y % 4,
-            local_quart_z,
-        )
-    };
-
-    context
-        .generator
-        .build_terrain(chunk, beardifier.as_ref(), &neighbor_biomes);
+    context.generator.build_terrain(chunk, beardifier.as_ref());
+    chunk.prime_heightmaps();
 }
 
 fn collect_structure_references(holder: &ChunkHolder) -> (i32, i32, StructureReferencesForTerrain) {

@@ -32,13 +32,6 @@ mod randomizable_container;
 mod registry;
 mod storage;
 
-use simdnbt::FromNbtTag;
-use simdnbt::borrow::{
-    BaseNbtCompound as BorrowedNbtCompound, NbtCompound as BorrowedNbtCompoundView,
-    read_compound as read_borrowed_compound,
-};
-use simdnbt::owned::NbtCompound;
-use smallvec::SmallVec;
 use std::{
     io::Cursor,
     ptr,
@@ -48,21 +41,22 @@ use std::{
     },
 };
 
+use simdnbt::FromNbtTag;
+use simdnbt::borrow::{
+    BaseNbtCompound as BorrowedNbtCompound, NbtCompound as BorrowedNbtCompoundView,
+    read_compound as read_borrowed_compound,
+};
+use simdnbt::owned::NbtCompound;
+use smallvec::SmallVec;
+
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::{
     block_entity_type::BlockEntityTypeRef, data_components::DataComponentMap, item_stack::ItemStack,
 };
+use steel_utils::nbt::{merge_nbt_compounds, nbt_compounds_equal};
 use steel_utils::{
     BlockPos, BlockStateId, ErasedType,
     locks::{SyncMutex, SyncRwLock},
-};
-
-pub use components::ImplicitComponentGetter;
-pub use randomizable_container::RandomizableContainer;
-pub use registry::{BLOCK_ENTITIES, BlockEntityFactory, BlockEntityRegistry, init_block_entities};
-pub(crate) use storage::{
-    BlockEntityInsert, BlockEntityLookup, BlockEntityStorage, ClearedBlockEntities,
-    DetachedBlockEntity, LifecycleDispatchers,
 };
 
 use crate::block_entity::entities::Spawner;
@@ -71,9 +65,15 @@ use crate::inventory::container::DEFAULT_DISTANCE_BUFFER;
 use crate::inventory::lock::ContainerRef;
 use crate::nameable::Nameable;
 use crate::player::Player;
-
 use crate::world::World;
 use crate::world::game_event::SharedGameEventListener;
+pub use components::ImplicitComponentGetter;
+pub use randomizable_container::RandomizableContainer;
+pub use registry::{BLOCK_ENTITIES, BlockEntityFactory, BlockEntityRegistry, init_block_entities};
+pub(crate) use storage::{
+    BlockEntityInsert, BlockEntityLookup, BlockEntityStorage, ClearedBlockEntities,
+    DetachedBlockEntity, LifecycleDispatchers,
+};
 
 /// Erased block-state-selected ticker for one concrete block-entity type.
 ///
@@ -140,10 +140,22 @@ impl BlockEntityTicker {
     }
 }
 
+const INLINE_LIFECYCLE_EVENTS: usize = 2;
+
 struct BlockEntityLifecycle {
     block_state: BlockStateId,
-    events: SmallVec<[BlockEntityLifecycleEvent; 2]>,
+    events: SmallVec<BlockEntityLifecycleEvent, INLINE_LIFECYCLE_EVENTS>,
     dispatching_events: bool,
+}
+
+impl BlockEntityLifecycle {
+    const fn new(block_state: BlockStateId) -> Self {
+        Self {
+            block_state,
+            events: SmallVec::new(),
+            dispatching_events: false,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -207,11 +219,7 @@ impl BlockEntityBase {
             level,
             pos,
             removed: AtomicBool::new(false),
-            lifecycle: SyncMutex::new(BlockEntityLifecycle {
-                block_state,
-                events: SmallVec::new(),
-                dispatching_events: false,
-            }),
+            lifecycle: SyncMutex::new(BlockEntityLifecycle::new(block_state)),
             components: SyncRwLock::new(DataComponentMap::new()),
         }
     }
@@ -487,6 +495,32 @@ pub trait BlockEntity: ErasedType + Send + Sync {
         let borrowed = read_borrowed_compound(&mut Cursor::new(encoded.as_slice()))?;
         self.load_with_components(&borrowed);
         Ok(())
+    }
+
+    /// Merges item `block_entity_data` over this entity's current data and reloads it.
+    ///
+    /// Callers validate the declared block-entity type and placement permission.
+    /// Returns whether the merge changed and reloaded the entity.
+    fn merge_custom_data(&self, payload: &NbtCompound) -> bool {
+        let before = self.save_custom_only();
+        let mut merged = before.clone();
+        merge_nbt_compounds(&mut merged, payload);
+        if nbt_compounds_equal(&before, &merged) {
+            return false;
+        }
+
+        let mut encoded = Vec::new();
+        merged.write(&mut encoded);
+        let Ok(borrowed) = read_borrowed_compound(&mut Cursor::new(encoded.as_slice())) else {
+            log::warn!(
+                "Failed to apply custom data to block entity at {:?}",
+                self.get_block_pos()
+            );
+            return false;
+        };
+        self.load_additional(&borrowed);
+        self.set_changed();
+        true
     }
 
     /// Saves additional data to NBT.

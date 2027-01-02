@@ -3,19 +3,19 @@
 use std::io::{Cursor, Result, Write};
 use std::str::FromStr;
 
-use crate::{
-    RegistryHolderSet,
-    entity_type::{EntityType, EntityTypeRef},
-    equipment::EquipmentSlot,
-    sound_event::SoundEventHolder,
-    sound_events,
-};
 use steel_utils::{
     Identifier,
     codec::VarInt,
     hash::{ComponentHasher, HashComponent, HashEntry, sort_map_entries},
     nbt::NbtNumeric as _,
     serial::{ReadFrom, WriteTo},
+};
+
+use crate::{
+    RegistryHolderSet,
+    entity_type::{EntityType, EntityTypeRef},
+    equipment::EquipmentSlot,
+    sound_event::SoundEventHolder,
 };
 
 /// Entity types allowed to equip an item.
@@ -25,7 +25,7 @@ pub type EquippableAllowedEntities = RegistryHolderSet<EntityType>;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Equippable {
     pub slot: EquipmentSlot,
-    pub equip_sound: SoundEventHolder,
+    pub equip_sound: Option<SoundEventHolder>,
     pub asset_id: Option<Identifier>,
     pub camera_overlay: Option<Identifier>,
     pub allowed_entities: Option<EquippableAllowedEntities>,
@@ -34,7 +34,7 @@ pub struct Equippable {
     pub damage_on_hurt: bool,
     pub equip_on_interact: bool,
     pub can_be_sheared: bool,
-    pub shearing_sound: SoundEventHolder,
+    pub shearing_sound: Option<SoundEventHolder>,
 }
 
 impl Equippable {
@@ -69,7 +69,7 @@ impl ReadFrom for Equippable {
         let slot_id = VarInt::read(data)?.0;
         Ok(Self {
             slot: EquipmentSlot::by_id(slot_id),
-            equip_sound: SoundEventHolder::read(data)?,
+            equip_sound: Option::<SoundEventHolder>::read(data)?,
             asset_id: Option::<Identifier>::read(data)?,
             camera_overlay: Option::<Identifier>::read(data)?,
             allowed_entities: Option::<EquippableAllowedEntities>::read(data)?,
@@ -78,7 +78,7 @@ impl ReadFrom for Equippable {
             damage_on_hurt: bool::read(data)?,
             equip_on_interact: bool::read(data)?,
             can_be_sheared: bool::read(data)?,
-            shearing_sound: SoundEventHolder::read(data)?,
+            shearing_sound: Option::<SoundEventHolder>::read(data)?,
         })
     }
 }
@@ -87,8 +87,8 @@ impl HashComponent for Equippable {
     fn hash_component(&self, hasher: &mut ComponentHasher) {
         let mut entries = Vec::new();
         push_hash_entry(&mut entries, "slot", self.slot.name());
-        if self.equip_sound != SoundEventHolder::registry(&sound_events::ITEM_ARMOR_EQUIP_GENERIC) {
-            push_hash_entry(&mut entries, "equip_sound", &self.equip_sound);
+        if let Some(equip_sound) = &self.equip_sound {
+            push_hash_entry(&mut entries, "equip_sound", equip_sound);
         }
         if let Some(asset_id) = &self.asset_id {
             push_hash_entry(&mut entries, "asset_id", &asset_id.to_string());
@@ -114,8 +114,8 @@ impl HashComponent for Equippable {
         if self.can_be_sheared {
             push_hash_entry(&mut entries, "can_be_sheared", &self.can_be_sheared);
         }
-        if self.shearing_sound != SoundEventHolder::registry(&sound_events::ITEM_SHEARS_SNIP) {
-            push_hash_entry(&mut entries, "shearing_sound", &self.shearing_sound);
+        if let Some(shearing_sound) = &self.shearing_sound {
+            push_hash_entry(&mut entries, "shearing_sound", shearing_sound);
         }
 
         sort_map_entries(&mut entries);
@@ -142,8 +142,8 @@ impl simdnbt::ToNbtTag for Equippable {
 
         let mut compound = NbtCompound::new();
         compound.insert("slot", self.slot.name());
-        if self.equip_sound != SoundEventHolder::registry(&sound_events::ITEM_ARMOR_EQUIP_GENERIC) {
-            compound.insert("equip_sound", self.equip_sound.to_nbt_tag());
+        if let Some(equip_sound) = self.equip_sound {
+            compound.insert("equip_sound", equip_sound.to_nbt_tag());
         }
         if let Some(asset_id) = self.asset_id {
             compound.insert("asset_id", asset_id.to_string());
@@ -166,8 +166,8 @@ impl simdnbt::ToNbtTag for Equippable {
         if self.can_be_sheared {
             compound.insert("can_be_sheared", i8::from(self.can_be_sheared));
         }
-        if self.shearing_sound != SoundEventHolder::registry(&sound_events::ITEM_SHEARS_SNIP) {
-            compound.insert("shearing_sound", self.shearing_sound.to_nbt_tag());
+        if let Some(shearing_sound) = self.shearing_sound {
+            compound.insert("shearing_sound", shearing_sound.to_nbt_tag());
         }
         if let Some(allowed_entities) = self.allowed_entities {
             compound.insert("allowed_entities", allowed_entities.to_nbt_tag());
@@ -182,8 +182,8 @@ impl simdnbt::FromNbtTag for Equippable {
         let slot_str = compound.get("slot")?.string()?.to_str();
         let slot = EquipmentSlot::by_name(&slot_str)?;
         let equip_sound = match compound.get("equip_sound") {
-            Some(tag) => SoundEventHolder::from_nbt_tag(tag)?,
-            None => SoundEventHolder::registry(&sound_events::ITEM_ARMOR_EQUIP_GENERIC),
+            Some(tag) => Some(SoundEventHolder::from_nbt_tag(tag)?),
+            None => None,
         };
         let asset_id = match compound.get("asset_id") {
             Some(tag) => Some(parse_identifier_nbt(tag)?),
@@ -203,8 +203,8 @@ impl simdnbt::FromNbtTag for Equippable {
         let equip_on_interact = optional_bool(compound.get("equip_on_interact"), false)?;
         let can_be_sheared = optional_bool(compound.get("can_be_sheared"), false)?;
         let shearing_sound = match compound.get("shearing_sound") {
-            Some(tag) => SoundEventHolder::from_nbt_tag(tag)?,
-            None => SoundEventHolder::registry(&sound_events::ITEM_SHEARS_SNIP),
+            Some(tag) => Some(SoundEventHolder::from_nbt_tag(tag)?),
+            None => None,
         };
 
         Some(Self {
@@ -238,6 +238,13 @@ fn optional_bool(tag: Option<simdnbt::borrow::NbtTag<'_, '_>>, default: bool) ->
 mod tests {
     use std::io::Cursor;
 
+    use simdnbt::FromNbtTag;
+    use simdnbt::borrow::{NbtTag as BorrowedNbtTag, read_tag};
+    use simdnbt::owned::{NbtCompound, NbtTag};
+
+    use steel_utils::Identifier;
+    use steel_utils::serial::{ReadFrom, WriteTo};
+
     use super::{Equippable, EquippableAllowedEntities};
     use crate::data_components::{ComponentData, vanilla_components::EQUIPPABLE};
     use crate::init_vanilla_registry;
@@ -248,11 +255,6 @@ mod tests {
     use crate::vanilla_entity_type_tags::EntityTypeTag;
     use crate::vanilla_items;
     use crate::{REGISTRY, RegistryExt};
-    use simdnbt::FromNbtTag;
-    use simdnbt::borrow::{NbtTag as BorrowedNbtTag, read_tag};
-    use simdnbt::owned::{NbtCompound, NbtTag};
-    use steel_utils::Identifier;
-    use steel_utils::serial::{ReadFrom, WriteTo};
 
     fn with_borrowed_tag<R>(tag: NbtTag, visitor: impl FnOnce(BorrowedNbtTag<'_, '_>) -> R) -> R {
         let mut bytes = Vec::new();
@@ -295,7 +297,9 @@ mod tests {
         assert!(!helmet_equippable.can_be_sheared);
         assert_eq!(
             helmet_equippable.equip_sound,
-            SoundEventHolder::registry(&sound_events::ITEM_ARMOR_EQUIP_DIAMOND)
+            Some(SoundEventHolder::registry(
+                &sound_events::ITEM_ARMOR_EQUIP_DIAMOND
+            ))
         );
         assert_eq!(
             helmet_equippable.asset_id.as_ref(),
@@ -312,7 +316,9 @@ mod tests {
         assert!(saddle_equippable.can_be_sheared);
         assert_eq!(
             saddle_equippable.shearing_sound,
-            SoundEventHolder::registry(&sound_events::ITEM_SADDLE_UNEQUIP)
+            Some(SoundEventHolder::registry(
+                &sound_events::ITEM_SADDLE_UNEQUIP
+            ))
         );
         assert_eq!(
             saddle_equippable.asset_id.as_ref(),
@@ -332,7 +338,9 @@ mod tests {
         assert!(carpet_equippable.can_be_sheared);
         assert_eq!(
             carpet_equippable.shearing_sound,
-            SoundEventHolder::registry(&sound_events::ITEM_LLAMA_CARPET_UNEQUIP)
+            Some(SoundEventHolder::registry(
+                &sound_events::ITEM_LLAMA_CARPET_UNEQUIP
+            ))
         );
         assert!(carpet_equippable.can_be_equipped_by(&LLAMA));
         assert!(!carpet_equippable.can_be_equipped_by(&PIG));

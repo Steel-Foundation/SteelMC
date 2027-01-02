@@ -1,22 +1,21 @@
+use std::sync::Arc;
+
 use simdnbt::{
     FromNbtTag as _,
     borrow::{BaseNbtCompound, NbtCompound as BorrowedNbtCompound},
     owned::NbtCompound,
 };
-use std::sync::Arc;
+use text_components::TextComponent;
+
 use steel_registry::{
+    data_components::DataComponentMap,
     data_components::vanilla_components::{CUSTOM_NAME, LOCK},
     equipment::EquipmentSlot,
     item_predicate::LockCode,
 };
 use steel_utils::locks::SyncRwLock;
-use text_components::TextComponent;
 
-use crate::{
-    block_entity::ImplicitComponentGetter,
-    entity::{Entity as _, LivingEntity as _},
-    player::Player,
-};
+use crate::{block_entity::ImplicitComponentGetter, entity::prelude::*, player::Player};
 
 struct Properties {
     name: Option<TextComponent>,
@@ -78,6 +77,14 @@ impl ContainerProperties {
         });
     }
 
+    pub(crate) fn collect_components(&self, components: &mut DataComponentMap) {
+        let properties = self.properties.read();
+        components.set(CUSTOM_NAME, properties.name.clone());
+        if properties.lock != LockCode::NO_LOCK {
+            components.set(LOCK, Some(properties.lock.clone()));
+        }
+    }
+
     pub(crate) fn custom_name(&self) -> Option<TextComponent> {
         self.properties.read().name.clone()
     }
@@ -94,9 +101,11 @@ impl ContainerProperties {
             Arc::clone(&properties)
         };
         let mut can_open = false;
-        player.with_equipment_slot(EquipmentSlot::MainHand, &mut |item| {
-            can_open = properties.lock.predicate().matches(item);
-        });
+        player
+            .living()
+            .with_equipment_slot(EquipmentSlot::MainHand, &mut |item| {
+                can_open = properties.lock.predicate().matches(item);
+            });
         can_open
     }
 }

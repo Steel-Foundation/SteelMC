@@ -4,10 +4,13 @@ use std::sync::{
 };
 
 use glam::DVec3;
+
 use steel_registry::{entity_type::EntityTypeRef, vanilla_damage_types, vanilla_entities};
 
 use super::{DamageHistory, DamageSource};
+use crate::entity::layer::EntityLayer;
 use crate::entity::{Entity, EntityBase, SharedEntity};
+use crate::entity::{EntityProps, EntityTable};
 use crate::test_support::{TestEntity, advance_test_game_time_to, fresh_test_world};
 
 struct ReentrantSourceEntity {
@@ -26,6 +29,11 @@ impl Entity for ReentrantSourceEntity {
     fn entity_type(&self) -> EntityTypeRef {
         self.entity.entity_type()
     }
+}
+
+impl EntityTable for ReentrantSourceEntity {
+    type Layer = EntityLayer;
+    const ENTITY: EntityProps<Self> = EntityProps::new();
 }
 
 impl Drop for ReentrantSourceEntity {

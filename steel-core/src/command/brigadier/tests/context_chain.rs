@@ -1,9 +1,10 @@
 use std::sync::Arc;
 
-use steel_utils::locks::SyncMutex;
 use text_components::TextComponent;
 
-use super::super::{
+use steel_utils::locks::SyncMutex;
+
+use crate::command::brigadier::{
     ArgumentType, CommandContext, CommandDispatcher, CommandNodeBuilder, CommandSyntaxError,
     CommandSyntaxErrorKind, ContextChain, ContextChainStage, NodeId, argument, literal,
 };

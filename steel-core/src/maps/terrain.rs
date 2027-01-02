@@ -1,12 +1,10 @@
 use std::{
-    future::Future,
     io,
-    pin::Pin,
     sync::{Arc, Weak},
-    task::{Context, Poll, Waker},
 };
 
 use glam::DVec3;
+
 use steel_registry::{
     blocks::block_state_ext::BlockStateExt,
     map_color::MapColor,
@@ -15,13 +13,13 @@ use steel_registry::{
 };
 use steel_utils::{BlockPos, ChunkPos, Direction, SectionPos, locks::SyncMutex};
 
-use super::{HALF_MAP_SIZE, MAP_SIZE, MapItemSavedData, chunk_io::MapChunk};
+use super::{HALF_MAP_SIZE, MAP_SIZE, MapItemSavedData, chunk_io::MapChunk, job::MapJob};
 use crate::{
     chunk::{full_chunk::FullChunkRef, heightmap::HeightmapType, status::ChunkStatus},
     entity::Entity,
     fluid::fluid_state_to_block,
     player::Player,
-    server::jobs::{JobPoll, ServerJob, ServerJobContext},
+    server::jobs::JobPoll,
     world::World,
 };
 
@@ -49,44 +47,13 @@ struct UpdateLease {
 impl Drop for UpdateLease {
     fn drop(&mut self) {
         let mut data = self.data.lock();
-        if let Some(holder) = data
+        let holder = data
             .carried_by
             .iter_mut()
-            .find(|holder| holder.player.ptr_eq(&self.player))
-        {
+            .find(|holder| holder.player.ptr_eq(&self.player));
+        if let Some(holder) = holder {
             holder.updating = false;
         }
-    }
-}
-
-struct MapUpdateJob {
-    future: Pin<Box<dyn Future<Output = io::Result<()>> + Send>>,
-}
-
-impl MapUpdateJob {
-    fn advance(&mut self) -> JobPoll {
-        match self
-            .future
-            .as_mut()
-            .poll(&mut Context::from_waker(Waker::noop()))
-        {
-            Poll::Pending => JobPoll::Pending,
-            Poll::Ready(result) => {
-                if let Err(error) = result {
-                    log::error!("Map terrain update failed: {error}");
-                }
-                JobPoll::Finished
-            }
-        }
-    }
-}
-
-impl ServerJob for MapUpdateJob {
-    fn poll(&mut self, _: &mut ServerJobContext) -> JobPoll {
-        self.advance()
-    }
-    fn must_complete_before_shutdown(&self) -> bool {
-        true
     }
 }
 
@@ -108,7 +75,7 @@ impl MapItemSavedData {
     ) -> io::Result<()> {
         let area = {
             let mut data = data.lock();
-            if data.locked || data.dimension != world.key {
+            if data.locked || data.awaits_target() || data.dimension != world.key {
                 return Ok(());
             }
             let index = data.register_holder(player);
@@ -133,12 +100,10 @@ impl MapItemSavedData {
         };
         let world = Arc::clone(world);
         let scheduler = world.maps.read().jobs.read().upgrade();
-        let mut job = MapUpdateJob {
-            future: Box::pin(async move {
-                let lease = lease;
-                area.render(&world, &lease.data).await
-            }),
-        };
+        let mut job = MapJob::new(async move {
+            let lease = lease;
+            area.render(&world, &lease.data).await
+        });
         if job.advance() == JobPoll::Finished {
             return Ok(());
         }
@@ -350,17 +315,15 @@ mod tests {
         let world = fresh_disk_test_world("map_load_error", path.to_string_lossy().into_owned());
         let jobs = ServerJobQueue::new();
         let job_world = Arc::clone(&world);
-        jobs.spawn(MapUpdateJob {
-            future: Box::pin(async move {
-                let Err(error) =
-                    MapChunk::load(&job_world, ChunkPos::new(0, 0), ChunkStatus::Full).await
-                else {
-                    panic!("a failed dependency must prevent the map from using its chunk");
-                };
-                assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
-                Err(error)
-            }),
-        });
+        jobs.spawn(MapJob::new(async move {
+            let Err(error) =
+                MapChunk::load(&job_world, ChunkPos::new(0, 0), ChunkStatus::Full).await
+            else {
+                panic!("a failed dependency must prevent the map from using its chunk");
+            };
+            assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+            Err(error)
+        }));
 
         jobs.cancel_optional();
         assert!(jobs.has_required_shutdown_work());
@@ -375,7 +338,7 @@ mod tests {
 
         let still_pending = jobs.has_required_shutdown_work();
         jobs.cancel_all();
-        world.chunk_map.stop_generation_refill_loop();
+        world.chunk_map.stop_generation_scheduler();
         world.chunk_map.task_tracker.close();
         world
             .chunk_map

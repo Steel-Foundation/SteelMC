@@ -1,9 +1,10 @@
-use super::super::{
+use serde::Deserialize;
+
+use crate::loot_tables::{
     Compiler, TokenStream, identifier,
     model::{Bounds, CompileModifier, Condition, ContextFloatProvider, ContextIntProvider, Holder},
     quote,
 };
-use serde::Deserialize;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

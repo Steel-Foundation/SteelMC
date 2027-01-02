@@ -1,5 +1,5 @@
-use super::super::prelude::*;
-use super::super::runner::FeatureDecorationRunner;
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_block_blob_feature(
@@ -35,15 +35,9 @@ impl FeatureDecorationRunner {
             for x in origin.x() - x_radius..=origin.x() + x_radius {
                 for y in origin.y() - y_radius..=origin.y() + y_radius {
                     for z in origin.z() - z_radius..=origin.z() + z_radius {
-                        let dx = x - origin.x();
-                        let dy = y - origin.y();
-                        let dz = z - origin.z();
-                        if (dx * dx + dy * dy + dz * dz) as f32 <= threshold_squared {
-                            let _ = region.set_block_state(
-                                BlockPos::new(x, y, z),
-                                state,
-                                UpdateFlags::UPDATE_ALL,
-                            );
+                        let pos = BlockPos::new(x, y, z);
+                        if pos.squared_distance(origin) as f32 <= threshold_squared {
+                            let _ = region.set_block_state(pos, state, UpdateFlags::UPDATE_ALL);
                         }
                     }
                 }

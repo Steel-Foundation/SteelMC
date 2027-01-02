@@ -1,7 +1,8 @@
+use steel_math::length_squared_2d;
 use steel_registry::vanilla_block_tags::BlockTag;
 
-use super::super::prelude::*;
-use super::super::runner::FeatureDecorationRunner;
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_bamboo_feature(
@@ -68,7 +69,7 @@ impl FeatureDecorationRunner {
             for z in origin.z() - radius..=origin.z() + radius {
                 let dx = x - origin.x();
                 let dz = z - origin.z();
-                if dx * dx + dz * dz > radius * radius {
+                if length_squared_2d(dx, dz) > radius * radius {
                     continue;
                 }
 

@@ -1,12 +1,7 @@
 use std::sync::Arc;
 
-use crate::behavior::PlacementSource;
-use crate::behavior::block::BlockBehavior;
-use crate::behavior::blocks::MultifaceBlock;
-use crate::behavior::blocks::vegetation::bonemealable::Bonemealable;
-use crate::behavior::context::BlockPlaceContext;
-use crate::world::{LevelReader, ScheduledTickAccess, World};
 use rand::Rng;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
@@ -16,6 +11,13 @@ use steel_registry::blocks::properties::{
 use steel_registry::vanilla_blocks;
 use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId};
+
+use crate::behavior::PlacementSource;
+use crate::behavior::block::BlockBehavior;
+use crate::behavior::blocks::MultifaceBlock;
+use crate::behavior::blocks::vegetation::bonemealable::Bonemealable;
+use crate::behavior::context::BlockPlaceContext;
+use crate::world::{LevelReader, ScheduledTickAccess, World};
 
 /// Vanilla `MossyCarpetBlock` survival and side state updates.
 #[block_behavior]

@@ -1,4 +1,4 @@
-use super::super::{
+use crate::command::brigadier::{
     ArgumentType, CommandDispatcher, CommandNodeBuilder, CommandRequirement,
     CommandSyntaxErrorKind, NodeId, StringRange, argument, literal, node::CommandNode,
 };

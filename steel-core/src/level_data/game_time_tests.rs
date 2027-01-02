@@ -1,7 +1,9 @@
+use std::sync::Weak;
+
+use steel_registry::{init_vanilla_registry, vanilla_dimension_types};
+
 use super::tests::{settings, temp_level_data_dir};
 use super::*;
-use std::sync::Weak;
-use steel_registry::{init_vanilla_registry, vanilla_dimension_types};
 
 fn generation() -> WorldGenerationSettings {
     settings(
@@ -145,9 +147,10 @@ async fn game_time_wraps_and_persists_the_signed_value() {
 
 #[test]
 fn damage_history_expires_at_forty_one_ticks_across_signed_clock_wrap() {
+    use steel_registry::{vanilla_damage_types, vanilla_entities};
+
     use crate::entity::damage::{DamageHistory, DamageSource};
     use crate::test_support::TestEntity;
-    use steel_registry::{vanilla_damage_types, vanilla_entities};
 
     init_vanilla_registry();
     for sweep in [false, true] {

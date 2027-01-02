@@ -5,10 +5,9 @@ use steel_registry::blocks::properties::{BlockStateProperties, EnumProperty, Rai
 use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId, Direction};
 
+use super::base_rail_block::BaseRailBlock;
 use crate::behavior::BLOCK_BEHAVIORS;
 use crate::world::{LevelReader as _, World};
-
-use super::base_rail_block::BaseRailBlock;
 
 /// Vanilla's ordered, mutable rail connection resolver.
 ///

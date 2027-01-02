@@ -1,6 +1,9 @@
 //! Vanilla say command.
 
-use super::super::{
+use steel_registry::{RegistryEntry, vanilla_chat_types};
+use steel_utils::Identifier;
+
+use crate::command::{
     brigadier::CommandNodeBuilder,
     execution::{
         CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument,
@@ -9,8 +12,6 @@ use super::super::{
     registration::CommandRegistration,
 };
 use crate::player::chat::OutgoingChatMessage;
-use steel_registry::{RegistryEntry, vanilla_chat_types};
-use steel_utils::Identifier;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("say"), |_| command())

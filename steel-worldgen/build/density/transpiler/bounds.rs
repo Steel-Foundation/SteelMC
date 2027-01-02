@@ -4,9 +4,8 @@
 //! unreachable branches (for example `min`/`max` when one operand is already
 //! bounded). Resolves `Reference` nodes through the build-time registry.
 
-use crate::density::{DensityFunction, MappedType, TwoArgType};
-
 use super::TranspilerInput;
+use crate::density::{DensityFunction, MappedType, TwoArgType};
 
 /// Static (lower, upper) bounds for a density function subtree.
 ///

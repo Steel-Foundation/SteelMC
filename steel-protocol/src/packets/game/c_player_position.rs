@@ -3,6 +3,7 @@
 //! The client must respond with `SAcceptTeleportation` containing the same teleport ID.
 
 use glam::DVec3;
+
 use steel_macros::{ClientPacket, WriteTo};
 use steel_registry::packets::play::C_PLAYER_POSITION;
 

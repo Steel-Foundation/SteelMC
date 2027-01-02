@@ -3,40 +3,11 @@ use std::io::Cursor;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use super::{
-    ClientInformation, DEATH_DURATION, DROP_SPAM_THROTTLER_INCREMENT_STEP,
-    DROP_SPAM_THROTTLER_THRESHOLD, MenuRemovalStatus, Player, PlayerConnection,
-    PlayerPermissionState, ResetReason,
-    connection::NetworkConnection,
-    experience::Experience,
-    experience::first_point_level_up_sound,
-    game_mode::block_breaking::BlockBreakAction,
-    player_data::{PersistentEnderPearl, PersistentPlayerData, PersistentRootVehicle},
-    player_inventory::MenuItemDisposition,
-    sleep::BedSleepingProblem,
-};
-use crate::behavior::{InteractionResult, init_behaviors};
-use crate::chunk_saver::PersistentEntity;
-use crate::entity::{
-    DEFAULT_MAX_AIR_SUPPLY, Entity, EntitySyncedData, LivingEntity, SharedEntity,
-    damage::DamageSource,
-    entities::{EndermiteEntity, ItemEntity, PigEntity},
-    next_entity_id,
-};
-use crate::inventory::{
-    click::{Click, DragKind, QuickCraft},
-    container::{Container as _, SimpleContainer},
-    equipment::{EntityEquipment, EquipmentSlot},
-    menu::{Menu, MenuBehavior, MenuBuilder, MenuKind, kinds::BasicKind},
-};
-use crate::permission::{PermissionEntry, PermissionKey, PermissionMetadataSet, PermissionSet};
-use crate::player::game_mode::PlayerGameModeState;
-use crate::test_support::{
-    TestPlayerBuilder, TestWorld, fresh_test_world, fresh_test_world_in_domain,
-    hard_damage_test_world, insert_ready_full_chunk, test_world,
-};
-use crate::world::World;
 use glam::DVec3;
+use simdnbt::owned::NbtTag;
+use text_components::TextComponent;
+use uuid::Uuid;
+
 use steel_protocol::packet_traits::{CompressionInfo, EncodedPacket};
 use steel_protocol::packets::common::{
     ChatVisibility, HumanoidArm, ParticleStatus, SClientInformation,
@@ -54,15 +25,49 @@ use steel_registry::{
     RegistryHolderSet, entity_data::EntityData, init_vanilla_registry, item_stack::ItemStack,
     sound_events, vanilla_attributes, vanilla_blocks, vanilla_custom_stats, vanilla_damage_types,
     vanilla_enchantments, vanilla_entities, vanilla_game_rules, vanilla_items, vanilla_menu_types,
-    vanilla_world_clocks,
+    vanilla_mob_effects, vanilla_world_clocks,
 };
 use steel_utils::codec::VarInt;
 use steel_utils::locks::{IntoShared as _, SyncMutex};
 use steel_utils::serial::ReadFrom;
 use steel_utils::types::{Difficulty, GameType, InteractionHand, UpdateFlags};
 use steel_utils::{BlockPos, ChunkPos, Downcast as _, DowncastType, DowncastTypeKey, WorldAabb};
-use text_components::TextComponent;
-use uuid::Uuid;
+
+use super::{
+    ClientInformation, DEATH_DURATION, DROP_SPAM_THROTTLER_INCREMENT_STEP,
+    DROP_SPAM_THROTTLER_THRESHOLD, MenuRemovalStatus, Player, PlayerConnection, ResetReason,
+    connection::NetworkConnection,
+    experience::Experience,
+    experience::first_point_level_up_sound,
+    game_mode::block_breaking::BlockBreakAction,
+    permissions::PlayerPermissionState,
+    player_data::{PersistentEnderPearl, PersistentPlayerData, PersistentRootVehicle},
+    player_inventory::MenuItemDisposition,
+    sleep::BedSleepingProblem,
+};
+use crate::behavior::{InteractionResult, init_behaviors};
+use crate::chunk_saver::PersistentEntity;
+use crate::entity::prelude::*;
+use crate::entity::{
+    ActiveMobEffect, Entity, EntitySyncedData, InsideBlockEffectCollector, InsideBlockEffectType,
+    SharedEntity,
+    damage::DamageSource,
+    entities::{EndermiteEntity, ItemEntity, PigEntity},
+    next_entity_id,
+};
+use crate::inventory::{
+    click::{Click, DragKind, QuickCraft},
+    container::{Container as _, SimpleContainer},
+    equipment::{EntityEquipment, EquipmentSlot},
+    menu::{Menu, MenuBehavior, MenuBuilder, MenuKind, kinds::BasicKind},
+};
+use crate::permission::{PermissionEntry, PermissionKey, PermissionMetadataSet, PermissionSet};
+use crate::player::game_mode::PlayerGameModeState;
+use crate::test_support::{
+    TestPlayerBuilder, TestWorld, fresh_loaded_test_world, fresh_test_world,
+    fresh_test_world_in_domain, hard_damage_test_world, insert_ready_full_chunk, test_world,
+};
+use crate::world::World;
 
 const PLAYER_MAIN_HAND_METADATA_INDEX: u8 = 15;
 const PLAYER_MODEL_CUSTOMIZATION_METADATA_INDEX: u8 = 16;
@@ -71,7 +76,6 @@ const HUMANOID_ARM_ENTITY_DATA_SERIALIZER_ID: i32 = 42;
 
 const MODEL_CUSTOMIZATION_WITH_HIGH_BIT_SET: u8 = 0xff;
 const CAPE_LEFT_SLEEVE_LEFT_PANTS_MASK: u8 = 0b0001_0101;
-const NIGHT_TIME: i64 = 18_000;
 
 #[test]
 fn client_information_initializes_player_cosmetic_metadata() {
@@ -240,17 +244,18 @@ fn removed_entity_ids(packet: &EncodedPacket) -> Vec<i32> {
     entity_ids
 }
 
+fn sound_packet_payload(packet: &EncodedPacket) -> Option<Cursor<&[u8]>> {
+    let mut cursor = Cursor::new(packet.encoded_data.as_slice());
+    VarInt::read(&mut cursor).ok()?;
+
+    (VarInt::read(&mut cursor).ok()?.0 == C_SOUND).then_some(cursor)
+}
+
 fn sound_packet_ids(packets: &[EncodedPacket]) -> Vec<i32> {
     packets
         .iter()
-        .filter_map(|packet| {
-            let mut cursor = Cursor::new(packet.encoded_data.as_slice());
-            VarInt::read(&mut cursor).ok()?;
-            if VarInt::read(&mut cursor).ok()?.0 != C_SOUND {
-                return None;
-            }
-            Some(VarInt::read(&mut cursor).ok()?.0)
-        })
+        .filter_map(sound_packet_payload)
+        .filter_map(|mut cursor| VarInt::read(&mut cursor).ok().map(|id| id.0))
         .collect()
 }
 
@@ -258,6 +263,21 @@ fn test_player(world: Arc<World>) -> Arc<Player> {
     let player = TestPlayerBuilder::new(world, "TestPlayer", 1).build();
     player.set_client_loaded(true);
     player
+}
+
+#[test]
+fn flying_players_ignore_bubble_columns() {
+    let player = test_player(Arc::clone(test_world()));
+    player.set_flying(true);
+    let velocity = DVec3::new(0.1, 0.2, 0.3);
+    player.set_velocity(velocity);
+    player.set_fall_distance(4.0);
+
+    player.on_inside_bubble_column(false);
+    player.on_above_bubble_column(false, BlockPos::ZERO);
+
+    assert_eq!(player.velocity(), velocity);
+    assert_eq!(player.fall_distance().to_bits(), 4.0_f64.to_bits());
 }
 
 #[test]
@@ -327,25 +347,6 @@ fn test_persistent_entity(
         entity_type,
         uuid,
         pos: [4.0, 65.0, 6.0],
-        motion: [0.0, 0.0, 0.0],
-        rotation: [0.0, 0.0],
-        fall_distance: 0.0,
-        remaining_fire_ticks: 0,
-        ticks_frozen: 0,
-        is_in_powder_snow: false,
-        was_in_powder_snow: false,
-        has_visual_fire: false,
-        on_ground: true,
-        no_gravity: false,
-        invulnerable: false,
-        air_supply: DEFAULT_MAX_AIR_SUPPLY,
-        portal_cooldown: 0,
-        custom_name_nbt: Vec::new(),
-        custom_name_visible: false,
-        silent: false,
-        glowing: false,
-        tags: Vec::new(),
-        custom_data_nbt: Vec::new(),
         nbt_data: Vec::new(),
         passengers: Vec::new(),
     }
@@ -525,13 +526,12 @@ fn ai_step_copies_player_yaw_to_head_yaw() {
     init_vanilla_registry();
     init_behaviors();
     let player = test_player(Arc::clone(test_world()));
-    let player_entity: SharedEntity = Arc::<Player>::clone(&player);
     player.set_rotation((90.0, 15.0));
-    player.set_y_head_rot(-45.0);
+    player.living().set_y_head_rot(-45.0);
 
-    let _ = player.ai_step(&player_entity);
+    let _ = player.living().ai_step();
 
-    assert_eq!(player.y_head_rot().to_bits(), 90.0_f32.to_bits());
+    assert_eq!(player.living().y_head_rot().to_bits(), 90.0_f32.to_bits());
 }
 
 #[test]
@@ -570,9 +570,8 @@ fn end_credits_respawn_keeps_vanilla_attribute_data_only() {
 )]
 fn death_keeps_menu_items_until_entity_removal() {
     init_vanilla_registry();
-    let world_fixture = fresh_test_world("death_menu_cleanup");
+    let world_fixture = fresh_loaded_test_world("death_menu_cleanup");
     let world = &world_fixture.world;
-    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
     assert!(world.set_game_rule(&vanilla_game_rules::KEEP_INVENTORY, true));
     let player = test_player(Arc::clone(world));
     let kept_item = ItemStack::new(&vanilla_items::DIAMOND);
@@ -608,7 +607,7 @@ fn death_keeps_menu_items_until_entity_removal() {
         builder.build(BasicKind {})
     });
 
-    player.set_health(0.0);
+    player.living().set_health(0.0);
     player.die(&DamageSource::environment(&vanilla_damage_types::GENERIC));
 
     assert_eq!(transient.lock().get_item(0).count(), 3);
@@ -661,7 +660,7 @@ fn death_keeps_menu_items_until_entity_removal() {
         let Some(item) = entity.as_ref().downcast_ref::<ItemEntity>() else {
             panic!("dropped entity should retain its concrete item type");
         };
-        dropped_stacks.push(item.get_item());
+        dropped_stacks.push(item.item());
     }
     assert!(
         dropped_stacks
@@ -693,12 +692,12 @@ fn death_removes_tracked_entities_from_dead_players_client() {
     let player = TestPlayerBuilder::new(Arc::clone(world), "TestPlayer", 1)
         .connection(connection)
         .build();
-    let item: SharedEntity = Arc::new(ItemEntity::new(
+    let item: SharedEntity = ItemEntity::new(
         &vanilla_entities::ITEM,
         2,
         DVec3::ZERO,
         Arc::downgrade(world),
-    ));
+    );
 
     world.entity_tracker().add(
         &item,
@@ -734,9 +733,8 @@ fn death_removes_tracked_entities_from_dead_players_client() {
 #[test]
 fn death_respawn_cleanup_drops_menu_items_before_fresh_player_construction() {
     init_vanilla_registry();
-    let world_fixture = fresh_test_world("death_respawn_menu_cleanup");
+    let world_fixture = fresh_loaded_test_world("death_respawn_menu_cleanup");
     let world = &world_fixture.world;
-    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
     let player = test_player(Arc::clone(world));
     let transient = SimpleContainer::new(9).into_shared();
     transient
@@ -764,7 +762,7 @@ fn death_respawn_cleanup_drops_menu_items_before_fresh_player_construction() {
         builder.build(BasicKind {})
     });
 
-    player.set_health(0.0);
+    player.living().set_health(0.0);
     player.die(&DamageSource::environment(&vanilla_damage_types::GENERIC));
     assert_eq!(
         player.remove_all_menus_with_disposition(MenuItemDisposition::Drop),
@@ -801,7 +799,7 @@ fn death_respawn_cleanup_drops_menu_items_before_fresh_player_construction() {
     let Some(item) = dropped[0].as_ref().downcast_ref::<ItemEntity>() else {
         panic!("dropped entity should retain its concrete item type");
     };
-    assert_eq!(item.get_item().count(), 3);
+    assert_eq!(item.item().count(), 3);
 }
 
 #[test]
@@ -939,22 +937,22 @@ fn hurt_uses_explicit_world_difficulty() {
 
     assert_eq!(player.get_world().difficulty(), Difficulty::Normal);
     assert_eq!(damage_world.difficulty(), Difficulty::Hard);
-    assert_eq!(player.get_health().to_bits(), 20.0_f32.to_bits());
+    assert_eq!(player.living().health().to_bits(), 20.0_f32.to_bits());
 
     assert!(player.hurt(damage_world, &source, 4.0));
-    assert_eq!(player.get_health().to_bits(), 14.0_f32.to_bits());
+    assert_eq!(player.living().health().to_bits(), 14.0_f32.to_bits());
 }
 
 #[test]
 fn conditional_damage_does_not_scale_without_a_living_non_player_cause() {
     let world = hard_damage_test_world();
     let causing_player: SharedEntity = test_player(Arc::clone(world));
-    let object: SharedEntity = Arc::new(ItemEntity::new(
+    let object: SharedEntity = ItemEntity::new(
         &vanilla_entities::ITEM,
         2,
         DVec3::ZERO,
         Arc::downgrade(world),
-    ));
+    );
     for cause in [None, Some(causing_player), Some(object)] {
         let mut source = DamageSource::environment(&vanilla_damage_types::FIREWORKS);
         if let Some(cause) = cause {
@@ -962,7 +960,7 @@ fn conditional_damage_does_not_scale_without_a_living_non_player_cause() {
         }
         let target = test_player(Arc::clone(world));
         assert!(target.hurt(world, &source, 4.0));
-        assert_eq!(target.get_health().to_bits(), 16.0_f32.to_bits());
+        assert_eq!(target.living().health().to_bits(), 16.0_f32.to_bits());
     }
 }
 
@@ -972,17 +970,20 @@ fn player_damage_applies_armor_and_absorption() {
     let world = Arc::clone(test_world());
     let player = test_player(Arc::clone(&world));
     {
-        let mut attributes = player.attributes().lock();
+        let mut attributes = player.living().attributes().lock();
         attributes.set_base_value(vanilla_attributes::ARMOR, 20.0);
         attributes.set_base_value(vanilla_attributes::MAX_ABSORPTION, 3.0);
     }
-    player.set_absorption_amount(3.0);
+    player.living().set_absorption_amount(3.0);
     let source = DamageSource::environment(&vanilla_damage_types::FIREWORKS);
 
     assert!(player.hurt(&world, &source, 10.0));
 
-    assert_eq!(player.get_health().to_bits(), 19.0_f32.to_bits());
-    assert_eq!(player.get_absorption_amount().to_bits(), 0.0_f32.to_bits());
+    assert_eq!(player.living().health().to_bits(), 19.0_f32.to_bits());
+    assert_eq!(
+        player.living().absorption_amount().to_bits(),
+        0.0_f32.to_bits()
+    );
 }
 
 #[test]
@@ -990,15 +991,22 @@ fn player_absorption_amount_clamps_to_attribute_range() {
     let world = Arc::clone(test_world());
     let player = test_player(world);
     player
+        .living()
         .attributes()
         .lock()
         .set_base_value(vanilla_attributes::MAX_ABSORPTION, 4.0);
 
-    player.set_absorption_amount(10.0);
-    assert_eq!(player.get_absorption_amount().to_bits(), 4.0_f32.to_bits());
+    player.living().set_absorption_amount(10.0);
+    assert_eq!(
+        player.living().absorption_amount().to_bits(),
+        4.0_f32.to_bits()
+    );
 
-    player.set_absorption_amount(-1.0);
-    assert_eq!(player.get_absorption_amount().to_bits(), 0.0_f32.to_bits());
+    player.living().set_absorption_amount(-1.0);
+    assert_eq!(
+        player.living().absorption_amount().to_bits(),
+        0.0_f32.to_bits()
+    );
 }
 
 #[test]
@@ -1047,17 +1055,20 @@ fn player_attack_applies_thorns_damage_and_breaks_enchanted_armor() {
         .inventory
         .lock()
         .set(EquipmentSlot::Chest, chestplate);
-    LivingEntity::detect_equipment_updates(attacker.as_ref());
-    LivingEntity::detect_equipment_updates(victim.as_ref());
-    let attacker_health = attacker.get_health();
-    let victim_health = victim.get_health();
+    attacker.living().detect_equipment_updates();
+    victim.living().detect_equipment_updates();
+    let attacker_health = attacker.living().health();
+    let victim_health = victim.living().health();
     let target: SharedEntity = Arc::<Player>::clone(&victim);
 
     assert!(attacker.attack(&target));
 
-    assert!(victim.get_health() < victim_health);
-    assert!(attacker.get_health() < attacker_health);
-    let retaliation = attacker.last_damage_source().expect("Thorns retaliation");
+    assert!(victim.living().health() < victim_health);
+    assert!(attacker.living().health() < attacker_health);
+    let retaliation = attacker
+        .living()
+        .last_damage_source()
+        .expect("Thorns retaliation");
     assert_eq!(retaliation.damage_type, &vanilla_damage_types::THORNS);
     assert!(Arc::ptr_eq(
         retaliation.causing_entity().expect("Thorns owner"),
@@ -1072,6 +1083,7 @@ fn player_attack_applies_thorns_damage_and_breaks_enchanted_armor() {
     );
     assert_eq!(
         victim
+            .living()
             .last_damage_source()
             .expect("original attack")
             .damage_type,
@@ -1087,6 +1099,7 @@ fn player_attack_applies_thorns_damage_and_breaks_enchanted_armor() {
     );
     assert_eq!(
         victim
+            .session
             .stats
             .lock()
             .get(&vanilla_stat_types::ITEM_BROKEN.get(&vanilla_items::DIAMOND_CHESTPLATE)),
@@ -1108,11 +1121,9 @@ fn equipping_player_target_uses_inventory_equipment_storage() {
     helmet.set(EQUIPPABLE, equippable);
     source.inventory.lock().set_selected_item(helmet.clone());
 
-    let result = LivingEntity::interact_living_entity_with_equippable(
-        target.as_ref(),
-        source.as_ref(),
-        InteractionHand::MainHand,
-    );
+    let result = target
+        .living()
+        .interact_living_entity_with_equippable(source.as_ref(), InteractionHand::MainHand);
 
     assert_eq!(result, InteractionResult::Success);
     assert!(source.inventory.lock().get_selected_item().is_empty());
@@ -1122,6 +1133,7 @@ fn equipping_player_target_uses_inventory_equipment_storage() {
     );
     assert_eq!(
         target
+            .living()
             .living_base()
             .equipment()
             .lock()
@@ -1129,9 +1141,9 @@ fn equipping_player_target_uses_inventory_equipment_storage() {
         &helmet,
         "LivingEntityBase and Player::inventory must share one equipment backing",
     );
-    LivingEntity::detect_equipment_updates(target.as_ref());
+    target.living().detect_equipment_updates();
     assert_eq!(
-        LivingEntity::drain_dirty_equipment(target.as_ref()),
+        target.living().drain_dirty_equipment(),
         vec![EquipmentSlotItem {
             slot: EquipmentSlot::Head,
             item_stack: helmet,
@@ -1144,7 +1156,7 @@ fn living_tick_detects_raw_inventory_equipment_mutation() {
     init_vanilla_registry();
     let player = test_player(Arc::clone(test_world()));
     let (base_armor, base_toughness) = {
-        let attributes = player.attributes().lock();
+        let attributes = player.living().attributes().lock();
         (
             attributes.required_value(vanilla_attributes::ARMOR),
             attributes.required_value(vanilla_attributes::ARMOR_TOUGHNESS),
@@ -1156,10 +1168,10 @@ fn living_tick_detects_raw_inventory_equipment_mutation() {
         inventory.items_mut()[39] = ItemStack::new(&vanilla_items::DIAMOND_HELMET);
     }
 
-    LivingEntity::detect_equipment_updates(player.as_ref());
+    player.living().detect_equipment_updates();
 
     {
-        let attributes = player.attributes().lock();
+        let attributes = player.living().attributes().lock();
         assert_eq!(
             attributes
                 .required_value(vanilla_attributes::ARMOR)
@@ -1174,17 +1186,14 @@ fn living_tick_detects_raw_inventory_equipment_mutation() {
         );
     }
     assert_eq!(
-        LivingEntity::drain_dirty_equipment(player.as_ref()),
+        player.living().drain_dirty_equipment(),
         vec![EquipmentSlotItem {
             slot: EquipmentSlot::Head,
             item_stack: ItemStack::new(&vanilla_items::DIAMOND_HELMET),
         }]
     );
-    LivingEntity::detect_equipment_updates(player.as_ref());
-    assert_eq!(
-        LivingEntity::drain_dirty_equipment(player.as_ref()).len(),
-        0
-    );
+    player.living().detect_equipment_updates();
+    assert_eq!(player.living().drain_dirty_equipment().len(), 0);
 }
 
 #[test]
@@ -1192,7 +1201,7 @@ fn fresh_death_respawn_redetects_unchanged_kept_equipment() {
     init_vanilla_registry();
     let player = test_player(Arc::clone(test_world()));
     let (base_armor, base_toughness) = {
-        let attributes = player.attributes().lock();
+        let attributes = player.living().attributes().lock();
         (
             attributes.required_value(vanilla_attributes::ARMOR),
             attributes.required_value(vanilla_attributes::ARMOR_TOUGHNESS),
@@ -1204,9 +1213,9 @@ fn fresh_death_respawn_redetects_unchanged_kept_equipment() {
         .lock()
         .set(EquipmentSlot::Head, helmet.clone());
 
-    LivingEntity::detect_equipment_updates(player.as_ref());
+    player.living().detect_equipment_updates();
     assert_eq!(
-        LivingEntity::drain_dirty_equipment(player.as_ref()),
+        player.living().drain_dirty_equipment(),
         vec![EquipmentSlotItem {
             slot: EquipmentSlot::Head,
             item_stack: helmet.clone(),
@@ -1218,6 +1227,7 @@ fn fresh_death_respawn_redetects_unchanged_kept_equipment() {
     let replacement = player.new_respawn_replacement(Arc::clone(test_world()), false, true, true);
     assert_eq!(
         replacement
+            .living()
             .attributes()
             .lock()
             .required_value(vanilla_attributes::ARMOR)
@@ -1229,9 +1239,9 @@ fn fresh_death_respawn_redetects_unchanged_kept_equipment() {
         &helmet
     ));
 
-    LivingEntity::detect_equipment_updates(replacement.as_ref());
+    replacement.living().detect_equipment_updates();
     {
-        let attributes = replacement.attributes().lock();
+        let attributes = replacement.living().attributes().lock();
         assert_eq!(
             attributes
                 .required_value(vanilla_attributes::ARMOR)
@@ -1246,18 +1256,15 @@ fn fresh_death_respawn_redetects_unchanged_kept_equipment() {
         );
     }
     assert_eq!(
-        LivingEntity::drain_dirty_equipment(replacement.as_ref()),
+        replacement.living().drain_dirty_equipment(),
         vec![EquipmentSlotItem {
             slot: EquipmentSlot::Head,
             item_stack: helmet,
         }]
     );
 
-    LivingEntity::detect_equipment_updates(replacement.as_ref());
-    assert_eq!(
-        LivingEntity::drain_dirty_equipment(replacement.as_ref()).len(),
-        0
-    );
+    replacement.living().detect_equipment_updates();
+    assert_eq!(replacement.living().drain_dirty_equipment().len(), 0);
 }
 
 #[test]
@@ -1268,17 +1275,17 @@ fn fresh_death_respawn_discards_stale_pending_equipment_change() {
         EquipmentSlot::Head,
         ItemStack::new(&vanilla_items::DIAMOND_HELMET),
     );
-    LivingEntity::detect_equipment_updates(player.as_ref());
+    player.living().detect_equipment_updates();
 
     player
         .inventory
         .lock()
         .set(EquipmentSlot::Head, ItemStack::empty());
     let replacement = player.new_respawn_replacement(Arc::clone(test_world()), false, true, true);
-    LivingEntity::detect_equipment_updates(replacement.as_ref());
+    replacement.living().detect_equipment_updates();
 
     assert!(
-        LivingEntity::drain_dirty_equipment(replacement.as_ref()).is_empty(),
+        replacement.living().drain_dirty_equipment().is_empty(),
         "respawn must not emit equipment queued by the removed living entity"
     );
 }
@@ -1293,9 +1300,9 @@ fn equipment_detection_tracks_selected_main_hand() {
         inventory.set_item(1, ItemStack::new(&vanilla_items::OAK_LOG));
     }
 
-    LivingEntity::detect_equipment_updates(player.as_ref());
+    player.living().detect_equipment_updates();
     assert_eq!(
-        LivingEntity::drain_dirty_equipment(player.as_ref()),
+        player.living().drain_dirty_equipment(),
         vec![EquipmentSlotItem {
             slot: EquipmentSlot::MainHand,
             item_stack: ItemStack::new(&vanilla_items::STICK),
@@ -1303,9 +1310,9 @@ fn equipment_detection_tracks_selected_main_hand() {
     );
 
     player.inventory.lock().set_selected_slot(1);
-    LivingEntity::detect_equipment_updates(player.as_ref());
+    player.living().detect_equipment_updates();
     assert_eq!(
-        LivingEntity::drain_dirty_equipment(player.as_ref()),
+        player.living().drain_dirty_equipment(),
         vec![EquipmentSlotItem {
             slot: EquipmentSlot::MainHand,
             item_stack: ItemStack::new(&vanilla_items::OAK_LOG),
@@ -1322,17 +1329,14 @@ fn equipment_detection_suppresses_exact_hand_swap_packet() {
         inventory.set_selected_item(ItemStack::new(&vanilla_items::STICK));
         inventory.set_offhand_item(ItemStack::new(&vanilla_items::SHIELD));
     }
-    LivingEntity::detect_equipment_updates(player.as_ref());
-    let initial = LivingEntity::drain_dirty_equipment(player.as_ref());
+    player.living().detect_equipment_updates();
+    let initial = player.living().drain_dirty_equipment();
     assert_eq!(initial.len(), 2);
 
     assert!(player.inventory.lock().swap_hands());
-    LivingEntity::detect_equipment_updates(player.as_ref());
+    player.living().detect_equipment_updates();
 
-    assert_eq!(
-        LivingEntity::drain_dirty_equipment(player.as_ref()).len(),
-        0
-    );
+    assert_eq!(player.living().drain_dirty_equipment().len(), 0);
 }
 
 #[test]
@@ -1343,16 +1347,16 @@ fn equipment_detection_coalesces_before_tracker_drain() {
         EquipmentSlot::Head,
         ItemStack::new(&vanilla_items::IRON_HELMET),
     );
-    LivingEntity::detect_equipment_updates(player.as_ref());
+    player.living().detect_equipment_updates();
 
     player.inventory.lock().set(
         EquipmentSlot::Head,
         ItemStack::new(&vanilla_items::DIAMOND_HELMET),
     );
-    LivingEntity::detect_equipment_updates(player.as_ref());
+    player.living().detect_equipment_updates();
 
     assert_eq!(
-        LivingEntity::drain_dirty_equipment(player.as_ref()),
+        player.living().drain_dirty_equipment(),
         vec![EquipmentSlotItem {
             slot: EquipmentSlot::Head,
             item_stack: ItemStack::new(&vanilla_items::DIAMOND_HELMET),
@@ -1482,6 +1486,79 @@ fn saved_enchantment_seed_round_trips_through_player_data() {
 }
 
 #[test]
+fn player_data_carries_entity_state_and_a_first_visit_clears_it() {
+    init_vanilla_registry();
+    init_behaviors();
+    let world_fixture = fresh_test_world("player_data_entity_state");
+    let player = TestPlayerBuilder::new(Arc::clone(&world_fixture.world), "Carrier", 1).build();
+    let has_haste = |player: &Player| {
+        player
+            .living_base
+            .mob_effect(vanilla_mob_effects::HASTE)
+            .is_some()
+    };
+
+    player
+        .living()
+        .attributes()
+        .lock()
+        .set_base_value(vanilla_attributes::MAX_HEALTH, 30.0);
+    player.living().set_health(25.0);
+    player
+        .living()
+        .add_mob_effect(ActiveMobEffect::with_duration(
+            vanilla_mob_effects::HASTE,
+            200,
+            1,
+        ));
+    assert!(player.base().add_tag("marked".to_owned()));
+    let saved = PersistentPlayerData::from_player(&player);
+
+    player.reset_domain_data_for_first_visit();
+    assert!(!has_haste(&player));
+    assert_eq!(player.living().max_health(), 20.0);
+    assert_eq!(player.living().health(), 20.0);
+    assert!(player.base().tags().is_empty());
+
+    saved.apply_to_player_without_location(&player);
+    assert!(has_haste(&player));
+    assert_eq!(player.living().max_health(), 30.0);
+    assert_eq!(player.living().health(), 25.0);
+    assert_eq!(player.base().tags(), ["marked".to_owned()]);
+}
+
+#[test]
+fn player_equipment_nbt_leaves_the_main_hand_to_the_inventory() {
+    init_vanilla_registry();
+    let player = test_player(Arc::clone(test_world()));
+    let equipment_nbt = |player: &Player| match player.nbt_for_data_compare().remove("equipment") {
+        Some(NbtTag::Compound(equipment)) => equipment,
+        other => panic!("a held item should save the equipment map, found {other:?}"),
+    };
+
+    player.inventory.lock().set(
+        EquipmentSlot::MainHand,
+        ItemStack::new(&vanilla_items::STICK),
+    );
+    assert!(equipment_nbt(&player).is_empty());
+
+    player.inventory.lock().set(
+        EquipmentSlot::Head,
+        ItemStack::new(&vanilla_items::DIAMOND_HELMET),
+    );
+    let equipment = equipment_nbt(&player);
+    assert!(equipment.contains("head"));
+    assert!(!equipment.contains("mainhand"));
+    assert!(
+        PersistentPlayerData::from_player(&player)
+            .inventory
+            .iter()
+            .all(|slot| slot.slot == 0),
+        "only the held stick belongs to the main inventory"
+    );
+}
+
+#[test]
 fn persistent_player_data_restores_equipment_inventory_slots() {
     init_vanilla_registry();
     let player = test_player(Arc::clone(test_world()));
@@ -1512,12 +1589,12 @@ fn effect_visibility_refresh_preserves_spectator_invisibility() {
 
     player.restore_game_modes(GameType::Spectator, Some(GameType::Survival));
     player.living_base.mark_effects_dirty();
-    player.update_data_before_sync();
+    player.living().sync_mob_effect_data();
     assert!(player.entity_data.is_base_invisible_flag());
 
     player.restore_game_modes(GameType::Survival, Some(GameType::Spectator));
     player.living_base.mark_effects_dirty();
-    player.update_data_before_sync();
+    player.living().sync_mob_effect_data();
     assert!(!player.entity_data.is_base_invisible_flag());
 }
 
@@ -1655,9 +1732,9 @@ fn creative_drop_throttle_survives_respawn_replacement() {
     init_vanilla_registry();
 
     for restore_all in [false, true] {
-        let world_fixture = fresh_test_world("creative_drop_throttle_survives_respawn_replacement");
+        let world_fixture =
+            fresh_loaded_test_world("creative_drop_throttle_survives_respawn_replacement");
         let world = &world_fixture.world;
-        insert_ready_full_chunk(world, ChunkPos::new(0, 0));
         let player = test_player(Arc::clone(world));
         *player.game_modes.lock() = PlayerGameModeState::new(GameType::Creative);
 
@@ -1684,12 +1761,13 @@ fn creative_drop_throttle_survives_respawn_replacement() {
 #[test]
 fn extra_items_created_on_use_fill_inventory_when_there_is_room() {
     init_vanilla_registry();
-    let world_fixture = fresh_test_world("extra_items_created_on_use_has_room");
+    let world_fixture = fresh_loaded_test_world("extra_items_created_on_use_has_room");
     let world = &world_fixture.world;
-    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
     let player = test_player(Arc::clone(world));
 
-    player.handle_extra_items_created_on_use(ItemStack::new(&vanilla_items::GLASS_BOTTLE));
+    player
+        .living()
+        .handle_extra_items_created_on_use(ItemStack::new(&vanilla_items::GLASS_BOTTLE));
 
     assert!(
         player
@@ -1709,9 +1787,8 @@ fn extra_items_created_on_use_fill_inventory_when_there_is_room() {
 #[test]
 fn extra_items_created_on_use_are_dropped_when_inventory_is_full() {
     init_vanilla_registry();
-    let world_fixture = fresh_test_world("extra_items_created_on_use_full");
+    let world_fixture = fresh_loaded_test_world("extra_items_created_on_use_full");
     let world = &world_fixture.world;
-    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
     let player = test_player(Arc::clone(world));
 
     {
@@ -1721,7 +1798,9 @@ fn extra_items_created_on_use_are_dropped_when_inventory_is_full() {
         }
     }
 
-    player.handle_extra_items_created_on_use(ItemStack::new(&vanilla_items::GLASS_BOTTLE));
+    player
+        .living()
+        .handle_extra_items_created_on_use(ItemStack::new(&vanilla_items::GLASS_BOTTLE));
 
     assert!(
         player
@@ -1739,7 +1818,7 @@ fn extra_items_created_on_use_are_dropped_when_inventory_is_full() {
     let Some(item) = dropped[0].as_ref().downcast_ref::<ItemEntity>() else {
         panic!("dropped entity should retain its concrete item type");
     };
-    assert!(item.get_item().is(&vanilla_items::GLASS_BOTTLE));
+    assert!(item.item().is(&vanilla_items::GLASS_BOTTLE));
 }
 
 /// Regression test: drinking a honey bottle from a full inventory, through
@@ -1749,11 +1828,9 @@ fn extra_items_created_on_use_are_dropped_when_inventory_is_full() {
 fn drinking_honey_bottle_from_full_inventory_drops_the_remainder_through_the_tick_loop() {
     init_vanilla_registry();
     init_behaviors();
-    let world_fixture = fresh_test_world("drink_honey_bottle_tick_loop_full_inventory");
+    let world_fixture = fresh_loaded_test_world("drink_honey_bottle_tick_loop_full_inventory");
     let world = &world_fixture.world;
-    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
     let player = test_player(Arc::clone(world));
-    let player_entity: SharedEntity = Arc::<Player>::clone(&player);
 
     {
         let mut inventory = player.inventory.lock();
@@ -1763,9 +1840,9 @@ fn drinking_honey_bottle_from_full_inventory_drops_the_remainder_through_the_tic
         inventory.set_selected_item(ItemStack::with_count(&vanilla_items::HONEY_BOTTLE, 5));
     }
 
-    player.start_using_item(InteractionHand::MainHand);
+    player.living().start_using_item(InteractionHand::MainHand);
     for _ in 0..40 {
-        player.tick_active_item_use(&player_entity);
+        player.living().updating_using_item();
     }
 
     let hand_item = player
@@ -1784,7 +1861,118 @@ fn drinking_honey_bottle_from_full_inventory_drops_the_remainder_through_the_tic
     let Some(item) = dropped[0].as_ref().downcast_ref::<ItemEntity>() else {
         panic!("dropped entity should retain its concrete item type");
     };
-    assert!(item.get_item().is(&vanilla_items::GLASS_BOTTLE));
+    assert!(item.item().is(&vanilla_items::GLASS_BOTTLE));
+}
+
+#[test]
+fn consuming_adopts_replaced_stack_of_the_same_item() {
+    init_vanilla_registry();
+    init_behaviors();
+    let world_fixture = fresh_loaded_test_world("consume_replaced_item");
+    let player = test_player(Arc::clone(&world_fixture.world));
+    let living = player.living();
+    player
+        .inventory
+        .lock()
+        .set_selected_item(ItemStack::new(&vanilla_items::HONEY_BOTTLE));
+    living.start_using_item(InteractionHand::MainHand);
+    player
+        .inventory
+        .lock()
+        .set_selected_item(ItemStack::with_count(&vanilla_items::HONEY_BOTTLE, 2));
+    let duration = living.living_base().use_item_remaining();
+    for _ in 0..duration {
+        living.updating_using_item();
+    }
+
+    let inventory = player.inventory.lock();
+    let held = inventory.get_item_in_hand(InteractionHand::MainHand);
+    assert!(held.is(&vanilla_items::HONEY_BOTTLE));
+    assert_eq!(held.count(), 1);
+    assert!(!living.is_using_item());
+}
+
+#[test]
+fn releasing_a_bow_adopts_the_replacement_held_stack() {
+    init_vanilla_registry();
+    init_behaviors();
+    let world_fixture = fresh_loaded_test_world("release_replaced_bow");
+    let player = test_player(Arc::clone(&world_fixture.world));
+    let living = player.living();
+    {
+        let mut inventory = player.inventory.lock();
+        inventory.set_selected_item(ItemStack::new(&vanilla_items::BOW));
+        inventory.set_offhand_item(ItemStack::new(&vanilla_items::ARROW));
+    }
+    living.start_using_item(InteractionHand::MainHand);
+    for _ in 0..steel_utils::TICKS_PER_SECOND {
+        living.updating_using_item();
+    }
+    player
+        .inventory
+        .lock()
+        .set_selected_item(ItemStack::new(&vanilla_items::BOW));
+    living.release_using_item();
+
+    let inventory = player.inventory.lock();
+    let held = inventory.get_item_in_hand(InteractionHand::MainHand);
+    assert_eq!(held.get_damage_value(), 1);
+    assert!(
+        inventory
+            .get_item_in_hand(InteractionHand::OffHand)
+            .is_empty()
+    );
+    assert!(!living.is_using_item());
+}
+
+#[test]
+fn potion_effect_keeps_its_full_duration_on_the_tick_it_is_applied() {
+    use steel_registry::data_components::components::PotionContents;
+    use steel_registry::vanilla_potions;
+
+    init_vanilla_registry();
+    init_behaviors();
+    let fixture = fresh_loaded_test_world("potion_effect_duration_on_finish");
+    let player = test_player(Arc::clone(&fixture.world));
+    let living = player.living();
+    let potion = &vanilla_potions::SWIFTNESS;
+    player
+        .inventory
+        .lock()
+        .set_selected_item(PotionContents::create_item_stack(
+            &vanilla_items::POTION,
+            potion,
+        ));
+    living.start_using_item(InteractionHand::MainHand);
+    for _ in 1..living.living_base().use_item_remaining() {
+        living.updating_using_item();
+    }
+
+    let remaining = || {
+        living
+            .mob_effect(vanilla_mob_effects::SPEED)
+            .map(|effect| effect.duration())
+    };
+    player.tick();
+    assert_eq!(remaining(), Some(potion.effects[0].duration));
+    player.tick();
+    assert_eq!(remaining(), Some(potion.effects[0].duration - 1));
+}
+
+#[test]
+fn powder_snow_extinguishes_a_burning_entity_without_freezing_it() {
+    init_vanilla_registry();
+    let world_fixture = fresh_test_world("powder_snow_extinguishes_burning_entity");
+    let player = test_player(Arc::clone(&world_fixture.world));
+    player.set_remaining_fire_ticks(steel_utils::TICKS_PER_SECOND);
+    assert!(player.is_on_fire());
+    let mut effects = InsideBlockEffectCollector::new();
+    effects.apply(InsideBlockEffectType::Freeze);
+    effects.apply(InsideBlockEffectType::Extinguish);
+    effects.apply_and_clear(player.as_ref());
+
+    assert!(!player.is_on_fire());
+    assert_eq!(player.ticks_frozen(), 0);
 }
 
 #[test]
@@ -1800,9 +1988,9 @@ fn throttle_player_dropping_items_from_creative_menu() {
         item_stack: ItemStack::new(item),
     };
 
-    let world_fixture = fresh_test_world("throttle_player_dropping_items_from_creative_menu");
+    let world_fixture =
+        fresh_loaded_test_world("throttle_player_dropping_items_from_creative_menu");
     let world = &world_fixture.world;
-    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
     let player = test_player(Arc::clone(world));
 
     let check_drop_count = |expected_count: i32| {
@@ -1814,7 +2002,7 @@ fn throttle_player_dropping_items_from_creative_menu() {
             expected_count as usize,
             "entity counts in the world did not match"
         );
-        let stats = player.stats.lock();
+        let stats = player.session.stats.lock();
         assert_eq!(
             stats.get(&item_dropped_stat),
             expected_count,
@@ -1860,54 +2048,62 @@ fn throttle_player_dropping_items_from_creative_menu() {
 }
 
 #[test]
-fn monster_prevents_rest_blocks_sleeping_near_a_bed() {
+fn shears_lose_durability_on_short_grass_but_not_fire() {
     init_vanilla_registry();
     init_behaviors();
-    let world_fixture = fresh_test_world("monster_prevents_rest");
+
+    let world_fixture = fresh_test_world("shears_mine_short_grass_and_fire");
     let world = &world_fixture.world;
-    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
-    world.set_clock_total_ticks(&vanilla_world_clocks::OVERWORLD, NIGHT_TIME);
-    let bed_pos = BlockPos::new(8, 65, 8);
+    let pos = BlockPos::new(8, 64, 8);
+    insert_ready_full_chunk(world, ChunkPos::from_block_pos(pos));
     assert!(world.set_block(
-        bed_pos,
-        vanilla_blocks::WHITE_BED.default_state(),
+        pos.below(),
+        vanilla_blocks::DIRT.default_state(),
         UpdateFlags::UPDATE_ALL,
     ));
+
     let player = test_player(Arc::clone(world));
-    player.base.set_position_local(DVec3::new(8.5, 65.0, 8.5));
+    player.base.set_position_local(DVec3::new(8.5, 64.0, 8.5));
+    player
+        .inventory
+        .lock()
+        .set_selected_item(ItemStack::new(&vanilla_items::SHEARS));
 
-    assert!(
-        player
-            .start_sleep_in_bed(
-                bed_pos,
-                &world.dimension_type.bed_rule,
-                &vanilla_custom_stats::SLEEP_IN_BED
-            )
-            .is_ok()
-    );
-    assert!(player.is_sleeping());
-    player.stop_sleep_in_bed(false, false);
+    let shears_used = vanilla_stat_types::ITEM_USED.get(&vanilla_items::SHEARS);
+    for (block, expected_uses) in [
+        (&vanilla_blocks::SHORT_GRASS, 1),
+        (&vanilla_blocks::FIRE, 2),
+    ] {
+        let state = block.default_state();
+        assert!(world.set_block(pos, state, UpdateFlags::UPDATE_ALL));
+        assert_eq!(world.get_block_state(pos), state);
 
-    let endermite: SharedEntity = Arc::new(EndermiteEntity::new(
-        &vanilla_entities::ENDERMITE,
-        next_entity_id(),
-        DVec3::new(11.0, 65.0, 8.0),
-        Arc::downgrade(world),
-    ));
-    world
-        .try_add_entity(Arc::clone(&endermite))
-        .expect("test endermite should attach to the loaded chunk");
+        player.block_breaking.lock().handle_block_break_action(
+            &player,
+            world,
+            pos,
+            BlockBreakAction::Start,
+            Direction::Up,
+        );
 
-    let result = player.start_sleep_in_bed(
-        bed_pos,
-        &world.dimension_type.bed_rule,
-        &vanilla_custom_stats::SLEEP_IN_BED,
-    );
-    assert!(
-        matches!(result, Err(BedSleepingProblem::NotSafe(_))),
-        "a monster nearby must yield the not-safe problem, got {result:?}"
-    );
-    assert!(!player.is_sleeping());
+        assert!(world.get_block_state(pos).is_air());
+        assert_eq!(
+            player
+                .inventory
+                .lock()
+                .get_selected_item()
+                .get_damage_value(),
+            1,
+            "unexpected shears damage after breaking {}",
+            block.key,
+        );
+        assert_eq!(
+            player.session.stats.lock().get(&shears_used),
+            expected_uses,
+            "unexpected shears use count after breaking {}",
+            block.key,
+        );
+    }
 }
 
 #[test]
@@ -1943,6 +2139,78 @@ fn sword_does_not_destroy_blocks_in_creative() {
 }
 
 #[test]
+fn mace_landing_burst_waits_for_a_landing_with_fall_distance() {
+    init_vanilla_registry();
+    init_behaviors();
+    let world_fixture = fresh_test_world("mace_landing_burst");
+    let world = &world_fixture.world;
+    let player = test_player(Arc::clone(world));
+    let entity: SharedEntity = Arc::<Player>::clone(&player);
+    let state = vanilla_blocks::STONE.default_state();
+    let pos = BlockPos::new(0, 63, 0);
+    player.set_spawn_extra_particles_on_fall(true);
+
+    Arc::clone(&entity).check_fall_damage(true, state, pos, world);
+    assert!(player.spawn_extra_particles_on_fall());
+
+    player.set_fall_distance(3.0);
+    Arc::clone(&entity).check_fall_damage(true, state, pos, world);
+    assert!(!player.spawn_extra_particles_on_fall());
+}
+
+const NIGHT_TIME: i64 = 18_000;
+
+#[test]
+fn monster_prevents_rest_blocks_sleeping_near_a_bed() {
+    init_vanilla_registry();
+    init_behaviors();
+    let world_fixture = fresh_loaded_test_world("monster_prevents_rest");
+    let world = &world_fixture.world;
+    world.set_clock_total_ticks(&vanilla_world_clocks::OVERWORLD, NIGHT_TIME);
+    let bed_pos = BlockPos::new(8, 65, 8);
+    assert!(world.set_block(
+        bed_pos,
+        vanilla_blocks::WHITE_BED.default_state(),
+        UpdateFlags::UPDATE_ALL,
+    ));
+    let player = test_player(Arc::clone(world));
+    player.base.set_position_local(DVec3::new(8.5, 65.0, 8.5));
+
+    assert!(
+        player
+            .start_sleep_in_bed(
+                bed_pos,
+                &world.dimension_type.bed_rule,
+                &vanilla_custom_stats::SLEEP_IN_BED
+            )
+            .is_ok()
+    );
+    assert!(player.living().is_sleeping());
+    player.stop_sleep_in_bed(false, false);
+
+    let endermite: SharedEntity = EndermiteEntity::new(
+        &vanilla_entities::ENDERMITE,
+        next_entity_id(),
+        DVec3::new(11.0, 65.0, 8.0),
+        Arc::downgrade(world),
+    );
+    world
+        .try_add_entity(Arc::clone(&endermite))
+        .expect("test endermite should attach to the loaded chunk");
+
+    let result = player.start_sleep_in_bed(
+        bed_pos,
+        &world.dimension_type.bed_rule,
+        &vanilla_custom_stats::SLEEP_IN_BED,
+    );
+    assert!(
+        matches!(result, Err(BedSleepingProblem::NotSafe(_))),
+        "a monster nearby must yield the not-safe problem, got {result:?}"
+    );
+    assert!(!player.living().is_sleeping());
+}
+
+#[test]
 fn player_melee_attack_plays_sound_packets() {
     init_vanilla_registry();
     init_behaviors();
@@ -1962,12 +2230,12 @@ fn player_melee_attack_plays_sound_packets() {
     attacker.set_client_loaded(true);
     assert!(world.add_player(Arc::clone(&attacker), ResetReason::InitialJoin));
 
-    let pig = Arc::new(PigEntity::new(
+    let pig = PigEntity::new(
         &vanilla_entities::PIG,
         next_entity_id(),
         DVec3::new(1.0, 64.0, 1.0),
         Arc::downgrade(world),
-    ));
+    );
     let pig_target: SharedEntity = Arc::<PigEntity>::clone(&pig);
 
     // 1. Weak attack (freshly reset attack strength ticker, scale <= 0.9)
@@ -1980,7 +2248,7 @@ fn player_melee_attack_plays_sound_packets() {
     );
 
     // 2. Strong attack (fully charged ticker, scale > 0.9)
-    pig.set_invulnerable_time(0);
+    pig.living().set_invulnerable_time(0);
     for _ in 0..40 {
         attacker.tick_attack_strength();
     }
@@ -1992,11 +2260,11 @@ fn player_melee_attack_plays_sound_packets() {
     );
 
     // 3. Sprinting strong attack (triggers knockback sound + strong sound)
-    pig.set_invulnerable_time(0);
+    pig.living().set_invulnerable_time(0);
     for _ in 0..40 {
         attacker.tick_attack_strength();
     }
-    attacker.set_sprinting(true);
+    attacker.living().set_sprinting(true);
     sent_packets.lock().clear();
     assert!(attacker.attack(&pig_target));
     assert_eq!(
@@ -2006,16 +2274,16 @@ fn player_melee_attack_plays_sound_packets() {
             sound_events::ENTITY_PLAYER_ATTACK_STRONG.packet_holder_id(),
         ]
     );
-    attacker.set_sprinting(false);
+    attacker.living().set_sprinting(false);
 
     // 4. Attack with no damage dealt / target cannot be hurt
-    let dead_pig = Arc::new(PigEntity::new(
+    let dead_pig = PigEntity::new(
         &vanilla_entities::PIG,
         next_entity_id(),
         DVec3::new(1.0, 64.0, 1.0),
         Arc::downgrade(world),
-    ));
-    dead_pig.set_health(0.0);
+    );
+    dead_pig.living().set_health(0.0);
     let dead_target: SharedEntity = Arc::<PigEntity>::clone(&dead_pig);
     sent_packets.lock().clear();
     assert!(!attacker.attack(&dead_target));
@@ -2027,14 +2295,15 @@ fn player_melee_attack_plays_sound_packets() {
     // 5. Sprinting with attack damage reduced to zero (for example by weakness)
     // plays no knockback sound, matching vanilla's baseDamage/magicBoost gate.
     attacker
+        .living()
         .attributes()
         .lock()
         .set_base_value(vanilla_attributes::ATTACK_DAMAGE, 0.0);
-    pig.set_invulnerable_time(0);
+    pig.living().set_invulnerable_time(0);
     for _ in 0..40 {
         attacker.tick_attack_strength();
     }
-    attacker.set_sprinting(true);
+    attacker.living().set_sprinting(true);
     sent_packets.lock().clear();
     assert!(!attacker.attack(&pig_target));
     assert_eq!(sound_packet_ids(&sent_packets.lock()), Vec::<i32>::new());
@@ -2107,12 +2376,12 @@ impl MeleeFixture {
     }
 
     fn spawn_pig(&self, offset: DVec3) -> Arc<PigEntity> {
-        let pig = Arc::new(PigEntity::new(
+        let pig = PigEntity::new(
             &vanilla_entities::PIG,
             next_entity_id(),
             self.attacker.position() + offset,
             Arc::downgrade(&self.world),
-        ));
+        );
         self.world
             .try_add_entity(Arc::<PigEntity>::clone(&pig))
             .expect("test pig should attach to the loaded chunk");
@@ -2138,7 +2407,7 @@ fn falling_full_strength_attack_is_critical_unless_sprinting() {
     let target: SharedEntity = Arc::<PigEntity>::clone(&pig);
     fixture.charge_attack();
     assert!(attacker.attack(&target));
-    assert!((pig.get_health() - 8.5).abs() < f32::EPSILON);
+    assert!((pig.living().health() - 8.5).abs() < f32::EPSILON);
     let packets = fixture.sent_packets.lock();
     assert_eq!(
         player_attack_sound_ids(&packets),
@@ -2150,10 +2419,10 @@ fn falling_full_strength_attack_is_critical_unless_sprinting() {
     // Sprinting disables crits even while falling.
     let pig = fixture.spawn_pig(DVec3::new(1.0, 0.0, 0.0));
     let target: SharedEntity = Arc::<PigEntity>::clone(&pig);
-    attacker.set_sprinting(true);
+    attacker.living().set_sprinting(true);
     fixture.charge_attack();
     assert!(attacker.attack(&target));
-    assert!((pig.get_health() - 9.0).abs() < f32::EPSILON);
+    assert!((pig.living().health() - 9.0).abs() < f32::EPSILON);
     let packets = fixture.sent_packets.lock();
     assert_eq!(
         player_attack_sound_ids(&packets),
@@ -2186,8 +2455,8 @@ fn grounded_sword_attack_sweeps_nearby_entities_within_three_blocks() {
 
     // Sweep damage is `1 + sweeping_damage_ratio * base_damage`; the ratio is 0 without
     // Sweeping Edge.
-    assert!((swept_pig.get_health() - 9.0).abs() < f32::EPSILON);
-    assert!((distant_pig.get_health() - 10.0).abs() < f32::EPSILON);
+    assert!((swept_pig.living().health() - 9.0).abs() < f32::EPSILON);
+    assert!((distant_pig.living().health() - 10.0).abs() < f32::EPSILON);
     assert_eq!(
         player_attack_sound_ids(&fixture.sent_packets.lock()),
         vec![sound_events::ENTITY_PLAYER_ATTACK_SWEEP.packet_holder_id()]
@@ -2198,13 +2467,16 @@ fn grounded_sword_attack_sweeps_nearby_entities_within_three_blocks() {
         .inventory
         .lock()
         .set_selected_item(ItemStack::empty());
-    swept_pig.set_invulnerable_time(0);
-    target_pig.set_invulnerable_time(0);
+    swept_pig.living().set_invulnerable_time(0);
+    target_pig.living().set_invulnerable_time(0);
     fixture.charge_attack();
     assert!(attacker.attack(&target));
-    assert!((swept_pig.get_health() - 9.0).abs() < f32::EPSILON);
+    assert!((swept_pig.living().health() - 9.0).abs() < f32::EPSILON);
     assert_eq!(
         player_attack_sound_ids(&fixture.sent_packets.lock()),
         vec![sound_events::ENTITY_PLAYER_ATTACK_STRONG.packet_holder_id()]
     );
 }
+
+mod pick_item;
+mod spear;

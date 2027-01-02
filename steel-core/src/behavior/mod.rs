@@ -44,6 +44,11 @@ pub mod block_behaviors;
 #[path = "generated/candle_cakes.rs"]
 pub mod candle_cakes;
 
+#[expect(warnings)]
+#[rustfmt::skip]
+#[path = "generated/fire_flammables.rs"]
+pub mod fire_flammables;
+
 #[allow(warnings)]
 #[rustfmt::skip]
 #[path = "generated/items.rs"]
@@ -64,29 +69,9 @@ pub mod weathering;
 #[path = "generated/skull_types.rs"]
 pub mod skull_types;
 
-pub use block::{
-    BlockBehavior, BlockBehaviorRegistry, BlockCollisionBoxes, BlockCollisionContext,
-    BlockEntityCreation, BlockLootContext, BrushableData, DefaultBlockBehavior, EntityFallDamage,
-    EntityFallOnContext, EntityFallOnFacts, EntityLandingContext, Fallable, RailBehavior,
-};
-pub(crate) use block::{pickup_waterlogged_block, try_drop_experience};
-use block_behaviors::register_block_behaviors;
-pub use consume_effect::{CONSUME_EFFECT_BEHAVIORS, ConsumeEffectBehaviorRegistry};
-pub use context::{
-    BlockHitResult, BlockPlaceContext, InteractionResult, InventoryAccess, InventoryTickContext,
-    PlacementOrientation, PlacementSource, UseItemContext, UseOnContext,
-};
-pub use fluid::{FLUID_BEHAVIORS, FluidBehaviorRegistry};
-pub(crate) use item::apply_use_remainder;
-pub use item::{ItemBehavior, ItemBehaviorRegistry, ItemUseAnimation, SignApplicator};
-use item_behaviors::register_item_behaviors;
-pub use items::{
-    BlockItem, BucketItem, DefaultItemBehavior, DoubleHighBlockItem, EnderEyeItem, HangingSignItem,
-    ScaffoldingBlockItem, ShieldItem, SolidBucketItem, StandingAndWallBlockItem,
-};
-pub use mob_effect::{MOB_EFFECT_BEHAVIORS, MobEffectBehaviorRegistry};
 use std::ops::Deref;
 use std::sync::OnceLock;
+
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::consume_effect::vanilla_consume_effect_types;
@@ -101,11 +86,32 @@ use crate::entity::consume_effect::{
     RemoveEffectsBehavior, TeleportRandomlyBehavior,
 };
 use crate::entity::mob_effect::{
-    AbsorptionBehavior, BadOmenBehavior, HealOrHarmBehavior, HungerBehavior, InfestedBehavior,
-    MobEffectBehavior, OozingBehavior, PoisonBehavior, RaidOmenBehavior, RegenerationBehavior,
-    SaturationBehavior, WeavingBehavior, WindChargedBehavior, WitherBehavior,
+    AbsorptionBehavior, BadOmenBehavior, FreezingBehavior, HealOrHarmBehavior, HungerBehavior,
+    InfestedBehavior, MobEffectBehavior, OozingBehavior, PoisonBehavior, RaidOmenBehavior,
+    RegenerationBehavior, SaturationBehavior, WeavingBehavior, WindChargedBehavior, WitherBehavior,
 };
-use crate::fluid::{FluidBehavior, LavaFluid, WaterFluid};
+use crate::fluid::{LavaFluid, WaterFluid};
+pub use block::{
+    BlockBehavior, BlockBehaviorRegistry, BlockCollisionBoxes, BlockCollisionContext,
+    BlockEntityCreation, BlockLootContext, BrushableData, DefaultBlockBehavior, EntityFallDamage,
+    EntityFallOnContext, EntityFallOnFacts, EntityLandingContext, Fallable, RailBehavior,
+};
+pub(crate) use block::{pickup_waterlogged_block, try_drop_experience};
+use block_behaviors::register_block_behaviors;
+pub use consume_effect::{CONSUME_EFFECT_BEHAVIORS, ConsumeEffectBehaviorRegistry};
+pub use context::{
+    BlockHitResult, BlockPlaceContext, InteractionResult, InventoryAccess, InventoryTickContext,
+    PlacementOrientation, PlacementSource, UseItemContext, UseOnContext,
+};
+pub use fluid::{FLUID_BEHAVIORS, FluidBehaviorRegistry};
+pub use item::{ItemBehavior, ItemBehaviorRegistry, ItemUseAnimation, SignApplicator};
+pub(crate) use item::{apply_use_remainder, tick_consumable_use};
+use item_behaviors::register_item_behaviors;
+pub use items::{
+    BlockItem, BucketItem, DefaultItemBehavior, DoubleHighBlockItem, EnderEyeItem, HangingSignItem,
+    ScaffoldingBlockItem, ShieldItem, SolidBucketItem, StandingAndWallBlockItem,
+};
+pub use mob_effect::{MOB_EFFECT_BEHAVIORS, MobEffectBehaviorRegistry};
 
 /// Wrapper for the global block behavior registry that implements `Deref`.
 pub struct BlockBehaviorLock(OnceLock<BlockBehaviorRegistry>);
@@ -222,16 +228,8 @@ pub fn init_behaviors() {
     FLUID_BEHAVIORS.0.get_or_init(|| {
         let mut fluid_behaviors = FluidBehaviorRegistry::new();
 
-        // Water: WaterFluid implements FluidBehavior directly
-        let water_behavior: Box<dyn FluidBehavior> = Box::new(WaterFluid);
-        // Both WATER and FLOWING_WATER share the same behavior
-        fluid_behaviors.set_behavior(&vanilla_fluids::WATER, water_behavior);
-        fluid_behaviors.set_behavior(&vanilla_fluids::FLOWING_WATER, Box::new(WaterFluid));
-
-        // Lava: LavaFluid implements FluidBehavior directly
-        let lava_behavior: Box<dyn FluidBehavior> = Box::new(LavaFluid);
-        fluid_behaviors.set_behavior(&vanilla_fluids::LAVA, lava_behavior);
-        fluid_behaviors.set_behavior(&vanilla_fluids::FLOWING_LAVA, Box::new(LavaFluid));
+        fluid_behaviors.set_behavior(&vanilla_fluids::WATER, Box::new(WaterFluid));
+        fluid_behaviors.set_behavior(&vanilla_fluids::LAVA, Box::new(LavaFluid));
 
         fluid_behaviors
     });
@@ -300,6 +298,9 @@ pub fn init_behaviors() {
 
         let hunger: Box<dyn MobEffectBehavior> = Box::new(HungerBehavior);
         mob_effect_behaviors.set_behavior(vanilla_mob_effects::HUNGER, hunger);
+
+        let freezing: Box<dyn MobEffectBehavior> = Box::new(FreezingBehavior);
+        mob_effect_behaviors.set_behavior(vanilla_mob_effects::FREEZING, freezing);
 
         let absorption: Box<dyn MobEffectBehavior> = Box::new(AbsorptionBehavior);
         mob_effect_behaviors.set_behavior(vanilla_mob_effects::ABSORPTION, absorption);

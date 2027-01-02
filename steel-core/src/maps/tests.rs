@@ -1,8 +1,8 @@
-use crate::world::World;
 use std::sync::Arc;
-use steel_registry::data_components::vanilla_components::MapId;
+
 use tokio::runtime::Builder;
 
+use steel_registry::data_components::vanilla_components::MapId;
 use steel_registry::{init_vanilla_registry, vanilla_map_decoration_types};
 use steel_utils::Identifier;
 
@@ -10,6 +10,7 @@ use super::*;
 use crate::test_support::{
     TestPlayerBuilder, fresh_test_world, fresh_test_world_in_domain, test_domain,
 };
+use crate::world::World;
 
 #[test]
 fn centers_follow_the_grid_at_negative_edges() {

@@ -1,7 +1,8 @@
-use crate::{
-    SERVER,
-    logger::{Move, output::Output, terminal_height},
+use std::{
+    io::{Result, Write},
+    ops::Range,
 };
+
 use crossterm::{
     cursor::{MoveUp, RestorePosition, SavePosition},
     style::{
@@ -10,11 +11,13 @@ use crossterm::{
     },
     terminal::{Clear, ClearType, ScrollUp},
 };
-use std::{
-    io::{Result, Write},
-    ops::Range,
-};
+
 use steel_core::command::sender::CommandSender;
+
+use crate::{
+    SERVER,
+    logger::{Move, output::Output, terminal_height},
+};
 
 pub(super) struct Completion {
     pub(super) range: Range<usize>,

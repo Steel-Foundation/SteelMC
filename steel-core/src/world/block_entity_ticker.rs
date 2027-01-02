@@ -10,15 +10,15 @@ use std::{
 
 use arc_swap::ArcSwapOption;
 use rustc_hash::FxHashMap;
+
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_utils::{BlockPos, locks::SyncMutex};
 
+use super::{World, border::WorldBorderSnapshot};
 use crate::{
     block_entity::{BlockEntityLifecycleExt as _, BlockEntityTicker, SharedBlockEntity},
     chunk::{chunk_holder::ChunkHolder, chunk_ticket_manager::ChunkTicketLevel},
 };
-
-use super::{World, border::WorldBorderSnapshot};
 
 /// One immutable revision of a rebindable ticker.
 pub(crate) struct BoundBlockEntityTicker {

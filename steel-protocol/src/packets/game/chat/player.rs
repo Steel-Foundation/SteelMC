@@ -1,5 +1,8 @@
 use std::io::{self, Write};
 
+use text_components::{TextComponent, resolving::TextResolutor};
+use uuid::Uuid;
+
 use steel_macros::{ClientPacket, WriteTo};
 use steel_registry::packets::play::{C_DISGUISED_CHAT, C_PLAYER_CHAT};
 use steel_registry::{RegistryEntry, vanilla_chat_types};
@@ -7,8 +10,6 @@ use steel_utils::{
     codec::{BitSet, VarInt},
     serial::{PrefixedWrite, WriteTo},
 };
-use text_components::{TextComponent, resolving::TextResolutor};
-use uuid::Uuid;
 
 use crate::packet_traits::ClientPacket;
 

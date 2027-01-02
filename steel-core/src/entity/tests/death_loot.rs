@@ -1,13 +1,14 @@
+use super::*;
+use crate::entity::entities::EndermanEntity;
 use crate::entity::entities::ItemEntity;
+use crate::entity::entities::PigEntity;
 use crate::entity::next_entity_id;
 use crate::player::{Player, ResetReason};
 use crate::test_support::{
     TestEntity, TestPlayerBuilder, TestWorld, dropped_items, enchanted_item, with_enchantment,
 };
 
-use super::*;
-
-const PIG_POSITION: DVec3 = DVec3::new(8.5, 64.0, 8.5);
+const LOOT_POSITION: DVec3 = DVec3::new(8.5, 64.0, 8.5);
 
 fn death_loot_world(key: &'static str) -> TestWorld {
     init_vanilla_registry();
@@ -15,7 +16,7 @@ fn death_loot_world(key: &'static str) -> TestWorld {
     let world_fixture = fresh_test_world(key);
     insert_ready_full_chunk(
         &world_fixture.world,
-        ChunkPos::from_entity_pos(PIG_POSITION),
+        ChunkPos::from_entity_pos(LOOT_POSITION),
     );
     world_fixture
 }
@@ -32,27 +33,23 @@ fn player_holding(world: &Arc<World>, weapon: ItemStack) -> Arc<Player> {
 }
 
 fn kill_pig(world: &Arc<World>, loot_seed: i64, source: &DamageSource) {
-    let pig = Arc::new(PigEntity::new(
+    let pig = PigEntity::new(
         &vanilla_entities::PIG,
         next_entity_id(),
-        PIG_POSITION,
+        LOOT_POSITION,
         Arc::downgrade(world),
-    ));
-    pig.set_death_loot_table_seed(loot_seed);
+    );
+    pig.mob().set_death_loot_table_seed(loot_seed);
     world
         .try_add_entity(Arc::clone(&pig) as SharedEntity)
         .expect("pig should attach to the loaded chunk");
-    pig.die(source);
+    pig.living().die(source);
 }
 
 fn dropped_item_stacks(world: &World) -> Vec<ItemStack> {
-    dropped_items(world, PIG_POSITION)
+    dropped_items(world, LOOT_POSITION)
         .iter()
-        .filter_map(|entity| {
-            entity
-                .downcast_ref::<ItemEntity>()
-                .map(ItemEntity::get_item)
-        })
+        .filter_map(|entity| entity.downcast_ref::<ItemEntity>().map(ItemEntity::item))
         .collect()
 }
 
@@ -97,7 +94,7 @@ fn arrow_kill_smelts_by_direct_attacker_and_loots_by_attacker() {
     let player = player_holding(world, weapon);
     let arrow = TestEntity::shared(
         next_entity_id(),
-        PIG_POSITION,
+        LOOT_POSITION,
         Arc::downgrade(world),
         &vanilla_entities::ARROW,
     );
@@ -116,4 +113,31 @@ fn arrow_kill_smelts_by_direct_attacker_and_loots_by_attacker() {
     assert_eq!(drops.len(), KILLS as usize);
     assert!(drops.iter().all(|drop| drop.is(&vanilla_items::PORKCHOP)));
     assert!(drops.iter().any(|drop| drop.count > 3));
+}
+
+#[test]
+fn enderman_drops_carried_grass() {
+    let world_fixture = death_loot_world("enderman_drops_carried_grass");
+    let world = &world_fixture.world;
+    let enderman = EndermanEntity::new(
+        &vanilla_entities::ENDERMAN,
+        next_entity_id(),
+        LOOT_POSITION,
+        Arc::downgrade(world),
+    );
+    enderman.set_carried_block(Some(vanilla_blocks::GRASS_BLOCK.default_state()));
+    world
+        .try_add_entity(Arc::clone(&enderman) as SharedEntity)
+        .expect("enderman should attach to the loaded chunk");
+
+    enderman
+        .living()
+        .die(&DamageSource::environment(&vanilla_damage_types::GENERIC));
+
+    let drops = dropped_item_stacks(world);
+    assert!(
+        drops
+            .iter()
+            .any(|drop| drop.is(&vanilla_items::GRASS_BLOCK))
+    );
 }

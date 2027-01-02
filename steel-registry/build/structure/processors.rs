@@ -5,6 +5,7 @@ use std::fs;
 use heck::ToShoutySnakeCase;
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
+
 use steel_utils::{Identifier, value_providers::IntProvider};
 
 use crate::shared_structs::BlockStateData;

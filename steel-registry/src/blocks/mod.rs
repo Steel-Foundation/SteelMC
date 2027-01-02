@@ -16,13 +16,14 @@ use std::{slice, sync::OnceLock};
 use glam::DVec3;
 use rustc_hash::FxHashMap;
 
+use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey};
+
 use crate::blocks::behavior::BlockConfig;
 use crate::blocks::properties::Property;
 use crate::blocks::shapes::ShapeChannel;
 use crate::entity_type::EntityTypeRef;
 use crate::fluid::{FluidRef, FluidState};
 use crate::{RegistryExt, RegistryTags, TagQuery, TaggedRegistryExt};
-use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey};
 
 /// Function type for shape lookups. Takes a state offset and returns the shape.
 pub type ShapeFn = fn(u16) -> shapes::VoxelShape;
@@ -142,7 +143,7 @@ pub struct BlockStateTickingMetadata {
 }
 
 impl BlockStateTickingMetadata {
-    const FALLING: u8 = 1 << 0;
+    const SOURCE: u8 = 1 << 0;
     const RANDOMLY_TICKING_BLOCK: u8 = 1 << 1;
     const RANDOMLY_TICKING_FLUID: u8 = 1 << 2;
     const IS_AIR: u8 = 1 << 3;
@@ -151,8 +152,8 @@ impl BlockStateTickingMetadata {
     #[must_use]
     pub const fn new(fluid_state: FluidState, randomly_ticking_block: bool, is_air: bool) -> Self {
         let mut flags = 0;
-        if fluid_state.falling {
-            flags |= Self::FALLING;
+        if fluid_state.is_source() {
+            flags |= Self::SOURCE;
         }
         if randomly_ticking_block {
             flags |= Self::RANDOMLY_TICKING_BLOCK;
@@ -175,7 +176,7 @@ impl BlockStateTickingMetadata {
 
     #[must_use]
     pub const fn fluid_state(self) -> FluidState {
-        FluidState::new(self.fluid, self.amount, self.flags & Self::FALLING != 0)
+        FluidState::new(self.fluid, self.amount, self.flags & Self::SOURCE != 0)
     }
 
     #[must_use]
@@ -1307,6 +1308,7 @@ macro_rules! offset {
 
 /// Re-export for easier access
 pub use offset;
+
 use steel_utils::Identifier;
 
 #[cfg(test)]
@@ -1703,8 +1705,9 @@ mod tests {
     #[test]
     #[cfg(feature = "minecraft-src")]
     fn test_all_block_state_ids_match_minecraft() {
-        use rustc_hash::FxHashMap as HashMap;
         use std::fs;
+
+        use rustc_hash::FxHashMap as HashMap;
 
         #[derive(serde::Deserialize)]
         struct BlockState {
@@ -1728,7 +1731,7 @@ mod tests {
         let json_content = possible_paths
             .iter()
             .find_map(|path| fs::read_to_string(path).ok())
-            .expect("Failed to read blocks.json - make sure minecraft-src is available");
+            .expect("Failed to read blocks.json - run tools/update-minecraft-src.sh --with-assets");
         let blocks: HashMap<String, BlockData> =
             serde_json::from_str(&json_content).expect("Failed to parse blocks.json");
 

@@ -2,8 +2,9 @@
 
 use std::{error::Error, fmt};
 
-use steel_utils::translations;
 use text_components::{Modifier, TextComponent, format::Color, interactivity::ClickEvent};
+
+use steel_utils::translations;
 
 const CONTEXT_AMOUNT: usize = 10;
 

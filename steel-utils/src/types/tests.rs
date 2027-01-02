@@ -1,11 +1,10 @@
 use glam::{DVec3, IVec3};
 
-use crate::direction::Direction;
-
 use super::{
     BlockPos, ChunkPos, Identifier, PackedBlockPos, PackedChunkLocalXZ, PackedChunkPos,
     PackedSectionBlockPos, PackedSectionPos, SectionPos,
 };
+use crate::direction::Direction;
 
 #[test]
 fn identifier_parsing_matches_vanilla_default_namespace_rules() {

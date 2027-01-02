@@ -14,7 +14,9 @@ use crate::block_entity::{
     BlockEntityTicker,
     entities::{EndGatewayBlockEntity, EndPortalBlockEntity},
 };
+use crate::entity::prelude::*;
 use crate::entity::{Entity, InsideBlockEffectCollector};
+use crate::player::Player;
 use crate::portal::PortalKind;
 use crate::world::LevelReader;
 use crate::world::World;
@@ -46,7 +48,7 @@ impl EndPortalBlock {
         }
 
         if dimension_type == &vanilla_dimension_types::THE_END
-            && let Some(player) = entity.as_player()
+            && let Some(player) = entity.cast::<Player>()
             && !player.has_seen_credits()
         {
             player.show_end_credits();
@@ -204,24 +206,29 @@ impl BlockBehavior for EndGatewayBlock {
 
 #[cfg(test)]
 mod tests {
-    use crate::behavior::block::BlockBehavior;
-    use crate::behavior::{BlockStateBehaviorExt, init_behaviors};
-    use crate::block_entity::entities::{EndGatewayBlockEntity, EndPortalBlockEntity};
-    use crate::entity::{Entity, EntityBase};
-    use crate::portal::PortalKind;
-    use crate::test_support::{TestLevel, fresh_test_world};
-    use glam::DVec3;
     use std::sync::Weak;
+
+    use glam::DVec3;
+
     use steel_registry::blocks::block_state_ext::BlockStateExt as _;
     use steel_registry::entity_type::EntityTypeRef;
+    use steel_registry::vanilla_entities;
     use steel_registry::vanilla_fluids;
     use steel_registry::{
         init_vanilla_registry, vanilla_block_entity_types, vanilla_blocks, vanilla_dimension_types,
     };
+    use steel_utils::{BlockPos, Downcast as _};
 
     use super::{EndGatewayBlock, EndPortalBlock};
-    use steel_registry::vanilla_entities;
-    use steel_utils::{BlockPos, Downcast as _};
+    use crate::behavior::block::BlockBehavior;
+    use crate::behavior::{BlockStateBehaviorExt, init_behaviors};
+    use crate::block_entity::entities::{EndGatewayBlockEntity, EndPortalBlockEntity};
+    use crate::entity::WeakSelf;
+    use crate::entity::layer::EntityLayer;
+    use crate::entity::{Entity, EntityBase};
+    use crate::entity::{EntityProps, EntityTable};
+    use crate::portal::PortalKind;
+    use crate::test_support::{TestLevel, fresh_test_world};
 
     #[test]
     fn registered_end_portal_blocks_reject_fluid_replacement() {
@@ -258,6 +265,7 @@ mod tests {
                     DVec3::ZERO,
                     vanilla_entities::ITEM.dimensions,
                     Weak::new(),
+                    WeakSelf::detached(),
                 ),
             }
         }
@@ -273,6 +281,11 @@ mod tests {
         fn entity_type(&self) -> EntityTypeRef {
             &vanilla_entities::ITEM
         }
+    }
+
+    impl EntityTable for TestEntity {
+        type Layer = EntityLayer;
+        const ENTITY: EntityProps<Self> = EntityProps::new();
     }
 
     #[test]

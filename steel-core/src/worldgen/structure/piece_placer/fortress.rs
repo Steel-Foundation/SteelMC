@@ -5,11 +5,10 @@ use steel_utils::random::Random;
 use steel_utils::random::legacy_random::LegacyRandom;
 use steel_utils::random::worldgen_random::WorldgenRandom;
 use steel_utils::{BlockStateId, BoundingBox, Direction};
-
-use crate::worldgen::region::WorldGenRegion;
 use steel_worldgen::structure::fortress::FortressPieceData;
 
 use super::{StructurePiecePlacer, scattered_feature::ScatteredFeaturePlacer};
+use crate::worldgen::region::WorldGenRegion;
 
 const NETHER_BRIDGE_LOOT: &str = "minecraft:chests/nether_bridge";
 const BLAZE_ENTITY: &str = "minecraft:blaze";

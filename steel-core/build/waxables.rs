@@ -1,5 +1,6 @@
-use quote::quote;
 use std::{collections::BTreeMap, fs};
+
+use quote::quote;
 
 use crate::to_block_ident;
 

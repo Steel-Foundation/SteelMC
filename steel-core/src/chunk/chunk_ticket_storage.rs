@@ -4,10 +4,11 @@ use std::cmp::Ordering;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
 use steel_registry::{REGISTRY, RegistryExt, ticket_type::TicketTypeRef, vanilla_ticket_types};
 use steel_utils::saved_data::{SavedDataManager, names as saved_data_names};
 use steel_utils::{ChunkPos, Identifier};
-use thiserror::Error;
 
 use super::{chunk_ticket::ChunkTicket, chunk_ticket_manager::ChunkTicketLevel};
 
@@ -742,7 +743,7 @@ mod tests {
 
     #[test]
     fn a_document_that_is_not_a_ticket_list_fails_to_decode() {
-        // The caller (`World::new_with_config_and_encoding_pool`) turns this into
+        // The caller (`World::new_with_config`) turns this into
         // empty ticket storage rather than failing the world load.
         assert!(toml::from_str::<PersistentChunkTickets>("tickets = 7").is_err());
         assert!(toml::from_str::<PersistentChunkTickets>("not valid toml").is_err());

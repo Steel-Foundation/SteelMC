@@ -4,6 +4,7 @@ use std::ptr;
 use std::sync::OnceLock;
 
 use rustc_hash::{FxHashMap, FxHashSet};
+
 use steel_utils::Identifier;
 
 use super::{RegistryEntry, RegistryExt};

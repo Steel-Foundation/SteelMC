@@ -1,6 +1,7 @@
 //! Heterogeneous recipe storage with typed per-type views.
 
 use rustc_hash::FxHashMap;
+
 use steel_utils::{Downcast as _, DowncastType, Identifier};
 
 use super::{
@@ -437,14 +438,14 @@ mod tests {
     fn every_extracted_recipe_is_present_in_its_operational_type_bucket() {
         init_vanilla_registry();
 
-        assert_eq!(REGISTRY.recipe_types.len(), 7);
-        assert_eq!(REGISTRY.recipes.len(), 1_763);
+        assert_eq!(REGISTRY.recipe_types.len(), 8);
+        assert_eq!(REGISTRY.recipes.len(), 2_107);
         assert_eq!(
             REGISTRY
                 .recipes
                 .by_type(&vanilla_recipe_types::CRAFTING)
                 .len(),
-            1_266
+            1_287
         );
         assert_eq!(
             REGISTRY
@@ -479,7 +480,7 @@ mod tests {
                 .recipes
                 .by_type(&vanilla_recipe_types::STONECUTTING)
                 .len(),
-            351
+            382
         );
         assert_eq!(
             REGISTRY
@@ -487,6 +488,13 @@ mod tests {
                 .by_type(&vanilla_recipe_types::SMITHING)
                 .len(),
             30
+        );
+        assert_eq!(
+            REGISTRY
+                .recipes
+                .by_type(&vanilla_recipe_types::BREWING)
+                .len(),
+            292
         );
     }
 

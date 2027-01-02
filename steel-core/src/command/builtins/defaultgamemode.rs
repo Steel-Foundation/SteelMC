@@ -1,9 +1,11 @@
 //! Vanilla `/defaultgamemode` command setting the default game mode for a domain's worlds.
 
-use steel_utils::{Identifier, translations};
 use text_components::TextComponent;
 
-use super::super::{
+use steel_utils::{Identifier, translations};
+
+use super::gamemode::game_mode_translation;
+use crate::command::{
     brigadier::{CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument,
@@ -11,7 +13,6 @@ use super::super::{
     },
     registration::CommandRegistration,
 };
-use super::gamemode::game_mode_translation;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("defaultgamemode"), |_| command())
@@ -74,7 +75,7 @@ fn apply_default_game_mode(
 mod tests {
     use steel_registry::init_vanilla_registry;
 
-    use super::super::create_dispatcher;
+    use crate::command::builtins::create_dispatcher;
     use crate::command::execution::SteelArgumentType;
 
     #[test]

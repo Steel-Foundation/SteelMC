@@ -17,12 +17,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use chrono::{DateTime, Local, SecondsFormat};
+use jiff::{ZonedDateTime, tz::Offset};
 use serde::Serialize;
-use steel_registry::REGISTRY;
-use steel_utils::{Identifier, locks::SyncRwLock, translations};
 use text_components::{Modifier, TextComponent, format::Color};
 use tokio::task::spawn_blocking;
+
+use steel_registry::REGISTRY;
+use steel_utils::{Identifier, locks::SyncRwLock, translations};
 
 use super::Server;
 use crate::chunk::{
@@ -39,7 +40,7 @@ const PERF_RECORDING_DURATION: Duration = Duration::from_secs(10);
 const PROFILING_RESULTS_DIR: &str = "debug/profiling";
 
 /// Chunk-map phase timings recorded for every world tick.
-const CHUNK_MAP_PHASE_COUNT: usize = 14;
+const CHUNK_MAP_PHASE_COUNT: usize = 13;
 
 /// Chunk-map counters recorded for every world tick.
 const CHUNK_MAP_COUNT_COUNT: usize = 17;
@@ -77,7 +78,7 @@ impl PerfRecorder {
         }
         *active = Some(PerfRecording {
             started_at: Instant::now(),
-            started_at_local: Local::now(),
+            started_at_local: ZonedDateTime::now(),
             sender,
             samples: Vec::new(),
         });
@@ -120,7 +121,7 @@ impl PerfRecorder {
 /// A `/perf` run, keeping one raw sample per tick.
 pub(crate) struct PerfRecording {
     started_at: Instant,
-    started_at_local: DateTime<Local>,
+    started_at_local: ZonedDateTime,
     sender: Option<CommandSender>,
     samples: Vec<TickSample>,
 }
@@ -182,7 +183,7 @@ impl PerfRecording {
         let results_dir = server.perf.results_dir.read().clone();
         tokio::spawn(async move {
             let result = spawn_blocking(move || {
-                PerfReport::new(started_at_local, duration, samples, metadata).save(&results_dir)
+                PerfReport::new(&started_at_local, duration, samples, metadata).save(&results_dir)
             })
             .await
             .unwrap_or_else(|error| Err(io::Error::other(error)));
@@ -242,6 +243,8 @@ impl PerfMetadata {
                 max_chained_neighbor_updates: server.config.max_chained_neighbor_updates,
                 online_mode: server.config.online_mode,
                 encryption: server.config.encryption,
+                player_info_forwarding: server.config.proxy.forwarding.mode_name(),
+                proxy_online_mode: server.config.proxy.online_mode,
                 enforce_secure_chat: server.config.enforce_secure_chat,
                 allow_flight: server.config.allow_flight,
                 compression_threshold: server
@@ -283,6 +286,8 @@ struct PerfServerReport {
     max_chained_neighbor_updates: i32,
     online_mode: bool,
     encryption: bool,
+    player_info_forwarding: &'static str,
+    proxy_online_mode: bool,
     enforce_secure_chat: bool,
     allow_flight: bool,
     compression_threshold: Option<u32>,
@@ -367,7 +372,7 @@ impl PerfReport {
     }
 
     fn new(
-        started_at: DateTime<Local>,
+        started_at: &ZonedDateTime,
         duration: Duration,
         samples: Vec<TickSample>,
         metadata: PerfMetadata,
@@ -383,12 +388,21 @@ impl PerfReport {
         Self {
             file_stem: format!(
                 "{}-{}",
-                started_at.format("%Y-%m-%d_%H.%M.%S"),
+                started_at.strftime("%Y-%m-%d_%H.%M.%S"),
                 steel_utils::MC_VERSION
             ),
             steel_version: env!("CARGO_PKG_VERSION"),
             minecraft_version: steel_utils::MC_VERSION,
-            started_at: started_at.to_rfc3339_opts(SecondsFormat::Millis, true),
+            started_at: if started_at.offset() == Offset::UTC {
+                format!("{:.3}", started_at.timestamp())
+            } else {
+                format!(
+                    "{:.3}",
+                    started_at
+                        .timestamp()
+                        .display_with_offset(started_at.offset())
+                )
+            },
             duration_seconds: seconds,
             tick_count,
             ticks_per_second: Self::ticks_per_second(tick_count, seconds),
@@ -520,7 +534,6 @@ impl ChunkMapMetrics {
             ticking_snapshot_rebuild,
             rebuilt_ticking_chunk_count,
             lookup_cache: readiness_lookup_cache,
-            schedule_generation,
             scheduled_count,
             run_generation,
             process_unloads,
@@ -551,7 +564,6 @@ impl ChunkMapMetrics {
                 ("readiness_reconcile", *readiness_reconcile),
                 ("post_process_generation", *post_process_generation),
                 ("ticking_snapshot_rebuild", *ticking_snapshot_rebuild),
-                ("schedule_generation", *schedule_generation),
                 ("run_generation", *run_generation),
                 ("process_unloads", *process_unloads),
                 ("broadcast_changes", *broadcast_changes),
@@ -628,7 +640,7 @@ mod tests {
 
         let completed = recorder.stop().expect("recording should be active");
         let report = PerfReport::new(
-            completed.started_at_local,
+            &completed.started_at_local,
             completed.started_at.elapsed(),
             completed.samples,
             PerfMetadata::default(),
@@ -657,10 +669,12 @@ mod tests {
             assert_eq!(error.kind(), io::ErrorKind::NotFound);
         }
 
-        let started_at = Local::now();
+        let started_at = "2026-06-18T14:22:03.456789+02:00[+02:00]"
+            .parse::<ZonedDateTime>()
+            .expect("valid start date");
         let save = || {
             PerfReport::new(
-                started_at,
+                &started_at,
                 Duration::from_secs(1),
                 Vec::new(),
                 PerfMetadata::default(),
@@ -673,7 +687,9 @@ mod tests {
         assert_ne!(first, second);
         for path in [&first, &second] {
             let json = fs::read(path).expect("the report should be readable");
-            serde_json::from_slice::<serde_json::Value>(&json).expect("the report should be valid");
+            let report: serde_json::Value =
+                serde_json::from_slice(&json).expect("the report should be valid");
+            assert_eq!(report["started_at"], "2026-06-18T14:22:03.456+02:00");
         }
 
         fs::remove_dir_all(&directory).expect("the test directory should be removable");

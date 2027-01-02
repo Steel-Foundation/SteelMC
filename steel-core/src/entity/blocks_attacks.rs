@@ -10,23 +10,21 @@ use steel_registry::sound_event::SoundEventHolder;
 use steel_registry::stat::vanilla_stat_types;
 use steel_utils::types::InteractionHand;
 
-use crate::entity::LivingEntity;
+use crate::entity::EntityCast as _;
+use crate::entity::Living;
+use crate::player::Player;
 use crate::world::World;
 
 /// Plays the block sound after `user` blocks an attack.
-pub(crate) fn on_blocked<E: LivingEntity + ?Sized>(
-    blocks_attacks: &BlocksAttacks,
-    world: &World,
-    user: &E,
-) {
+pub(crate) fn on_blocked(blocks_attacks: &BlocksAttacks, world: &World, user: &Living<'_>) {
     play_user_sound(world, user, blocks_attacks.block_sound(), 1.0);
 }
 
 /// Disables blocking after an attack with `base_seconds` of blocking disable.
-pub(crate) fn disable<E: LivingEntity + ?Sized>(
+pub(crate) fn disable(
     blocks_attacks: &BlocksAttacks,
     world: &World,
-    user: &E,
+    user: &Living<'_>,
     base_seconds: f32,
     blocking_with: &ItemStack,
 ) {
@@ -34,7 +32,7 @@ pub(crate) fn disable<E: LivingEntity + ?Sized>(
     if cooldown_ticks <= 0 {
         return;
     }
-    if let Some(player) = user.as_player() {
+    if let Some(player) = user.cast::<Player>() {
         player.add_item_cooldown(blocking_with, cooldown_ticks);
     }
     user.stop_using_item();
@@ -42,14 +40,14 @@ pub(crate) fn disable<E: LivingEntity + ?Sized>(
 }
 
 /// Awards item use and applies durability damage for blocking `damage`.
-pub(crate) fn hurt_blocking_item<E: LivingEntity + ?Sized>(
+pub(crate) fn hurt_blocking_item(
     blocks_attacks: &BlocksAttacks,
     item: &ItemStack,
-    user: &E,
+    user: &Living<'_>,
     hand: InteractionHand,
     damage: f32,
 ) {
-    let Some(player) = user.as_player() else {
+    let Some(player) = user.cast::<Player>() else {
         return;
     };
     player.award_stat(&vanilla_stat_types::ITEM_USED, item.item());
@@ -59,18 +57,22 @@ pub(crate) fn hurt_blocking_item<E: LivingEntity + ?Sized>(
         return;
     }
     let slot = EquipmentSlot::from(hand);
-    let mut broke = false;
-    user.with_equipment_slot_mut(slot, &mut |stack| {
-        broke = stack.hurt_and_break(item_damage, user.has_infinite_materials());
-    });
+    let mut used_item = item.copy_with_count(item.count());
+    let broke = used_item.hurt_and_break(item_damage, user.has_infinite_materials());
+    user.living_base()
+        .set_use_item(used_item.copy_with_count(used_item.count()));
+    user.living_base()
+        .equipment()
+        .lock()
+        .write_use_item(hand, used_item);
     if broke {
         user.on_equipped_item_broken(item.item(), slot);
     }
 }
 
-fn play_user_sound<E: LivingEntity + ?Sized>(
+fn play_user_sound(
     world: &World,
-    user: &E,
+    user: &Living<'_>,
     sound: Option<&SoundEventHolder>,
     volume: f32,
 ) {

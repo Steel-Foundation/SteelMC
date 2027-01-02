@@ -1,9 +1,10 @@
 use std::slice;
 
-use super::*;
 use steel_registry::blocks::properties::{DoorHingeSide, SlabType};
 use steel_registry::init_vanilla_registry;
 use steel_registry::vanilla_entities;
+
+use super::*;
 
 fn test_registry() -> Registry {
     init_vanilla_registry();
@@ -182,14 +183,12 @@ fn template_block_entity_resolution_uses_final_block_state() {
         &brushable_type.key,
         &vanilla_block_entity_types::BRUSHABLE_BLOCK.key
     );
-    assert!(!StructureTemplate::should_reseed_template_loot(
-        Some(brushable_type),
-        &brushable_nbt
-    ));
+    assert!(!StructureTemplate::should_reseed_template_loot(Some(
+        brushable_type
+    )));
 
     let mut chest_nbt = NbtCompound::new();
     chest_nbt.insert("id", "minecraft:chest");
-    chest_nbt.insert("LootTable", "minecraft:chests/village/village_weaponsmith");
     let chest_type = StructureTemplate::block_entity_type_for_nbt_or_state(
         &registry,
         registry.blocks.get_default_state_id(&vanilla_blocks::CHEST),
@@ -197,10 +196,14 @@ fn template_block_entity_resolution_uses_final_block_state() {
     )
     .expect("chest nbt should resolve block entity type");
 
-    assert!(StructureTemplate::should_reseed_template_loot(
-        Some(chest_type),
-        &chest_nbt
-    ));
+    // Vanilla reseeds every RandomizableContainer template block entity even when
+    // LootTable is absent (e.g. shipwreck chests populated by data markers).
+    assert!(StructureTemplate::should_reseed_template_loot(Some(
+        chest_type
+    )));
+    assert!(StructureTemplate::should_reseed_template_loot(Some(
+        &vanilla_block_entity_types::DECORATED_POT
+    )));
 
     assert!(
         StructureTemplate::block_entity_type_for_nbt_or_state(

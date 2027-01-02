@@ -9,8 +9,9 @@ mod stats;
 #[cfg(test)]
 mod tests;
 
-use std::{io::Cursor, path::PathBuf};
+use std::{io::Cursor, path::PathBuf, sync::Arc};
 
+use rustc_hash::FxHashMap;
 use simdnbt::{
     ToNbtTag,
     borrow::{NbtCompound, read_compound as read_borrowed_compound},
@@ -20,33 +21,37 @@ use tokio::io;
 use uuid::Uuid;
 use wincode::{SchemaRead, SchemaWrite};
 
+use steel_registry::item_stack::ItemStack;
+use steel_utils::{
+    BlockPos, Identifier,
+    locks::{AsyncMutex, SyncMutex},
+};
+
 #[cfg(test)]
 use self::permissions::set_permission_subject;
 use super::PlayerRespawnConfig;
 use super::player_data::{
-    PLAYER_DATA_VERSION, PersistentAbilities, PersistentEnderPearl, PersistentPlayerData,
-    PersistentRootVehicle, PersistentSlot,
+    PersistentAbilities, PersistentEnderPearl, PersistentPlayerData, PersistentRootVehicle,
+    PersistentSlot,
 };
 use crate::chunk_saver::PersistentEntity;
 use crate::config::StorageSelection;
-use crate::entity::MobEffectInstance;
 use crate::level_data::RespawnData;
 use crate::permission::PermissionSubjectIndex;
 #[cfg(test)]
 use crate::permission::PermissionSubjectState;
 use crate::player::KnownPlayers;
-use crate::player::Player;
 use crate::player::player_data_storage::file_storage::FilePlayerDataStorage;
 use crate::player::player_data_storage::memory_storage::MemoryPlayerDataStorage;
-use steel_registry::MobEffectInstance as RegistryMobEffectInstance;
-use steel_registry::item_stack::ItemStack;
-use steel_utils::{BlockPos, Identifier};
 
-const PLAYER_MAGIC: [u8; 4] = *b"STLP";
+const PLAYER_MAGIC: [u8; 4] = *b"STPL";
 const GLOBAL_MAGIC: [u8; 4] = *b"STLG";
-const PLAYER_STORAGE_VERSION: u16 = 11;
-const GLOBAL_STORAGE_VERSION: u16 = 1;
-const GLOBAL_PLAYER_DATA_VERSION: i32 = 1;
+/// v13: Switched magic to "STPL", keyed `PersistentEntity` base fields into `nbt_data`,
+///      repurposed `data_version` for MC `DATA_VERSION`, added `pending_menu_items`,
+///      and enabled zstd frame checksums + exact wincode decoding.
+const PLAYER_STORAGE_VERSION: u16 = 13;
+/// v2: Dropped redundant inner `data_version` and enabled zstd frame checksums + exact decoding.
+const GLOBAL_STORAGE_VERSION: u16 = 2;
 
 /// Server-wide player data.
 #[derive(Debug, Clone)]
@@ -55,9 +60,59 @@ pub struct GlobalPlayerData {
     pub last_active_domain: String,
 }
 
+/// One captured player snapshot, ordered against every other save of the same player.
+///
+/// Snapshots are captured on the tick thread but written asynchronously, so a slow
+/// live `/save-all` write could otherwise land after a newer disconnect or domain-switch save.
+/// Dropping the ticket releases its reference on the player's ordering slot, even if a caller
+/// is cancelled or skips writing before calling `save_*_if_current`.
+#[must_use]
+#[derive(Debug)]
+pub struct PlayerSaveTicket {
+    uuid: Uuid,
+    seq: u64,
+    ordering: Arc<SyncMutex<PlayerSaveOrdering>>,
+}
+
+impl PlayerSaveTicket {
+    /// The player this snapshot belongs to.
+    #[must_use]
+    pub const fn uuid(&self) -> Uuid {
+        self.uuid
+    }
+}
+
+impl Drop for PlayerSaveTicket {
+    fn drop(&mut self) {
+        let mut ordering = self.ordering.lock();
+        if let Some(slot) = ordering.slots.get_mut(&self.uuid) {
+            slot.active_tickets = slot.active_tickets.saturating_sub(1);
+            if slot.active_tickets == 0 {
+                ordering.slots.remove(&self.uuid);
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+struct PlayerSaveSlot {
+    lock: Arc<AsyncMutex<()>>,
+    latest_seq: u64,
+    active_tickets: usize,
+}
+
+#[derive(Debug, Default)]
+struct PlayerSaveOrdering {
+    /// Server-wide, so a slot dropped after its latest write never reissues a stale ticket's sequence.
+    next_seq: u64,
+    /// Only players with at least one live reservation ticket have a slot.
+    slots: FxHashMap<Uuid, PlayerSaveSlot>,
+}
+
 /// Manages player data persistence.
 pub struct PlayerDataStorage {
     backend: PlayerDataStorageBackend,
+    save_ordering: Arc<SyncMutex<PlayerSaveOrdering>>,
 }
 
 enum PlayerDataStorageBackend {
@@ -68,19 +123,7 @@ enum PlayerDataStorageBackend {
 #[derive(SchemaWrite, SchemaRead)]
 struct PlayerDataFile {
     data_version: i32,
-    pos: [f64; 3],
-    motion: [f64; 3],
-    rotation: [f32; 2],
-    on_ground: bool,
-    fall_flying: bool,
-    remaining_fire_ticks: i32,
-    ticks_frozen: i32,
-    is_in_powder_snow: bool,
-    was_in_powder_snow: bool,
-    has_visual_fire: bool,
-    health: f32,
-    absorption_amount: f32,
-    active_effects: Vec<Vec<u8>>,
+    entity: PersistentEntity,
     game_mode: i32,
     prev_game_mode: Option<i32>,
     abilities: AbilitiesFile,
@@ -97,10 +140,12 @@ struct PlayerDataFile {
     enchantment_seed: i32,
     score: i32,
     seen_credits: bool,
+    spawn_extra_particles_on_fall: bool,
     root_vehicle: Option<RootVehicleFile>,
     respawn_config: Option<RespawnConfigFile>,
     ender_pearls: Vec<EnderPearlFile>,
     ender_items: Vec<SlotFile>,
+    pending_menu_items: Vec<Vec<u8>>,
 }
 
 #[derive(SchemaWrite, SchemaRead)]
@@ -143,7 +188,6 @@ struct SlotFile {
 
 #[derive(SchemaWrite, SchemaRead)]
 struct GlobalPlayerDataFile {
-    data_version: i32,
     last_active_domain: String,
 }
 
@@ -170,7 +214,10 @@ impl PlayerDataStorage {
     /// Creates player data storage backed by files under `save_root`.
     pub async fn on_disk(save_root: PathBuf) -> io::Result<Self> {
         let backend = PlayerDataStorageBackend::File(FilePlayerDataStorage::new(save_root).await?);
-        Ok(Self { backend })
+        Ok(Self {
+            backend,
+            save_ordering: Arc::new(SyncMutex::default()),
+        })
     }
 
     /// Creates player data storage that keeps everything in RAM.
@@ -178,35 +225,116 @@ impl PlayerDataStorage {
     pub fn in_memory() -> Self {
         Self {
             backend: PlayerDataStorageBackend::Memory(MemoryPlayerDataStorage::default()),
+            save_ordering: Arc::new(SyncMutex::default()),
         }
     }
 
-    /// Saves a player's current domain data and global last-active-domain.
-    pub async fn save(&self, player: &Player) -> io::Result<()> {
-        let domain = player.get_world().domain().to_owned();
-        self.save_domain(&domain, player).await?;
-        self.save_global(
-            player.gameprofile.id(),
-            &GlobalPlayerData {
-                last_active_domain: domain,
-            },
-        )
+    /// Reserves the newest save slot for `uuid`; call when capturing its snapshot.
+    ///
+    /// Any older ticket for the same player is invalidated and its write is skipped.
+    pub fn reserve_player_save(&self, uuid: Uuid) -> PlayerSaveTicket {
+        let mut ordering = self.save_ordering.lock();
+        ordering.next_seq += 1;
+        let seq = ordering.next_seq;
+        ordering
+            .slots
+            .entry(uuid)
+            .and_modify(|slot| {
+                slot.latest_seq = seq;
+                slot.active_tickets += 1;
+            })
+            .or_insert_with(|| PlayerSaveSlot {
+                lock: Arc::new(AsyncMutex::new(())),
+                latest_seq: seq,
+                active_tickets: 1,
+            });
+        PlayerSaveTicket {
+            uuid,
+            seq,
+            ordering: Arc::clone(&self.save_ordering),
+        }
+    }
+
+    /// Returns the player's write lock while `ticket` is still the newest reservation.
+    fn current_save_lock(&self, ticket: &PlayerSaveTicket) -> Option<Arc<AsyncMutex<()>>> {
+        self.save_ordering
+            .lock()
+            .slots
+            .get(&ticket.uuid)
+            .filter(|slot| slot.latest_seq == ticket.seq)
+            .map(|slot| Arc::clone(&slot.lock))
+    }
+
+    /// Runs `write` only if `ticket` is still the newest snapshot once the player's lock is held.
+    ///
+    /// Returns `Ok(false)` when a newer snapshot superseded this one.
+    async fn write_if_current(
+        &self,
+        ticket: PlayerSaveTicket,
+        write: impl Future<Output = io::Result<()>>,
+    ) -> io::Result<bool> {
+        let Some(lock) = self.current_save_lock(&ticket) else {
+            return Ok(false);
+        };
+        let _guard = lock.lock().await;
+        if self.current_save_lock(&ticket).is_none() {
+            return Ok(false);
+        }
+
+        // `write` runs while `_guard` serializes per-player I/O; on completion, error, or
+        // cancellation `_guard` drops before `ticket` releases the slot refcount.
+        write.await.map(|()| true)
+    }
+
+    /// Saves a player's domain data if `ticket` is still the newest snapshot.
+    pub async fn save_domain_data_if_current(
+        &self,
+        domain: &str,
+        ticket: PlayerSaveTicket,
+        data: &PersistentPlayerData,
+    ) -> io::Result<bool> {
+        let uuid = ticket.uuid;
+        self.write_if_current(ticket, self.save_domain_data(domain, uuid, data))
+            .await
+    }
+
+    /// Saves a player's global data if `ticket` is still the newest snapshot.
+    pub async fn save_global_if_current(
+        &self,
+        ticket: PlayerSaveTicket,
+        data: &GlobalPlayerData,
+    ) -> io::Result<bool> {
+        let uuid = ticket.uuid;
+        self.write_if_current(ticket, self.save_global(uuid, data))
+            .await
+    }
+
+    /// Saves a player's domain data and marks `domain` as last active if `ticket` is still
+    /// the newest snapshot.
+    pub async fn save_domain_and_global_if_current(
+        &self,
+        domain: &str,
+        ticket: PlayerSaveTicket,
+        data: &PersistentPlayerData,
+    ) -> io::Result<bool> {
+        let uuid = ticket.uuid;
+        self.write_if_current(ticket, async {
+            self.save_domain_data(domain, uuid, data).await?;
+            self.save_global(
+                uuid,
+                &GlobalPlayerData {
+                    last_active_domain: domain.to_owned(),
+                },
+            )
+            .await
+        })
         .await
     }
 
-    /// Saves a player's data for a specific domain.
-    pub async fn save_domain(&self, domain: &str, player: &Player) -> io::Result<()> {
-        match &self.backend {
-            PlayerDataStorageBackend::File(storage) => storage.save_domain(domain, player).await,
-            PlayerDataStorageBackend::Memory(storage) => {
-                storage.save_domain(domain, player);
-                Ok(())
-            }
-        }
-    }
-
-    /// Saves an already captured player data snapshot for a specific domain.
-    pub async fn save_domain_data(
+    /// Writes a captured domain snapshot immediately, bypassing save ordering.
+    ///
+    /// Live code must use the ticketed `*_if_current` methods instead.
+    pub(crate) async fn save_domain_data(
         &self,
         domain: &str,
         uuid: Uuid,
@@ -277,8 +405,10 @@ impl PlayerDataStorage {
         }
     }
 
-    /// Saves server-wide player data.
-    pub async fn save_global(&self, uuid: Uuid, data: &GlobalPlayerData) -> io::Result<()> {
+    /// Writes server-wide player data immediately, bypassing save ordering.
+    ///
+    /// Live code must use the ticketed `*_if_current` methods instead.
+    pub(crate) async fn save_global(&self, uuid: Uuid, data: &GlobalPlayerData) -> io::Result<()> {
         match &self.backend {
             PlayerDataStorageBackend::File(storage) => storage.save_global(uuid, data).await,
             PlayerDataStorageBackend::Memory(storage) => {
@@ -305,39 +435,42 @@ impl PlayerDataStorage {
     }
 }
 
+fn encode_slots(slots: &[PersistentSlot]) -> io::Result<Vec<SlotFile>> {
+    let mut encoded = Vec::with_capacity(slots.len());
+    for slot in slots {
+        encoded.push(SlotFile {
+            slot: slot.slot,
+            item_nbt: item_to_nbt_bytes(&slot.item)?,
+        });
+    }
+    Ok(encoded)
+}
+
+fn decode_slots(slots: Vec<SlotFile>) -> io::Result<Vec<PersistentSlot>> {
+    let mut decoded = Vec::with_capacity(slots.len());
+    for slot in slots {
+        decoded.push(PersistentSlot {
+            slot: slot.slot,
+            item: item_from_nbt_bytes(&slot.item_nbt)?,
+        });
+    }
+    Ok(decoded)
+}
+
 impl PlayerDataFile {
     fn from_persistent(data: &PersistentPlayerData) -> io::Result<Self> {
-        let mut inventory = Vec::with_capacity(data.inventory.len());
-        for slot in &data.inventory {
-            inventory.push(SlotFile {
-                slot: slot.slot,
-                item_nbt: item_to_nbt_bytes(&slot.item)?,
-            });
-        }
+        let inventory = encode_slots(&data.inventory)?;
+        let ender_items = encode_slots(&data.ender_items)?;
+        let pending_menu_items = data
+            .pending_menu_items
+            .iter()
+            .filter(|item| !item.is_empty())
+            .map(item_to_nbt_bytes)
+            .collect::<io::Result<Vec<_>>>()?;
 
         Ok(Self {
             data_version: data.data_version,
-            pos: data.pos,
-            motion: data.motion,
-            rotation: data.rotation,
-            on_ground: data.on_ground,
-            fall_flying: data.fall_flying,
-            remaining_fire_ticks: data.remaining_fire_ticks,
-            ticks_frozen: data.ticks_frozen,
-            is_in_powder_snow: data.is_in_powder_snow,
-            was_in_powder_snow: data.was_in_powder_snow,
-            has_visual_fire: data.has_visual_fire,
-            health: data.health,
-            absorption_amount: data.absorption_amount,
-            active_effects: data
-                .active_effects
-                .iter()
-                .map(|effect| {
-                    let mut bytes = Vec::new();
-                    effect.to_vanilla_nbt().write(&mut bytes);
-                    bytes
-                })
-                .collect(),
+            entity: data.entity.clone(),
             game_mode: data.game_mode,
             prev_game_mode: data.prev_game_mode,
             abilities: AbilitiesFile {
@@ -362,6 +495,7 @@ impl PlayerDataFile {
             enchantment_seed: data.enchantment_seed,
             score: data.score,
             seen_credits: data.seen_credits,
+            spawn_extra_particles_on_fall: data.spawn_extra_particles_on_fall,
             root_vehicle: data
                 .root_vehicle
                 .clone()
@@ -381,52 +515,22 @@ impl PlayerDataFile {
                     entity: pearl.entity.clone(),
                 })
                 .collect(),
-            ender_items: data
-                .ender_items
-                .iter()
-                .map(|slot| SlotFile {
-                    slot: slot.slot,
-                    item_nbt: item_to_nbt_bytes(&slot.item).unwrap_or_default(),
-                })
-                .collect(),
+            ender_items,
+            pending_menu_items,
         })
     }
 
     fn into_persistent(self) -> io::Result<PersistentPlayerData> {
-        if self.data_version != PLAYER_DATA_VERSION {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "unsupported player data payload version {}",
-                    self.data_version
-                ),
-            ));
-        }
-
-        let mut inventory = Vec::with_capacity(self.inventory.len());
-        for slot in self.inventory {
-            inventory.push(PersistentSlot {
-                slot: slot.slot,
-                item: item_from_nbt_bytes(&slot.item_nbt)?,
-            });
-        }
-
-        let active_effects = Self::decode_active_effects(self.active_effects)?;
+        let inventory = decode_slots(self.inventory)?;
+        let ender_items = decode_slots(self.ender_items)?;
+        let pending_menu_items = self
+            .pending_menu_items
+            .iter()
+            .map(|bytes| item_from_nbt_bytes(bytes))
+            .collect::<io::Result<Vec<_>>>()?;
 
         Ok(PersistentPlayerData {
-            pos: self.pos,
-            motion: self.motion,
-            rotation: self.rotation,
-            on_ground: self.on_ground,
-            fall_flying: self.fall_flying,
-            remaining_fire_ticks: self.remaining_fire_ticks,
-            ticks_frozen: self.ticks_frozen,
-            is_in_powder_snow: self.is_in_powder_snow,
-            was_in_powder_snow: self.was_in_powder_snow,
-            has_visual_fire: self.has_visual_fire,
-            health: self.health,
-            absorption_amount: self.absorption_amount,
-            active_effects,
+            entity: self.entity,
             game_mode: self.game_mode,
             prev_game_mode: self.prev_game_mode,
             abilities: PersistentAbilities {
@@ -452,6 +556,7 @@ impl PlayerDataFile {
             enchantment_seed: self.enchantment_seed,
             score: self.score,
             seen_credits: self.seen_credits,
+            spawn_extra_particles_on_fall: self.spawn_extra_particles_on_fall,
             root_vehicle: self.root_vehicle.map(|root_vehicle| PersistentRootVehicle {
                 attach: root_vehicle.attach,
                 entity: root_vehicle.entity,
@@ -468,42 +573,11 @@ impl PlayerDataFile {
                     entity: pearl.entity,
                 })
                 .collect(),
-            ender_items: {
-                let mut items = Vec::with_capacity(self.ender_items.len());
-                for slot in self.ender_items {
-                    items.push(PersistentSlot {
-                        slot: slot.slot,
-                        item: item_from_nbt_bytes(&slot.item_nbt)?,
-                    });
-                }
-                items
-            },
+            ender_items,
+            pending_menu_items,
             stats: Vec::new(),
             advancements: Vec::new(),
         })
-    }
-
-    fn decode_active_effects(entries: Vec<Vec<u8>>) -> io::Result<Vec<MobEffectInstance>> {
-        let mut active_effects = Vec::with_capacity(entries.len());
-        for (index, bytes) in entries.into_iter().enumerate() {
-            let nbt =
-                read_borrowed_compound(&mut Cursor::new(bytes.as_slice())).map_err(|error| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!("invalid NBT in player active_effects[{index}]: {error}"),
-                    )
-                })?;
-            let compound = NbtCompound::from(&nbt);
-            let Some(effect) = RegistryMobEffectInstance::from_borrowed_compound(&compound) else {
-                log::warn!(
-                    "Skipping invalid player active_effects[{index}] with id {:?}",
-                    compound.string("id").map(ToString::to_string),
-                );
-                continue;
-            };
-            active_effects.push(MobEffectInstance::from_saved(&effect));
-        }
-        Ok(active_effects)
     }
 }
 
@@ -569,10 +643,25 @@ fn encode_player_file(file: &PlayerDataFile) -> io::Result<Vec<u8>> {
     )
 }
 
-fn decode_player_file(bytes: &[u8]) -> io::Result<PlayerDataFile> {
+/// A player data file as found on disk.
+enum StoredPlayerFile {
+    /// Written in the current format.
+    Current(Box<PlayerDataFile>),
+    /// Written in a format this server no longer reads, named for the log.
+    UnsupportedVersion(String),
+}
+
+fn decode_player_file(bytes: &[u8]) -> io::Result<StoredPlayerFile> {
+    let version = stored_file_version(PLAYER_MAGIC, bytes)?;
+    if version != PLAYER_STORAGE_VERSION {
+        return Ok(StoredPlayerFile::UnsupportedVersion(format!(
+            "storage version {version}"
+        )));
+    }
     let payload = decode_file(PLAYER_MAGIC, PLAYER_STORAGE_VERSION, bytes)?;
-    wincode::deserialize(&payload)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))
+    let file: PlayerDataFile = wincode::deserialize_exact(&payload)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+    Ok(StoredPlayerFile::Current(Box::new(file)))
 }
 
 fn encode_global_file(file: &GlobalPlayerDataFile) -> io::Result<Vec<u8>> {
@@ -585,7 +674,7 @@ fn encode_global_file(file: &GlobalPlayerDataFile) -> io::Result<Vec<u8>> {
 
 fn decode_global_file(bytes: &[u8]) -> io::Result<GlobalPlayerDataFile> {
     let payload = decode_file(GLOBAL_MAGIC, GLOBAL_STORAGE_VERSION, bytes)?;
-    wincode::deserialize(&payload)
+    wincode::deserialize_exact(&payload)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))
 }
 
@@ -596,7 +685,9 @@ fn encode_file(
 ) -> io::Result<Vec<u8>> {
     let payload =
         serialized.map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
-    let compressed = zstd::encode_all(&payload[..], 3)?;
+    let mut compressor = zstd::bulk::Compressor::new(3)?;
+    compressor.include_checksum(true)?;
+    let compressed = compressor.compress(&payload)?;
     let mut bytes = Vec::with_capacity(6 + compressed.len());
     bytes.extend_from_slice(&magic);
     bytes.extend_from_slice(&version.to_le_bytes());
@@ -604,11 +695,8 @@ fn encode_file(
     Ok(bytes)
 }
 
-fn decode_file(
-    expected_magic: [u8; 4],
-    expected_version: u16,
-    bytes: &[u8],
-) -> io::Result<Vec<u8>> {
+/// Reads the storage version from a file's header.
+fn stored_file_version(expected_magic: [u8; 4], bytes: &[u8]) -> io::Result<u16> {
     if bytes.len() < 6 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -621,7 +709,15 @@ fn decode_file(
             "invalid player data magic",
         ));
     }
-    let version = u16::from_le_bytes([bytes[4], bytes[5]]);
+    Ok(u16::from_le_bytes([bytes[4], bytes[5]]))
+}
+
+fn decode_file(
+    expected_magic: [u8; 4],
+    expected_version: u16,
+    bytes: &[u8],
+) -> io::Result<Vec<u8>> {
+    let version = stored_file_version(expected_magic, bytes)?;
     if version != expected_version {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -629,4 +725,5 @@ fn decode_file(
         ));
     }
     zstd::decode_all(&bytes[6..])
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))
 }

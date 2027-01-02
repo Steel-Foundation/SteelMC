@@ -1,10 +1,9 @@
 //! Clientbound update attributes packet - sent to sync entity attributes with modifiers.
 
 use steel_macros::{ClientPacket, WriteTo};
+pub use steel_registry::attribute::AttributeModifierOperation;
 use steel_registry::packets::play::C_UPDATE_ATTRIBUTES;
 use steel_utils::Identifier;
-
-pub use steel_registry::attribute::AttributeModifierOperation;
 
 /// Represents a single attribute modifier within an attribute snapshot.
 #[derive(WriteTo, Clone, Debug)]

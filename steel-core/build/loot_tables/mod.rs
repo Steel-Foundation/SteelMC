@@ -7,18 +7,21 @@ use std::{
 };
 
 use heck::ToShoutySnakeCase;
-use model::LootTable;
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{format_ident, quote};
 use serde::de::DeserializeOwned;
 
 use crate::DATAPACK_ROOT;
+use model::{LootTable, Modifier};
 
 mod conditions;
 mod entries;
+mod location_test_tables;
 mod metadata;
 mod model;
 mod modifiers;
+mod name_test_tables;
+mod number_registries;
 mod numbers;
 mod predicates;
 mod test_tables;
@@ -32,6 +35,22 @@ struct Compiler {
 }
 
 impl Compiler {
+    fn output_function(&mut self, name: &Ident, body: TokenStream) {
+        self.definitions.extend(quote! {
+            fn #name(ctx: &mut LootContext<'_>, output: &mut LootOutput<'_>) -> OperationResult<()> { #body }
+        });
+    }
+
+    fn decorated_output(&mut self, modifier: Option<&Modifier>, body: TokenStream) -> TokenStream {
+        let Some(modifier) = modifier else {
+            return body;
+        };
+
+        let modifier = self.modifier(modifier);
+
+        quote! { with_modifier(ctx, output, #modifier, |ctx, output| { #body }) }
+    }
+
     fn read_input<T: DeserializeOwned>(path: &Path) -> T {
         let source = fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         serde_json::from_str(&source).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
@@ -72,68 +91,80 @@ impl Compiler {
             .iter()
             .map(|pool| self.pool(pool))
             .collect::<Vec<_>>();
-        let modifier = self.modifier(table.modifier.as_ref());
         let name = self.name("table");
-        self.definitions.extend(quote! {
-            fn #name(ctx: &mut LootContext<'_>, output: &mut LootOutput<'_>) -> LootResult<()> {
-                with_modifier(ctx, output, #modifier, |ctx, output| {
-                    let _ = (&ctx, &output);
-                    #(#pools(ctx, output)?;)*
-                    Ok(())
-                })
-            }
-        });
+        let calls = pools
+            .iter()
+            .map(|pool| quote! { #pool(ctx, output) })
+            .collect::<Vec<_>>();
+
+        let body = self.decorated_output(
+            table.modifier.as_ref(),
+            quote! {
+                let _ = (&ctx, &output);
+                #(#calls?;)*
+                Ok(())
+            },
+        );
+
+        self.output_function(&name, body);
+
         name
     }
 }
 
 pub(crate) fn build() -> TokenStream {
-    let mut compiler = Compiler::default();
     let root = Path::new(DATAPACK_ROOT).join("loot_table");
     // Watch registry directories that a later extraction may create as well.
     println!("cargo:rerun-if-changed={DATAPACK_ROOT}");
     let mut paths = Vec::new();
     collect(&root, &mut paths);
     paths.sort();
-    let mut inputs = Vec::new();
+    let inputs = paths
+        .iter()
+        .map(|path| {
+            let key = path
+                .strip_prefix(&root)
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+                .with_extension("")
+                .to_string_lossy()
+                .replace('\\', "/");
+            (key, Compiler::read_input::<LootTable>(path))
+        })
+        .collect::<Vec<_>>();
+    let mut compiler = Compiler::default();
     let mut registrations = Vec::new();
-    for path in paths {
-        let key = path
-            .strip_prefix(&root)
-            .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-            .with_extension("")
-            .to_string_lossy()
-            .replace('\\', "/");
-        let table = Compiler::read_input::<LootTable>(&path);
-        // Include the file in compiler diagnostics, including validation failures.
-        let function =
-            catch_unwind(AssertUnwindSafe(|| compiler.table(&table))).unwrap_or_else(|error| {
-                eprintln!("While compiling loot table {}", path.display());
-                resume_unwind(error)
+    for ((key, table), path) in inputs.iter().zip(paths.iter()) {
+        let identity = ident(key);
+        catch_unwind(AssertUnwindSafe(|| {
+            let function = compiler.table(table);
+            registrations.push(quote! {
+                registry.register(&vanilla_loot_tables::#identity, #function);
             });
-        let identity = ident(&key);
-        registrations.push(quote! { (&vanilla_loot_tables::#identity, #function) });
-        inputs.push((key, table));
+        }))
+        .unwrap_or_else(|error| {
+            eprintln!("While compiling loot table {}", path.display());
+            resume_unwind(error)
+        });
     }
     let metadata = metadata::build(&inputs);
+    let number_registries = number_registries::build(&mut compiler);
     let definitions = compiler.definitions;
     let test_tables = test_tables::build();
     quote! {
         use steel_registry::{REGISTRY, RegistryExt, TaggedRegistryExt, item_stack::ItemStack, vanilla_items};
-        use steel_utils::random::Random;
         use steel_registry::blocks::block_state_ext::BlockStateExt;
-        use super::{LootCandidate, LootContext, LootContextEntity, LootOutput, LootResult, LootTableBehaviorRegistry, LootTableFunction, LootTableRef, with_modifier};
+        use super::{LootContext, LootContextEntity, LootTableBehaviorRegistry};
         /// Built-in loot-table identities and categorized access.
-        pub mod vanilla_loot_tables {
-            #metadata
+        pub mod vanilla_loot_tables { #metadata }
+        #number_registries
+        mod tables {
+            use super::{LootContext, ItemStack, vanilla_items, RegistryExt, BlockStateExt, REGISTRY, TaggedRegistryExt, LootContextEntity, vanilla_loot_tables, LootTableBehaviorRegistry};
+            use crate::loot::{LootCandidate, LootOutput, OperationResult, with_modifier};
+            #definitions
+            pub(super) fn register(registry: &mut LootTableBehaviorRegistry) { #(#registrations)* }
         }
-        const fn identity(_: &mut LootContext<'_>, _: &mut ItemStack) -> LootResult<()> { Ok(()) }
-        #definitions
-        const TABLE_FUNCTIONS: &[(LootTableRef, LootTableFunction)] = &[#(#registrations),*];
         pub(super) fn register(registry: &mut LootTableBehaviorRegistry) {
-            for &(table, function) in TABLE_FUNCTIONS {
-                registry.register(table, function);
-            }
+            tables::register(registry);
         }
         #test_tables
     }

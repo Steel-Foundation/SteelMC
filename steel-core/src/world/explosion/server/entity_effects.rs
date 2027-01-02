@@ -1,19 +1,23 @@
 //! Entity damage, knockback, and post-explosion callbacks.
 
 use glam::DVec3;
+
+use steel_protocol::packets::game::CAddEntityMotion;
 use steel_registry::vanilla_entity_type_tags::EntityTypeTag;
 use steel_registry::{REGISTRY, TaggedRegistryExt as _, vanilla_attributes};
-use steel_utils::types::GameType;
 use steel_utils::{BlockPos, WorldAabb};
-
-use crate::behavior::BlockCollisionContext;
-use crate::entity::Entity;
-use crate::entity::entities::PrimedTntEntity;
-use crate::world::explosion::ExplosionDamageCalculator as _;
-use crate::world::raycast::ExplosionExposureRaycast;
 
 use super::ServerExplosion;
 use super::exposure::EntityExplosionExposure;
+use crate::behavior::BlockCollisionContext;
+use crate::entity::EntityCast as _;
+use crate::entity::Living;
+use crate::entity::Projectile;
+use crate::entity::SharedEntity;
+use crate::entity::entities::PrimedTntEntity;
+use crate::player::Player;
+use crate::world::explosion::ExplosionDamageCalculator as _;
+use crate::world::raycast::ExplosionExposureRaycast;
 
 const MIN_DAMAGE_RADIUS: f32 = 1.0e-5;
 const DAMAGE_RADIUS_SCALE: f32 = 2.0;
@@ -98,34 +102,42 @@ impl ServerExplosion<'_> {
                 entity.hurt(self.world, &self.damage_source, amount);
             }
 
-            let knockback_resistance = entity.as_living_entity().map_or(0.0, |living| {
-                living
-                    .attributes()
-                    .lock()
-                    .required_value(vanilla_attributes::EXPLOSION_KNOCKBACK_RESISTANCE)
-            });
-            let knockback_power = (1.0 - distance)
-                * f64::from(exposure)
-                * f64::from(knockback_multiplier)
-                * (1.0 - knockback_resistance);
-            let knockback = direction * knockback_power;
-            entity.push_impulse(knockback);
+            if entity.is_pushed_by_explosions() {
+                let knockback_power =
+                    (1.0 - distance) * f64::from(exposure) * f64::from(knockback_multiplier);
+                Self::push_entity(&entity, direction, knockback_power);
+            }
 
             if REGISTRY
                 .entity_types
                 .is_in_tag(entity.entity_type(), EntityTypeTag::REDIRECTABLE_PROJECTILE)
+                && let Some(projectile) = entity.cast::<Projectile<'_>>()
             {
-                if let Some(projectile) = entity.as_projectile() {
-                    projectile.set_owner_entity(self.damage_source.causing_entity());
-                }
-            } else if let Some(player) = entity.as_player()
-                && !player.is_spectator()
-                && (player.game_mode() != GameType::Creative || !player.abilities.lock().flying)
-            {
-                self.hit_players.insert(player.id(), knockback);
+                projectile.set_owner(self.damage_source.causing_entity());
             }
 
             entity.on_explosion_hit(self.source.as_deref());
         }
+    }
+
+    /// Applies knockback, leaving entities a player controls to that player's client.
+    fn push_entity(entity: &SharedEntity, direction: DVec3, power: f64) {
+        let resistance = entity.cast::<Living<'_>>().map_or(0.0, |living| {
+            living
+                .attributes()
+                .lock()
+                .required_value(vanilla_attributes::EXPLOSION_KNOCKBACK_RESISTANCE)
+        });
+        let knockback = direction * (power * (1.0 - resistance));
+
+        let controller = entity.controlling_passenger();
+        let controller = controller.as_ref().unwrap_or(entity);
+        if let Some(player) = controller.cast::<Player>() {
+            player.send_packet(CAddEntityMotion::new(entity.id(), knockback));
+            if !entity.can_simulate_movement() {
+                return;
+            }
+        }
+        entity.push_impulse(knockback);
     }
 }

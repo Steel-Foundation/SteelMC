@@ -1,7 +1,5 @@
-use super::BlockStateProviderEvaluator;
-use super::noise_cache::NoiseCache;
-use crate::world::LevelReader;
 use smallvec::SmallVec;
+
 use steel_math::map_clamped;
 use steel_registry::blocks::{
     BlockRef, block_state_ext::BlockStateExt as _, properties::BlockStateProperties,
@@ -14,6 +12,13 @@ use steel_registry::{Registry, TaggedRegistryExt as _};
 use steel_utils::random::{Random, RandomSource, legacy_random::LegacyRandom};
 use steel_utils::{BlockPos, BlockStateId, Direction};
 use steel_worldgen::noise::NormalNoise;
+
+use super::BlockStateProviderEvaluator;
+use super::noise_cache::NoiseCache;
+use crate::world::LevelReader;
+
+const INLINE_TAGGED_BLOCKS: usize = 8;
+const INLINE_PROPERTY_STATES: usize = 8;
 
 pub(crate) trait NoiseScale: Copy {
     fn scale_coord(self, coord: i32) -> f64;
@@ -175,7 +180,7 @@ impl BlockStateProviderEvaluator {
         random: &mut impl Random,
         blocks: &BlockHolderSet,
     ) -> Option<BlockStateId> {
-        let tagged_blocks: SmallVec<[BlockRef; 8]>;
+        let tagged_blocks: SmallVec<BlockRef, INLINE_TAGGED_BLOCKS>;
         let entries = match blocks {
             BlockHolderSet::Entries(entries) => entries.as_slice(),
             BlockHolderSet::Tag(tag) => {
@@ -281,7 +286,10 @@ impl BlockStateProviderEvaluator {
         let Ok(capacity) = usize::try_from(local_variety) else {
             panic!("dual-noise provider local variety {local_variety} exceeds usize range");
         };
-        let mut possible_states = SmallVec::<[BlockStateId; 8]>::with_capacity(capacity);
+
+        let mut possible_states =
+            SmallVec::<BlockStateId, INLINE_PROPERTY_STATES>::with_capacity(capacity);
+
         for i in 0..local_variety {
             let offset_pos = pos.offset(i * 54_545, 0, i * 34_234);
             let slow_value = Self::noise_value(&slow_noise, offset_pos, provider.slow_scale);

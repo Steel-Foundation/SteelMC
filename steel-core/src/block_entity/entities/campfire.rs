@@ -7,6 +7,7 @@ use std::sync::{Arc, Weak};
 use simdnbt::ToNbtTag as _;
 use simdnbt::borrow::{BaseNbtCompound as BorrowedNbtCompound, NbtCompound as NbtCompoundView};
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
+
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::{BlockStateProperties, BoolProperty};
 use steel_registry::item_stack::ItemStack;
@@ -243,6 +244,7 @@ mod tests {
     use std::io::Cursor;
 
     use simdnbt::borrow::read_compound;
+
     use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_items};
 
     use super::*;

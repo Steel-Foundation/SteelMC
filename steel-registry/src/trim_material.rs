@@ -5,10 +5,11 @@ use std::io::{Cursor, Result as IoResult, Write};
 use rustc_hash::FxHashMap;
 use simdnbt::owned::{NbtCompound, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
+use text_components::TextComponent;
+
 use steel_utils::Identifier;
 use steel_utils::hash::{ComponentHasher, HashComponent, HashEntry, sort_map_entries};
 use steel_utils::serial::{ReadFrom, WriteTo};
-use text_components::TextComponent;
 
 use crate::{REGISTRY, RegistryExt, RegistryHolderEntry, RegistryTags};
 
@@ -191,8 +192,9 @@ impl RegistryHolderEntry for TrimMaterial {
 
 #[cfg(test)]
 mod tests {
-    use steel_utils::Identifier;
     use text_components::format::Color;
+
+    use steel_utils::Identifier;
 
     use crate::init_vanilla_registry;
     use crate::{REGISTRY, vanilla_trim_materials};

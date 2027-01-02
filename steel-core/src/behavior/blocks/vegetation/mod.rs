@@ -62,7 +62,6 @@ mod nether_sprouts;
 mod nether_vines;
 mod nether_wart;
 mod pitcher_crop;
-mod pointed_dripstone_block;
 mod potato;
 mod pumpkin_block;
 mod rooted_dirt_block;
@@ -75,6 +74,7 @@ mod shelf_mushroom_block;
 mod short_dry_grass_block;
 mod small_dripleaf_block;
 mod snowy_block;
+mod speleothem;
 mod spore_blossom_block;
 mod spreading_grass_block;
 mod stem_block;
@@ -94,6 +94,20 @@ mod weeping_vines_block;
 mod weeping_vines_plant_block;
 mod wither_rose_block;
 
+use steel_registry::Tag;
+use steel_registry::blocks::properties::Direction;
+use steel_registry::blocks::{Block, BlockRef, block_state_ext::BlockStateExt};
+use steel_registry::fluid::FluidState;
+use steel_registry::vanilla_fluids;
+use steel_registry::{vanilla_blocks, vanilla_game_events};
+use steel_utils::{BlockPos, BlockStateId, types::UpdateFlags};
+
+use crate::behavior::block::BlockBehavior;
+use crate::behavior::block::push_entities_up;
+use crate::behavior::context::BlockPlaceContext;
+use crate::entity::Entity;
+use crate::world::game_event::GameEventContext;
+use crate::world::{LevelReader, World};
 pub use attached_stem_block::*;
 pub use azalea_block::*;
 pub use bamboo::*;
@@ -150,7 +164,6 @@ pub use nether_roots_block::*;
 pub use nether_sprouts::*;
 pub use nether_wart::*;
 pub use pitcher_crop::*;
-pub use pointed_dripstone_block::*;
 pub use potato::*;
 pub use pumpkin_block::*;
 pub use rooted_dirt_block::*;
@@ -162,6 +175,7 @@ pub use shelf_mushroom_block::*;
 pub use short_dry_grass_block::*;
 pub use small_dripleaf_block::*;
 pub use snowy_block::*;
+pub use speleothem::*;
 pub use spore_blossom_block::*;
 pub use spreading_grass_block::*;
 pub use stem_block::*;
@@ -180,21 +194,6 @@ pub use vine_block::*;
 pub use weeping_vines_block::*;
 pub use weeping_vines_plant_block::*;
 pub use wither_rose_block::*;
-
-use steel_registry::Tag;
-use steel_registry::blocks::properties::Direction;
-use steel_registry::blocks::{Block, BlockRef, block_state_ext::BlockStateExt};
-use steel_registry::fluid::FluidState;
-use steel_registry::vanilla_fluids;
-use steel_registry::{vanilla_blocks, vanilla_game_events};
-use steel_utils::{BlockPos, BlockStateId, types::UpdateFlags};
-
-use crate::behavior::block::BlockBehavior;
-use crate::behavior::block::push_entities_up;
-use crate::behavior::context::BlockPlaceContext;
-use crate::entity::Entity;
-use crate::world::game_event::GameEventContext;
-use crate::world::{LevelReader, World};
 
 /// Turns farmland or a dirt path into dirt.
 pub(crate) fn turn_to_dirt(

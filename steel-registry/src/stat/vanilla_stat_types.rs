@@ -1,12 +1,13 @@
 //! This module defines all the stat types from Vanilla.
 
+use steel_utils::Identifier;
+
 use crate::REGISTRY;
 use crate::blocks::BlockRegistry;
 use crate::entity_type::EntityTypeRegistry;
 use crate::items::ItemRegistry;
 use crate::stat::custom::CustomStatRegistry;
 use crate::stat::registry::{StatType, StatTypeRegistry};
-use steel_utils::Identifier;
 
 pub static BLOCK_MINED: StatType<BlockRegistry> =
     StatType::new(Identifier::vanilla_static("mined"));
@@ -56,10 +57,11 @@ pub fn register_vanilla_stat_types(registry: &mut StatTypeRegistry) {
 
 #[cfg(test)]
 mod tests {
+    use serde::Deserialize;
+
     use crate::RegistryExt;
     use crate::stat::StatTypeRegistry;
     use crate::stat::vanilla_stat_types::register_vanilla_stat_types;
-    use serde::Deserialize;
 
     #[derive(Deserialize)]
     struct ExtractedStatTypeEntry {

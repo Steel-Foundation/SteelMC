@@ -10,17 +10,21 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use steel_core::{
-    GIT_HASH_SHORT, command::CommandRegistry, permission::PermissionGroupManager, server::Server,
-};
-use steel_login::{JavaTcpClient, ServerConnectionSession};
 use tokio::{net::TcpListener, runtime::Runtime, select};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
+
+use steel_core::{command::CommandRegistry, permission::PermissionManager, server::Server};
+use steel_login::{JavaTcpClient, ServerConnectionSession};
 
 /// Server configuration module.
 pub mod config;
 /// A module for logging utilities.
 pub mod logger;
+
+/// The full hash of the commit this build was made from.
+pub const GIT_HASH: &str = env!("GIT_HASH");
+/// The short hash of the commit this build was made from.
+pub const GIT_HASH_SHORT: &str = env!("GIT_HASH_SHORT");
 
 /// Static access to the server
 pub static SERVER: OnceLock<Arc<Server>> = OnceLock::new();
@@ -73,11 +77,13 @@ impl SteelServer {
         chunk_runtime: Arc<Runtime>,
         cancel_token: CancellationToken,
         steel_config: config::SteelConfig,
+        permissions: PermissionManager,
     ) -> Result<Self, SteelServerError> {
         Self::new_with_commands(
             chunk_runtime,
             cancel_token,
             steel_config,
+            permissions,
             CommandRegistry::new(),
         )
         .await
@@ -88,6 +94,7 @@ impl SteelServer {
         chunk_runtime: Arc<Runtime>,
         cancel_token: CancellationToken,
         steel_config: config::SteelConfig,
+        permissions: PermissionManager,
         command_registry: CommandRegistry,
     ) -> Result<Self, SteelServerError> {
         log::info!("Starting Steel Server ({GIT_HASH_SHORT})");
@@ -98,25 +105,23 @@ impl SteelServer {
             );
         }
 
-        let permission_group_store = steel_config.permission_group_store();
         let server_port = steel_config.server.server_port;
         let worlds_config = steel_config.worlds;
-        let permission_groups =
-            PermissionGroupManager::new(steel_config.groups, permission_group_store).map_err(
-                |error| {
-                    SteelServerError::Core(format!("failed to validate groups config: {error}"))
-                },
-            )?;
         let player_idle_timeout = steel_config.server.player_idle_timeout;
-        let runtime_config = steel_config.server.into_runtime_config();
+        let runtime_config = steel_config
+            .server
+            .into_runtime_config()
+            .map_err(|error| SteelServerError::Core(format!("invalid config: {error}")))?;
+        runtime_config.proxy.log_startup();
 
         let server = Server::new_with_commands(
             chunk_runtime,
             cancel_token.clone(),
             runtime_config,
             worlds_config,
-            permission_groups,
+            permissions,
             command_registry,
+            GIT_HASH_SHORT,
         )
         .await
         .map_err(SteelServerError::Core)?;
@@ -136,8 +141,8 @@ impl SteelServer {
             tcp_listener,
             cancel_token,
             client_id: 0,
+            connection_session: Arc::new(ServerConnectionSession::new(&server.config.proxy)),
             server: Arc::new(server),
-            connection_session: Arc::new(ServerConnectionSession::default()),
         })
     }
 

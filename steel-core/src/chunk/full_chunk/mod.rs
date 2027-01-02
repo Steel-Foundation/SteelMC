@@ -7,6 +7,7 @@ use std::{
 };
 
 use rustc_hash::FxHashSet;
+
 use steel_protocol::packets::game::{
     BlockEntityInfo, ChunkPacketData, HeightmapType as ProtocolHeightmapType, Heightmaps,
     LightUpdatePacketData,
@@ -17,11 +18,11 @@ use steel_registry::{
     fluid::FluidRef,
     vanilla_blocks,
 };
+use steel_utils::locks::SyncMutex;
 use steel_utils::{
     BlockPos, BlockStateId, ChunkPos, Direction, PackedChunkLocalXZ, SectionPos, types::UpdateFlags,
 };
-
-use steel_utils::locks::SyncMutex;
+use steel_worldgen::structure::{StructureReferenceMap, StructureStartMap};
 
 use crate::behavior::{BLOCK_BEHAVIORS, BlockEntityCreation, FLUID_BEHAVIORS};
 use crate::block_entity::{
@@ -48,7 +49,6 @@ use crate::world::tick_scheduler::{
     TickSchedulerError,
 };
 use crate::world::{World, game_event::GameEventListenerCount};
-use steel_worldgen::structure::{StructureReferenceMap, StructureStartMap};
 
 /// Borrowed capability for Full-only live world access.
 ///
@@ -67,13 +67,24 @@ pub(crate) struct FullChunkRuntime {
     game_event_listeners: FullChunkGameEventListeners,
     /// Main-boundary activation state and callbacks staged by background loading.
     block_entity_activation: SyncMutex<BlockEntityActivation>,
+    /// Worldgen entities drained during Full promotion, registered once activated on the tick thread.
+    pending_promotion_entities: SyncMutex<Vec<SharedEntity>>,
 }
 
 impl FullChunkRuntime {
+    #[cfg(test)]
     fn new(listener_count: Arc<GameEventListenerCount>) -> Self {
+        Self::with_pending_entities(listener_count, Vec::new())
+    }
+
+    fn with_pending_entities(
+        listener_count: Arc<GameEventListenerCount>,
+        pending_promotion_entities: Vec<SharedEntity>,
+    ) -> Self {
         Self {
             game_event_listeners: FullChunkGameEventListeners::new(listener_count),
             block_entity_activation: SyncMutex::new(BlockEntityActivation::default()),
+            pending_promotion_entities: SyncMutex::new(pending_promotion_entities),
         }
     }
 }
@@ -99,8 +110,6 @@ pub(crate) struct BlockEntityActivationBatch {
 pub struct FullChunkPromotion<'a> {
     /// Full capability initialized by this promotion.
     pub chunk: FullChunkRef<'a>,
-    /// Entities that should be registered after the full chunk is published.
-    pub pending_entities: Vec<SharedEntity>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -179,6 +188,17 @@ impl FullChunkRef<'_> {
         &self.runtime().game_event_listeners
     }
 
+    /// Returns whether this promoted chunk still has worldgen entities waiting to be registered.
+    #[must_use]
+    pub(crate) fn has_pending_promotion_entities(&self) -> bool {
+        !self.runtime().pending_promotion_entities.lock().is_empty()
+    }
+
+    /// Drains worldgen entities staged during Full promotion for tick-thread registration.
+    pub(crate) fn take_pending_promotion_entities(&self) -> Vec<SharedEntity> {
+        mem::take(&mut *self.runtime().pending_promotion_entities.lock())
+    }
+
     /// Returns the data retained across generation and Full runtime access.
     #[must_use]
     pub(crate) const fn common(&self) -> &Chunk {
@@ -251,8 +271,13 @@ impl FullChunkRef<'_> {
 }
 
 impl Chunk {
-    fn initialize_full_runtime_state(&self, listener_count: Arc<GameEventListenerCount>) {
-        let runtime = FullChunkRuntime::new(listener_count);
+    fn initialize_full_runtime_state(
+        &self,
+        listener_count: Arc<GameEventListenerCount>,
+        pending_promotion_entities: Vec<SharedEntity>,
+    ) {
+        let runtime =
+            FullChunkRuntime::with_pending_entities(listener_count, pending_promotion_entities);
         assert!(
             self.initialize_full_runtime(runtime).is_ok(),
             "Full chunk runtime was initialized more than once"
@@ -270,9 +295,6 @@ impl Chunk {
     #[must_use]
     pub(crate) fn promote_to_full(&self) -> FullChunkPromotion<'_> {
         let proto_chunk = self;
-        // Generation-only caches are never retained by a Full chunk. Carvers normally
-        // consume them earlier; promotion is the defensive lifecycle boundary.
-        proto_chunk.clear_transient_generation_state();
         let min_y = proto_chunk.min_y();
         let height = proto_chunk.height();
         let level = proto_chunk.level_weak();
@@ -318,13 +340,10 @@ impl Chunk {
                 world.game_event_listener_count()
             });
 
-        proto_chunk.initialize_full_runtime_state(game_event_listener_count);
+        proto_chunk.initialize_full_runtime_state(game_event_listener_count, pending_entities);
         let full = FullChunkRef::from_full_context(proto_chunk);
         full.adopt_proto_block_entities();
-        FullChunkPromotion {
-            chunk: full,
-            pending_entities,
-        }
+        FullChunkPromotion { chunk: full }
     }
 
     /// Creates an owning Full chunk loaded from disk (not dirty).
@@ -392,6 +411,7 @@ impl Chunk {
             inhabited_time,
             Weak::clone(&level),
             light,
+            None,
         );
 
         FullChunkRef::populate_poi(&level, &chunk.sections, pos, min_y);
@@ -401,7 +421,7 @@ impl Chunk {
                 world.game_event_listener_count()
             });
 
-        chunk.initialize_full_runtime_state(game_event_listener_count);
+        chunk.initialize_full_runtime_state(game_event_listener_count, Vec::new());
         chunk
     }
 }
@@ -995,18 +1015,12 @@ impl FullChunkRef<'_> {
         state
     }
 
-    /// Scans chunk sections for POI block states and populates world POI storage.
     fn populate_poi(level: &Weak<World>, sections: &Sections, pos: ChunkPos, min_y: i32) {
         let Some(world) = level.upgrade() else {
             return;
         };
 
-        // Palette pre-check WITHOUT the global POI lock: collect only the
-        // sections that actually contain POI blocks. The vast majority of
-        // worldgen chunks have none, so they never touch the (heavily
-        // contended) `poi_storage` mutex and never do a per-block scan.
-        // `Vec::new()` doesn't allocate until the first push, so the common
-        // empty case is allocation-free.
+        // Find POI-bearing sections before locking storage; most chunks have none.
         let mut poi_sections: Vec<(usize, SectionPos)> = Vec::new();
         for (i, section) in sections.sections.iter().enumerate() {
             if section.read().contains_poi() {
@@ -1014,11 +1028,12 @@ impl FullChunkRef<'_> {
                 poi_sections.push((i, SectionPos::new(pos.0.x, section_y, pos.0.y)));
             }
         }
-        if poi_sections.is_empty() {
-            return;
-        }
 
         let mut poi_storage = world.poi_storage.lock();
+        if poi_storage.is_column_loaded(pos) {
+            return;
+        }
+        poi_storage.start_column(pos);
         for (i, section_pos) in poi_sections {
             let guard = sections.sections[i].read();
             poi_storage.scan_and_populate(&guard, section_pos);

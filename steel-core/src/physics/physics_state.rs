@@ -1,6 +1,7 @@
 //! Entity physics state representation.
 
 use glam::DVec3;
+
 #[cfg(test)]
 use steel_registry::entity_type::EntityDimensions;
 use steel_utils::WorldAabb;

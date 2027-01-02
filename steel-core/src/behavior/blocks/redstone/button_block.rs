@@ -22,6 +22,8 @@ use crate::behavior::block::BlockBehavior;
 use crate::behavior::blocks::face_attached_horizontal_directional_block::FaceAttachedHorizontalDirectionalBlock;
 use crate::behavior::blocks::redstone::{MAX_REDSTONE_SIGNAL, MIN_REDSTONE_SIGNAL};
 use crate::behavior::context::{BlockHitResult, BlockPlaceContext, InteractionResult};
+use crate::entity::EntityCast as _;
+use crate::entity::layer::AbstractArrowLayer;
 use crate::entity::{Entity, InsideBlockEffectCollector, SharedEntity};
 use crate::player::Player;
 use crate::world::explosion::Explosion;
@@ -116,7 +118,7 @@ impl ButtonBlock {
         }
         let bounds = state.get_outline_shape_at(pos).bounds()?.at_block(pos);
         world
-            .get_entities_in_aabb_matching(&bounds, Entity::is_abstract_arrow)
+            .get_entities_in_aabb_matching(&bounds, |entity| entity.is_type::<AbstractArrowLayer>())
             .into_iter()
             .next()
     }
@@ -298,6 +300,7 @@ mod tests {
     use std::sync::Arc;
 
     use glam::DVec3;
+
     use steel_registry::init_vanilla_registry;
     use steel_registry::{vanilla_blocks, vanilla_entities};
     use steel_utils::ChunkPos;

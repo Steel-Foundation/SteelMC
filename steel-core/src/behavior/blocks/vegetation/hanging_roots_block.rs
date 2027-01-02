@@ -4,11 +4,10 @@ use steel_registry::blocks::properties::{BlockStateProperties, BoolProperty};
 use steel_registry::vanilla_blocks;
 use steel_utils::{BlockPos, BlockStateId, Direction};
 
+use super::BlockRef;
 use crate::behavior::block::{BlockBehavior, schedule_water_tick_if_waterlogged};
 use crate::behavior::context::BlockPlaceContext;
 use crate::world::{LevelReader, ScheduledTickAccess};
-
-use super::BlockRef;
 
 /// Vanilla `HangingRootsBlock` survival
 #[block_behavior]

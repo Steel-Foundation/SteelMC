@@ -1,5 +1,6 @@
 use glam::DVec3;
-use smallvec::{SmallVec, smallvec};
+use smallvec::SmallVec;
+
 use steel_utils::{BlockLocalAabb, axis::Axis};
 
 /// Vanilla shape boolean operation.
@@ -1007,9 +1008,11 @@ struct FaceRect {
 }
 
 const FACE_EPSILON: f64 = 1.0e-6;
+const INLINE_FACE_RECTS: usize = 8;
+const INLINE_FACE_EDGES_PER_AXIS: usize = 2 * (INLINE_FACE_RECTS + 1);
 
-type FaceRectList = SmallVec<[FaceRect; 8]>;
-type EdgeList = SmallVec<[f64; 18]>;
+type FaceRectList = SmallVec<FaceRect, INLINE_FACE_RECTS>;
+type EdgeList = SmallVec<f64, INLINE_FACE_EDGES_PER_AXIS>;
 
 #[must_use]
 pub fn face_rectangles_cover(
@@ -1116,8 +1119,9 @@ fn face_rects_cover_target(
         return false;
     }
 
-    let mut a_edges: EdgeList = smallvec![target_min_a, target_max_a];
-    let mut b_edges: EdgeList = smallvec![target_min_b, target_max_b];
+    let mut a_edges: EdgeList = SmallVec::from([target_min_a, target_max_a]);
+    let mut b_edges: EdgeList = SmallVec::from([target_min_b, target_max_b]);
+
     for rect in &rects {
         a_edges.push(rect.min_a);
         a_edges.push(rect.max_a);

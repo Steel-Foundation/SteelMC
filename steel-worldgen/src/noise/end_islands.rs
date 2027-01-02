@@ -7,10 +7,11 @@
 //!
 //! Result range: `[-0.84375, 0.5625]`.
 
-use crate::random::Random;
-use crate::random::legacy_random::LegacyRandom;
+use steel_math::{length_2d, length_squared_2d};
 
 use super::SimplexNoise;
+use crate::random::Random;
+use crate::random::legacy_random::LegacyRandom;
 
 /// Threshold for simplex noise below which an island is spawned.
 ///
@@ -82,7 +83,7 @@ impl EndIslands {
                 for zo in -12..=12 {
                     let total_chunk_x = i64::from(chunk_x) + i64::from(xo);
                     let total_chunk_z = i64::from(chunk_z) + i64::from(zo);
-                    if total_chunk_x * total_chunk_x + total_chunk_z * total_chunk_z > 4096
+                    if length_squared_2d(total_chunk_x, total_chunk_z) > 4096
                         && self
                             .island_noise
                             .get_value_2d(total_chunk_x as f64, total_chunk_z as f64)
@@ -96,8 +97,8 @@ impl EndIslands {
                             let (_, _, sub_section_x, sub_section_z) = positions[index];
                             let xd = sub_section_x as f32 - (xo * 2) as f32;
                             let zd = sub_section_z as f32 - (zo * 2) as f32;
-                            let new_doffs = (100.0_f32 - (xd * xd + zd * zd).sqrt() * island_size)
-                                .clamp(-100.0, 80.0);
+                            let new_doffs =
+                                (100.0_f32 - length_2d(xd, zd) * island_size).clamp(-100.0, 80.0);
                             if new_doffs > heights[index] {
                                 heights[index] = new_doffs;
                             }
@@ -125,7 +126,7 @@ impl EndIslands {
                 let total_chunk_x = i64::from(chunk_x) + i64::from(xo);
                 let total_chunk_z = i64::from(chunk_z) + i64::from(zo);
 
-                if total_chunk_x * total_chunk_x + total_chunk_z * total_chunk_z > 4096
+                if length_squared_2d(total_chunk_x, total_chunk_z) > 4096
                     && island_noise.get_value_2d(total_chunk_x as f64, total_chunk_z as f64)
                         < ISLAND_THRESHOLD
                 {
@@ -136,7 +137,7 @@ impl EndIslands {
                     let xd = sub_section_x as f32 - (xo * 2) as f32;
                     let zd = sub_section_z as f32 - (zo * 2) as f32;
                     let new_doffs =
-                        (100.0_f32 - (xd * xd + zd * zd).sqrt() * island_size).clamp(-100.0, 80.0);
+                        (100.0_f32 - length_2d(xd, zd) * island_size).clamp(-100.0, 80.0);
                     if new_doffs > doffs {
                         doffs = new_doffs;
                     }

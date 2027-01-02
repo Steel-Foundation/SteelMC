@@ -8,16 +8,17 @@ use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{BlockStateProperties, Direction, IntProperty};
 use steel_registry::fluid::FluidRef;
 use steel_registry::item_stack::ItemStack;
+use steel_registry::level_events;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_blocks;
 use steel_registry::vanilla_fluid_tags::FluidTag;
+use steel_registry::vanilla_fluids;
+use steel_registry::vanilla_items;
 use steel_utils::BlockPos;
 use steel_utils::BlockStateId;
 use steel_utils::types::UpdateFlags;
 
-use steel_registry::level_events;
-use steel_registry::vanilla_items;
-
+use super::BubbleColumnBlock;
 use crate::behavior::FLUID_BEHAVIORS;
 use crate::behavior::block::{BlockBehavior, PickupResult};
 use crate::behavior::context::BlockPlaceContext;
@@ -25,8 +26,6 @@ use crate::entity::ai::path::PathComputationType;
 use crate::fluid::{FluidStateExt, is_lava_fluid};
 use crate::player::Player;
 use crate::world::{ConditionalBlockSetResult, ScheduledTickAccess, World};
-
-use super::BubbleColumnBlock;
 
 /// Behavior for liquid blocks (water and lava).
 ///
@@ -50,12 +49,26 @@ impl LiquidBlock {
         Self { block, fluid }
     }
 
-    /// Checks if this liquid should spread and handles lava-water interactions.
+    /// applies neighboringblock reactions before deciding whether to schedule flow
     ///
     /// Returns `true` if the liquid should spread (schedule tick),
-    /// Returns `false` if the liquid was converted to a block (obsidian/cobblestone/basalt).
+    /// Returns `false` if the liquid was replaced by a solid block
     fn should_spread_liquid(&self, world: &Arc<World>, pos: BlockPos) -> bool {
-        // Only lava has special interactions with water and blue ice
+        if self.fluid == &vanilla_fluids::WATER {
+            for direction in Direction::HORIZONTAL {
+                let neighbor = world.get_block_state(pos.relative(direction.opposite()));
+                if neighbor.get_block() == &vanilla_blocks::BLUE_ICE {
+                    world.set_block(
+                        pos,
+                        vanilla_blocks::BRITTLE_ICE.default_state(),
+                        UpdateFlags::UPDATE_ALL,
+                    );
+
+                    return false;
+                }
+            }
+        }
+
         if !is_lava_fluid(self.fluid) {
             return true;
         }
@@ -258,13 +271,39 @@ impl BlockBehavior for LiquidBlock {
 
 #[cfg(test)]
 mod tests {
-    use crate::behavior::init_behaviors;
-    use steel_registry::{init_vanilla_registry, sound_events, vanilla_fluids};
-
-    use crate::test_support::{TestLevel, fresh_test_world, insert_ready_full_chunk};
-    use steel_utils::ChunkPos;
+    use steel_registry::{init_vanilla_registry, sound_events};
 
     use super::*;
+    use crate::behavior::init_behaviors;
+    use crate::test_support::{TestLevel, fresh_loaded_test_world};
+
+    #[test]
+    fn water_freezes_by_horizontal_blue_ice_on_placement_and_neighbor_change() {
+        init_vanilla_registry();
+        init_behaviors();
+        let fixture = fresh_loaded_test_world("water_freezes_by_blue_ice");
+        let world = &fixture.world;
+        let source = vanilla_blocks::WATER.default_state();
+        let flowing = source.set_value(LEVEL, 1);
+        let blue_ice = vanilla_blocks::BLUE_ICE.default_state();
+        let brittle_ice = vanilla_blocks::BRITTLE_ICE.default_state();
+
+        let source_pos = BlockPos::new(2, 64, 2);
+        assert!(world.set_block(source_pos.east(), blue_ice, UpdateFlags::UPDATE_ALL));
+        assert!(world.set_block(source_pos, source, UpdateFlags::UPDATE_ALL));
+        assert_eq!(world.get_block_state(source_pos), brittle_ice);
+
+        let flowing_pos = BlockPos::new(5, 64, 5);
+        assert!(world.set_block(flowing_pos, flowing, UpdateFlags::UPDATE_ALL));
+        assert!(world.set_block(flowing_pos.west(), blue_ice, UpdateFlags::UPDATE_ALL));
+        assert_eq!(world.get_block_state(flowing_pos), brittle_ice);
+
+        let vertical_pos = BlockPos::new(8, 64, 8);
+        assert!(world.set_block(vertical_pos.below(), blue_ice, UpdateFlags::UPDATE_ALL));
+        assert!(world.set_block(vertical_pos.above(), blue_ice, UpdateFlags::UPDATE_ALL));
+        assert!(world.set_block(vertical_pos, source, UpdateFlags::UPDATE_ALL));
+        assert_eq!(world.get_block_state(vertical_pos), source);
+    }
 
     #[test]
     fn update_shape_schedules_actual_flowing_fluid_variant() {
@@ -293,7 +332,7 @@ mod tests {
                 .iter()
                 .map(|tick| (tick.fluid, tick.delay))
                 .collect::<Vec<_>>(),
-            vec![(&vanilla_fluids::FLOWING_WATER, 5)]
+            vec![(&vanilla_fluids::WATER, 5)]
         );
     }
 
@@ -367,9 +406,8 @@ mod tests {
     fn pickup_returns_the_fluid_bucket_and_sound_from_sources_only() {
         init_vanilla_registry();
         init_behaviors();
-        let fixture = fresh_test_world("liquid_pickup");
+        let fixture = fresh_loaded_test_world("liquid_pickup");
         let world = &fixture.world;
-        insert_ready_full_chunk(world, ChunkPos::new(0, 0));
         let pos = BlockPos::new(1, 64, 1);
         let cases = [
             (

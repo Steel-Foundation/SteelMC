@@ -78,8 +78,9 @@ pub fn normalize(vector: DVec3) -> DVec3 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::f32::consts::FRAC_PI_2;
+
+    use super::*;
 
     /// The sine table steps by 2π / 65536, bounding the error on a unit vector.
     const TABLE_EPSILON: f64 = 1e-4;

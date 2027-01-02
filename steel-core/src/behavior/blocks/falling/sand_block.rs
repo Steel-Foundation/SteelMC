@@ -5,10 +5,9 @@ use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::properties::Direction;
 use steel_utils::{BlockPos, BlockStateId};
 
+use super::FallingBlock;
 use crate::behavior::{BlockBehavior, BlockPlaceContext, Fallable};
 use crate::world::{ScheduledTickAccess, World};
-
-use super::FallingBlock;
 
 /// Vanilla `SandBlock` behavior.
 ///

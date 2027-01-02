@@ -1,5 +1,7 @@
 use std::borrow::Cow;
 
+use text_components::TextComponent;
+
 use steel_macros::item_behavior;
 use steel_registry::{
     blocks::{BlockRef, properties::Direction},
@@ -7,14 +9,12 @@ use steel_registry::{
     item_stack::ItemStack,
     resolvable_profile::ResolvableProfileContents,
 };
-use text_components::TextComponent;
-
-use crate::behavior::{InteractionResult, ItemBehavior, UseOnContext};
 
 use super::{
     StandingAndWallBlockItem,
     dynamic_name::{default_name, description_id, translated},
 };
+use crate::behavior::{InteractionResult, ItemBehavior, UseOnContext};
 
 /// Player-head placement behavior with the profile-specific name.
 #[item_behavior]

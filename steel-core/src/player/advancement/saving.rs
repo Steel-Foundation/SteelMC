@@ -1,9 +1,12 @@
-use crate::player::advancement::progress::{AdvancementProgress, CriterionProgress};
+use std::borrow::Cow;
+
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::borrow::Cow;
+
 use steel_utils::Identifier;
 use steel_utils::serial::vec_as_map;
+
+use crate::player::advancement::progress::{AdvancementProgress, CriterionProgress};
 
 /// JSON representation of a player's persisted advancement progress.
 #[derive(Deserialize)]

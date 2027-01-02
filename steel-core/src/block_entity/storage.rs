@@ -4,11 +4,14 @@ use std::{fmt, ptr, sync::Arc};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
+
 use steel_utils::{BlockPos, BlockStateId, locks::SyncRwLock};
 
 #[cfg(test)]
 use super::BlockEntityLifecycleExt as _;
 use super::{BlockEntity, SharedBlockEntity};
+
+const INLINE_LIFECYCLE_DISPATCHERS: usize = 2;
 
 /// Storage for block entities in a chunk.
 ///
@@ -58,7 +61,7 @@ pub(crate) struct ClearedBlockEntities {
     pub(crate) positions: Vec<BlockPos>,
 }
 
-pub(crate) type LifecycleDispatchers = SmallVec<[SharedBlockEntity; 2]>;
+pub(crate) type LifecycleDispatchers = SmallVec<SharedBlockEntity, INLINE_LIFECYCLE_DISPATCHERS>;
 
 impl BlockEntityStorage {
     /// Creates a new empty block entity storage.
@@ -568,6 +571,7 @@ mod tests {
     };
 
     use simdnbt::{borrow::BaseNbtCompound as BorrowedNbtCompound, owned::NbtCompound};
+
     use steel_registry::{init_vanilla_registry, vanilla_block_entity_types, vanilla_blocks};
     use steel_utils::{DowncastType, DowncastTypeKey, locks::SyncMutex};
 

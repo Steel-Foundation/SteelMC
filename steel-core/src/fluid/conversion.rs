@@ -4,6 +4,11 @@
 
 use std::sync::Arc;
 
+use steel_registry::blocks::block_state_ext::BlockStateExt;
+use steel_registry::blocks::properties::Direction;
+use steel_registry::fluid::{FluidRef, FluidState};
+use steel_utils::{BlockPos, BlockStateId};
+
 use crate::behavior::FLUID_BEHAVIORS;
 use crate::fluid::collision::{
     can_hold_fluid, can_hold_specific_fluid, can_pass_horizontally_internal,
@@ -11,10 +16,6 @@ use crate::fluid::collision::{
 use crate::fluid::spread_context::SpreadContext;
 use crate::fluid::{FluidBehavior, can_pass_through_wall};
 use crate::world::World;
-use steel_registry::blocks::block_state_ext::BlockStateExt;
-use steel_registry::blocks::properties::{BlockStateProperties, Direction};
-use steel_registry::fluid::{FluidRef, FluidState};
-use steel_utils::{BlockPos, BlockStateId};
 
 /// Calculates the new fluid state at a position based on neighbors.
 #[must_use]
@@ -82,7 +83,7 @@ fn get_new_liquid_with_behavior(
         if below_state.is_solid()
             || (below_fluid.is_source() && behavior.is_same(below_fluid.fluid_id))
         {
-            return FluidState::source(fluid_id.source_variant());
+            return FluidState::source(fluid_id);
         }
     }
 
@@ -93,11 +94,11 @@ fn get_new_liquid_with_behavior(
     if behavior.is_same(above_fluid.fluid_id)
         && can_pass_through_wall(world, pos, state, above_pos, above_state, Direction::Up)
     {
-        return FluidState::flowing(fluid_id.flowing_variant(), 8, true);
+        return FluidState::flowing(fluid_id, FluidState::AMOUNT_FULL);
     }
 
     if max_incoming_amount > 0 {
-        FluidState::flowing(fluid_id.flowing_variant(), max_incoming_amount, false)
+        FluidState::flowing(fluid_id, max_incoming_amount)
     } else {
         FluidState::EMPTY
     }
@@ -139,9 +140,6 @@ fn can_flow_down_into(
     below_fluid: FluidState,
     fluid_id: FluidRef,
 ) -> bool {
-    // Vanilla: bottomState.getFluidState().getType().isSame(this)
-    //     ? true
-    //     : canHoldFluid(..., this.getFlowing())
     if FLUID_BEHAVIORS
         .get_behavior(fluid_id)
         .is_same(below_fluid.fluid_id)
@@ -149,7 +147,10 @@ fn can_flow_down_into(
         return true;
     }
 
-    can_hold_fluid(below_state, fluid_id.flowing_variant())
+    can_hold_fluid(
+        below_state,
+        FluidState::flowing(fluid_id, FluidState::AMOUNT_FULL),
+    )
 }
 
 /// Computes slope distance using DFS search.
@@ -196,8 +197,8 @@ fn get_slope_distance(
         }
 
         // canHoldSpecificFluid check (part of vanilla's canPassThrough).
-        // getSlopeDistance passes getFlowing() to canPassThrough.
-        if !can_hold_specific_fluid(neighbor_state, ctx.fluid_id.flowing_variant()) {
+        let falling_fluid = FluidState::flowing(ctx.fluid_id, FluidState::AMOUNT_FULL);
+        if !can_hold_specific_fluid(neighbor_state, falling_fluid) {
             continue;
         }
 
@@ -280,18 +281,7 @@ pub fn get_spread(
         );
 
         // Vanilla: canHoldSpecificFluid check after getNewLiquid.
-        if !can_hold_specific_fluid(neighbor_state, new_fluid.fluid_id) {
-            continue;
-        }
-
-        // Vanilla parity: canHoldSpecificFluid passes newFluid.getType() to canPlaceLiquid.
-        // Waterloggable blocks only accept source water (fluid == Fluids.WATER), so flowing
-        // water is rejected. Only allow waterloggable targets when the computed fluid is source.
-        if neighbor_state
-            .try_get_value(&BlockStateProperties::WATERLOGGED)
-            .is_some()
-            && !new_fluid.is_source()
-        {
+        if !can_hold_specific_fluid(neighbor_state, new_fluid) {
             continue;
         }
 
@@ -348,7 +338,7 @@ pub fn get_spread(
                 *existing_fluid,
                 world,
                 neighbor,
-                new_fluid.fluid_id,
+                *new_fluid,
                 *direction,
             )
         })
@@ -358,14 +348,13 @@ pub fn get_spread(
 
 #[cfg(test)]
 mod tests {
-    use crate::behavior::init_behaviors;
-    use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
     use steel_registry::blocks::properties::BlockStateProperties;
     use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_fluids};
-    use steel_utils::ChunkPos;
     use steel_utils::types::UpdateFlags;
 
     use super::*;
+    use crate::behavior::init_behaviors;
+    use crate::test_support::fresh_loaded_test_world;
 
     #[test]
     fn hole_check_rejects_dry_waterloggable_for_flowing_water_fallback() {
@@ -384,7 +373,7 @@ mod tests {
     }
 
     #[test]
-    fn hole_check_treats_source_and_flowing_variants_as_same_fluid_below() {
+    fn hole_check_treats_source_and_flowing_states_as_same_fluid_below() {
         init_vanilla_registry();
         init_behaviors();
 
@@ -404,9 +393,8 @@ mod tests {
         init_vanilla_registry();
         init_behaviors();
 
-        let world_fixture = fresh_test_world("fluid_spread_closest_slope");
+        let world_fixture = fresh_loaded_test_world("fluid_spread_closest_slope");
         let world = &world_fixture.world;
-        insert_ready_full_chunk(world, ChunkPos::new(0, 0));
         let origin = BlockPos::new(8, 64, 8);
         let source_water = vanilla_blocks::WATER.default_state();
         let thin_lava = vanilla_blocks::LAVA
@@ -439,7 +427,7 @@ mod tests {
             open,
             vec![(
                 Direction::North,
-                FluidState::flowing(&vanilla_fluids::FLOWING_WATER, 7, false),
+                FluidState::flowing(&vanilla_fluids::WATER, 7),
             )]
         );
     }

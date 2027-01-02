@@ -1,9 +1,9 @@
-use rustc_hash::FxHashMap;
 use std::{fs, path::Path};
 
 use heck::ToShoutySnakeCase;
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
+use rustc_hash::FxHashMap;
 use serde::Deserialize;
 
 use super::common;

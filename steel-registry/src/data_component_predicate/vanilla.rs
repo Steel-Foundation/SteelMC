@@ -8,6 +8,8 @@ use super::{
 
 /// Vanilla component-predicate types in protocol registry order.
 pub mod vanilla_data_component_predicate_types {
+    use steel_utils::Identifier;
+
     use super::{
         AttributeModifiersPredicate, BundlePredicate, ContainerPredicate, CustomDataPredicate,
         DamagePredicate, DataComponentPredicateType, DataComponentPredicateTypeRegistry,
@@ -15,7 +17,6 @@ pub mod vanilla_data_component_predicate_types {
         JukeboxPlayablePredicate, PotionsPredicate, StoredEnchantmentsPredicate, TrimPredicate,
         VillagerTypePredicate, WritableBookPredicate, WrittenBookPredicate,
     };
-    use steel_utils::Identifier;
 
     pub static DAMAGE: DataComponentPredicateType =
         DataComponentPredicateType::of::<DamagePredicate>(Identifier::vanilla_static("damage"));

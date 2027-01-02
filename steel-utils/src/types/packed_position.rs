@@ -7,9 +7,8 @@ use std::{
 use glam::{IVec2, IVec3};
 use wincode::{SchemaRead, SchemaWrite};
 
-use crate::serial::{ReadFrom, WriteTo};
-
 use super::position::{BlockPos, ChunkPos, SectionPos};
+use crate::serial::{ReadFrom, WriteTo};
 
 /// A chunk position in Steel's packed `i64` layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, SchemaWrite, SchemaRead)]

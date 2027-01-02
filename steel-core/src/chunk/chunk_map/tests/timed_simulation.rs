@@ -1,7 +1,9 @@
+use std::time::Duration;
+
+use tokio::{task::yield_now, time::timeout};
+
 use super::*;
 use crate::test_support::tick_test_world;
-use std::time::Duration;
-use tokio::{task::yield_now, time::timeout};
 
 #[test]
 fn timed_simulation_expiration_follows_its_final_scheduled_tick() {
@@ -31,12 +33,12 @@ fn timed_simulation_expiration_follows_its_final_scheduled_tick() {
 
     world.chunk_map.chunk_runtime.block_on(async {
         timeout(Duration::from_secs(5), async {
-            while !holder.is_ready_for_saving() {
+            while !world.chunk_map.can_timed_ticket_expire(chunk_pos) {
                 yield_now().await;
             }
         })
         .await
-        .expect("generation should release its save dependencies");
+        .expect("nearby generation should stop depending on the chunk");
     });
 
     assert_eq!(

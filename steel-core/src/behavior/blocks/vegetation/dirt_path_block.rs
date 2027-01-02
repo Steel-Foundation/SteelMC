@@ -7,12 +7,11 @@ use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_blocks;
 use steel_utils::{BlockPos, BlockStateId, Direction};
 
+use super::turn_to_dirt;
 use crate::behavior::block::{BlockBehavior, push_entities_up};
 use crate::behavior::context::BlockPlaceContext;
 use crate::entity::ai::path::PathComputationType;
 use crate::world::{LevelReader, ScheduledTickAccess, World};
-
-use super::turn_to_dirt;
 
 /// Behavior for dirt path blocks.
 #[block_behavior]

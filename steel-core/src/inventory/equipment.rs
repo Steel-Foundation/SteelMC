@@ -2,9 +2,9 @@
 
 use std::mem;
 
-use steel_registry::item_stack::ItemStack;
-
 pub use steel_registry::equipment::{EquipmentSlot, EquipmentSlotType};
+use steel_registry::item_stack::ItemStack;
+use steel_utils::types::InteractionHand;
 
 /// Equipment access shared by player inventories and owned entity storage.
 pub trait EntityEquipment: Send {
@@ -22,6 +22,33 @@ pub trait EntityEquipment: Send {
 
     /// Clears all equipment slots.
     fn clear(&mut self);
+
+    /// Whether `slot` is saved as equipment. A player's main hand is its
+    /// selected hotbar slot, which is saved with the inventory instead.
+    fn saves_slot(&self, slot: EquipmentSlot) -> bool;
+
+    /// Adopts the current stack in `hand` as the active use item.
+    fn adopt_use_item(&mut self, _hand: InteractionHand) {}
+
+    /// Returns whether `hand` still holds the adopted use item.
+    fn holds_use_item(&self, _hand: InteractionHand) -> bool {
+        true
+    }
+
+    /// Writes back in place changes to the used item.
+    fn write_use_item(&mut self, hand: InteractionHand, item: ItemStack) {
+        *self.get_mut(hand.into()) = item;
+    }
+
+    /// Writes the result of an item hook, updating the used item in place when
+    /// the hook returned the same stack.
+    fn write_use_result(&mut self, hand: InteractionHand, used: ItemStack, result: ItemStack) {
+        if result == used {
+            self.write_use_item(hand, used);
+        } else {
+            self.set(hand.into(), result);
+        }
+    }
 
     /// Clones the item in every equipment slot, indexed by [`EquipmentSlot::index`].
     fn snapshot(&self) -> [ItemStack; EquipmentSlot::ALL.len()] {
@@ -91,5 +118,9 @@ impl EntityEquipment for OwnedEntityEquipment {
         for slot in EquipmentSlot::ALL {
             self.slots[slot.index()] = ItemStack::empty();
         }
+    }
+
+    fn saves_slot(&self, _slot: EquipmentSlot) -> bool {
+        true
     }
 }

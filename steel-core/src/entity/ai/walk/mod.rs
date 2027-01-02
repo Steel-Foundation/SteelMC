@@ -5,12 +5,6 @@ pub mod node_evaluator;
 mod path_evaluator;
 mod settings;
 
-pub use collision::WalkNodeCollision;
-pub use node_evaluator::WalkNodeEvaluator;
-pub use path_evaluator::WalkPathEvaluator;
-use path_evaluator::does_block_have_partial_collision;
-pub use settings::MobPathSettings;
-
 use steel_math::fast_floor;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::BlockStateProperties;
@@ -27,6 +21,11 @@ use crate::entity::ai::path::{
 };
 use crate::fluid::FluidStateExt as _;
 use crate::world::LevelReader;
+pub use collision::WalkNodeCollision;
+pub use node_evaluator::WalkNodeEvaluator;
+pub use path_evaluator::WalkPathEvaluator;
+use path_evaluator::does_block_have_partial_collision;
+pub use settings::MobPathSettings;
 
 #[cfg(test)]
 mod tests;

@@ -115,8 +115,9 @@ pub fn wrap(x: f64) -> f64 {
 
 #[cfg(test)]
 mod wrap_tests {
-    use super::*;
     use std::simd::f64x4;
+
+    use super::*;
 
     const CASES: &[[f64; 4]] = &[
         [0.0, -0.0, 100.0, -100.0],

@@ -9,17 +9,19 @@ use simdnbt::{
     borrow::read_compound,
     owned::{NbtList, NbtTag},
 };
+
 use steel_registry::data_components::components::{CustomData, EntityData};
 use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_entities};
 use steel_utils::WorldAabb;
 use steel_utils::nbt::{compare_nbt_compounds, parse_snbt_compound};
 
-use crate::entity::init_entities;
-use crate::player::ResetReason;
-use crate::test_support::{TestPlayerBuilder, fresh_test_world};
-
 use super::base_spawner::choose_weighted;
 use super::*;
+use crate::entity::EntityCast as _;
+use crate::entity::init_entities;
+use crate::player::Player;
+use crate::player::ResetReason;
+use crate::test_support::{TestPlayerBuilder, fresh_test_world};
 
 #[derive(Debug)]
 struct FixedRng(u64);
@@ -173,7 +175,7 @@ fn unsupported_spawn_data_delays_and_reselects_without_inserting() {
     assert!(
         !world.has_entity_in_aabb_matching(
             &WorldAabb::new(-4.0, -4.0, -4.0, 5.0, 5.0, 5.0),
-            |entity| entity.as_player().is_none(),
+            |entity| !entity.is_type::<Player>(),
         )
     );
 }

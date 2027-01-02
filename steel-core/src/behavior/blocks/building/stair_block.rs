@@ -188,9 +188,8 @@ mod tests {
     use steel_registry::{init_vanilla_registry, vanilla_blocks};
     use steel_utils::BlockPos;
 
-    use crate::test_support::TestLevel;
-
     use super::*;
+    use crate::test_support::TestLevel;
 
     #[test]
     fn stair_update_shape_recomputes_shape_from_neighbors() {

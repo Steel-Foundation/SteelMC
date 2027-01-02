@@ -4,6 +4,8 @@ use steel_macros::block_behavior;
 use steel_registry::blocks::{BlockRef, properties::Direction, shapes::VoxelShape};
 use steel_utils::{BlockLocalAabb, BlockPos, BlockStateId};
 
+use crate::entity::EntityFireAndFreeze;
+use crate::loot::OperationResult;
 use crate::{
     behavior::{BlockBehavior, BlockPlaceContext},
     entity::ai::path::PathComputationType,
@@ -66,8 +68,8 @@ impl BlockBehavior for LavaCauldronBlock {
         _world: &World,
         _pos: BlockPos,
         _direction: Direction,
-    ) -> i32 {
-        3
+    ) -> OperationResult<i32> {
+        Ok(3)
     }
 
     fn is_pathfindable(
@@ -91,7 +93,7 @@ impl BlockBehavior for LavaCauldronBlock {
         effect_collector.apply(InsideBlockEffectType::LavaIgnite);
         effect_collector.run_after(
             InsideBlockEffectType::LavaIgnite,
-            Box::new(Entity::lava_hurt),
+            Box::new(EntityFireAndFreeze::lava_hurt),
         );
     }
 }
@@ -138,12 +140,14 @@ mod tests {
 
         assert!(behavior.has_analog_output_signal(state));
         assert_eq!(
-            behavior.get_analog_output_signal(
-                state,
-                world.world.as_ref(),
-                BlockPos::ZERO,
-                Direction::North,
-            ),
+            behavior
+                .get_analog_output_signal(
+                    state,
+                    world.world.as_ref(),
+                    BlockPos::ZERO,
+                    Direction::North,
+                )
+                .expect("analog output"),
             3,
         );
     }

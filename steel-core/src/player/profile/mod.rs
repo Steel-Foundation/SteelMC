@@ -3,13 +3,14 @@
 mod known_players;
 mod lookup;
 
+use uuid::{Builder, Uuid, Variant, Version};
+
+pub use steel_registry::GameProfile;
+
 pub(crate) use known_players::{GAME_PROFILE_CACHE_LIMIT, KnownPlayerNameLookup};
 pub use known_players::{KnownPlayer, KnownPlayers};
 pub use lookup::ProfileLookupError;
 pub(crate) use lookup::lookup_online_profile;
-
-pub use steel_registry::GameProfile;
-use uuid::{Builder, Uuid, Variant, Version};
 
 /// Returns whether a name is valid for online login and profile lookup.
 #[must_use]

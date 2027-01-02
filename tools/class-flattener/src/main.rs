@@ -13,13 +13,12 @@ mod source;
 #[cfg(test)]
 mod tests;
 
+use std::fmt::Write as _;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use clap::Parser;
-
-use std::fmt::Write as _;
 
 use crate::calls::Resolver;
 use crate::hierarchy::Hierarchy;

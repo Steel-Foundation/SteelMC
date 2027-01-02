@@ -4,8 +4,6 @@ use simdnbt::{
 };
 use uuid::Uuid;
 
-use crate::{UuidExt, java};
-
 use super::{
     error::{SnbtError, SnbtErrorKind},
     number::{
@@ -14,6 +12,12 @@ use super::{
         is_unsuffixed_decimal_integer_token, parse_number_token, scan_number_token,
     },
 };
+use crate::{UuidExt, java};
+
+/// Matches the depth limit of vanilla's binary NBT (`NbtAccounter`). Vanilla's SNBT
+/// parser has no explicit limit and instead survives a `StackOverflowError`, which
+/// is fatal in Rust.
+const MAX_DEPTH: usize = 512;
 
 /// Parses one complete SNBT tag.
 ///
@@ -82,6 +86,7 @@ pub fn parse_snbt_compound_argument(input: &str) -> Result<(NbtCompound, usize),
 struct Parser<'a> {
     input: &'a str,
     cursor: usize,
+    depth: usize,
     recorded_error: Option<SnbtError>,
 }
 
@@ -90,6 +95,7 @@ impl<'a> Parser<'a> {
         Self {
             input,
             cursor: 0,
+            depth: 0,
             recorded_error: None,
         }
     }
@@ -168,6 +174,20 @@ impl<'a> Parser<'a> {
         Err(self.error(SnbtErrorKind::ExpectedSymbol(expected)))
     }
 
+    fn nested<T>(
+        &mut self,
+        parse: impl FnOnce(&mut Self) -> Result<T, SnbtError>,
+    ) -> Result<T, SnbtError> {
+        if self.depth >= MAX_DEPTH {
+            return Err(self.error(SnbtErrorKind::TooDeep));
+        }
+
+        self.depth += 1;
+        let result = parse(self);
+        self.depth -= 1;
+        result
+    }
+
     fn parse_tag(&mut self) -> Result<NbtTag, SnbtError> {
         self.skip_whitespace();
         let Some(ch) = self.peek() else {
@@ -186,6 +206,10 @@ impl<'a> Parser<'a> {
 
     fn parse_compound(&mut self) -> Result<NbtCompound, SnbtError> {
         self.expect_char('{')?;
+        self.nested(Self::parse_compound_entries)
+    }
+
+    fn parse_compound_entries(&mut self) -> Result<NbtCompound, SnbtError> {
         let mut compound = NbtCompound::new();
         if self.consume_char('}') {
             return Ok(compound);
@@ -247,6 +271,10 @@ impl<'a> Parser<'a> {
         }
         self.cursor = prefix_cursor;
 
+        self.nested(Self::parse_list_elements)
+    }
+
+    fn parse_list_elements(&mut self) -> Result<NbtTag, SnbtError> {
         let mut tags = Vec::new();
         loop {
             tags.push(self.parse_tag()?);
@@ -352,7 +380,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_builtin(&mut self, name: &str) -> Result<NbtTag, SnbtError> {
-        let arguments = self.parse_builtin_arguments()?;
+        let arguments = self.nested(Self::parse_builtin_arguments)?;
         let error_cursor = self.cursor;
 
         if name == "bool" && arguments.len() == 1 {

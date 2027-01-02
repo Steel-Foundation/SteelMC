@@ -1,7 +1,8 @@
 use std::ops::Range;
 
-use steel_utils::translations::ARGUMENT_MESSAGE_TOO_LONG;
 use text_components::{Modifier, TextComponent, format::Color};
+
+use steel_utils::translations::ARGUMENT_MESSAGE_TOO_LONG;
 
 use super::{
     CommandArgumentSource, CommandSource,

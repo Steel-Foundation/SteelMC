@@ -6,9 +6,8 @@ use steel_registry::recipe::{
 };
 use steel_registry::{REGISTRY, item_stack::ItemStack};
 
-use crate::inventory::container::CraftingContainer;
-
 use super::container::Container;
+use crate::inventory::container::CraftingContainer;
 
 /// Typed reference to one registered crafting recipe.
 pub type CraftingRecipeRef = TypedRecipeRef<CraftingRecipe, CraftingInput>;
@@ -88,10 +87,9 @@ pub fn get_remaining_items(
 #[cfg(test)]
 mod tests {
     use steel_registry::data_components::vanilla_components::DYE;
+    use steel_registry::item_stack::ItemStack;
     use steel_registry::recipe::{CraftingInput, vanilla_recipe_types};
     use steel_registry::{DyeColor, REGISTRY, init_vanilla_registry, vanilla_items};
-
-    use steel_registry::item_stack::ItemStack;
 
     #[test]
     fn external_crafting_interpreter_assembles_a_generated_dye_recipe() {

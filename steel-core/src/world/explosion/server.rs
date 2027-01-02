@@ -3,20 +3,21 @@
 use std::sync::Arc;
 
 use glam::DVec3;
-use rustc_hash::FxHashMap;
+
 use steel_registry::vanilla_game_rules::MOB_GRIEFING;
 use steel_registry::{vanilla_entities, vanilla_game_events};
 use steel_utils::random::{Random as _, legacy_random::LegacyRandom};
-
-use crate::entity::damage::DamageSource;
-use crate::entity::{Entity, SharedEntity};
-use crate::world::World;
-use crate::world::game_event::GameEventContext;
 
 use super::{
     BlockInteraction, Explosion, ExplosionDamageCalculator, ImmutableExplosionBlockCalculator,
     SelectedDamageCalculator,
 };
+use crate::entity::EntityCast as _;
+use crate::entity::Living;
+use crate::entity::damage::DamageSource;
+use crate::entity::{Entity, SharedEntity};
+use crate::world::World;
+use crate::world::game_event::GameEventContext;
 
 mod block_effects;
 mod block_rays;
@@ -36,7 +37,6 @@ pub(super) struct ServerExplosion<'a> {
     damage_source: DamageSource,
     damage_calculator: SelectedDamageCalculator<'a>,
     immutable_block_calculator: Option<&'a dyn ImmutableExplosionBlockCalculator>,
-    pub(super) hit_players: FxHashMap<i32, DVec3>,
 }
 
 impl<'a> ServerExplosion<'a> {
@@ -56,7 +56,7 @@ impl<'a> ServerExplosion<'a> {
         block_interaction: BlockInteraction,
     ) -> Self {
         let indirect_source = source.as_ref().and_then(|source| {
-            if source.as_living_entity().is_some() {
+            if source.is_type::<Living<'_>>() {
                 Some(Arc::clone(source))
             } else {
                 source.explosion_indirect_source()
@@ -80,7 +80,6 @@ impl<'a> ServerExplosion<'a> {
             damage_source,
             damage_calculator,
             immutable_block_calculator,
-            hit_players: FxHashMap::default(),
         }
     }
 

@@ -18,7 +18,7 @@ use crate::behavior::{
 use crate::block_entity::BLOCK_ENTITIES;
 use crate::block_entity::entities::BrushableBlockEntity;
 use crate::entity::entities::FallingBlockEntity;
-use crate::entity::{Entity as _, EntityEventSource as _};
+use crate::entity::{AsEntity as _, Entity as _};
 use crate::world::game_event::GameEventContext;
 use crate::world::{ScheduledTickAccess, World};
 
@@ -135,18 +135,15 @@ impl Fallable for BrushableBlock {
         entity: &FallingBlockEntity,
     ) {
         let center = entity.bounding_box().center();
-        world.destroy_block_effect(
+        world.destroy_block_effect_by_entity(
+            entity.as_entity(),
             BlockPos::from(center),
-            u32::from(entity.block_state().0),
-            None,
+            entity.block_state(),
         );
         world.game_event_at(
             &vanilla_game_events::BLOCK_DESTROY,
             center,
-            &GameEventContext::new(
-                Some(entity.as_entity_event_source()),
-                Some(entity.block_state()),
-            ),
+            &GameEventContext::new(Some(entity.as_entity()), Some(entity.block_state())),
         );
     }
 }
@@ -163,6 +160,7 @@ mod tests {
     use crate::block_entity::init_block_entities;
     use crate::entity::SharedEntity;
     use crate::entity::entities::ItemEntity;
+    use crate::entity::prelude::*;
     use crate::test_support::{TestWorld, fresh_test_world, insert_ready_full_chunk};
 
     fn brushable_test_world(key: &'static str) -> TestWorld {

@@ -4,6 +4,7 @@ use std::io::{Cursor, Error, Result, Write};
 
 use simdnbt::owned::{NbtCompound, NbtTag, read_tag};
 use simdnbt::{FromNbtTag, ToNbtTag};
+
 use steel_utils::{
     hash::{ComponentHasher, HashComponent},
     nbt::{
@@ -157,6 +158,7 @@ mod tests {
     use std::io::Cursor;
 
     use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
+
     use steel_utils::{
         hash::HashComponent as _,
         serial::{ReadFrom as _, WriteTo as _},

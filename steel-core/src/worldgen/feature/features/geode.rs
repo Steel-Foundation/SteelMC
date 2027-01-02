@@ -3,10 +3,12 @@
     reason = "geode placement is kept linear to preserve vanilla parity"
 )]
 
-use super::super::prelude::*;
-use super::super::runner::FeatureDecorationRunner;
 use rustc_hash::FxHashMap;
+
 use steel_utils::locks::SyncMutex;
+
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 static GEODE_NOISE_BY_SEED: LazyLock<SyncMutex<FxHashMap<i64, NormalNoise>>> =
     LazyLock::new(|| SyncMutex::new(FxHashMap::default()));
@@ -234,19 +236,11 @@ impl FeatureDecorationRunner {
         points
             .iter()
             .map(|(point, point_offset)| {
-                1.0 / (Self::block_pos_distance_squared(pos, *point)
-                    + f64::from(offset(*point_offset)))
-                .sqrt()
+                1.0 / (pos.squared_distance(*point) as f64 + f64::from(offset(*point_offset)))
+                    .sqrt()
                     + noise_offset
             })
             .sum()
-    }
-
-    fn block_pos_distance_squared(left: BlockPos, right: BlockPos) -> f64 {
-        let dx = f64::from(left.x() - right.x());
-        let dy = f64::from(left.y() - right.y());
-        let dz = f64::from(left.z() - right.z());
-        dx * dx + dy * dy + dz * dz
     }
 
     fn safe_set_geode_block(

@@ -1,8 +1,9 @@
+use std::fs;
+
 use heck::ToUpperCamelCase;
 use proc_macro2::{Ident, Literal, Span, TokenStream};
 use quote::quote;
 use serde::Deserialize;
-use std::fs;
 
 #[derive(Deserialize)]
 struct EntityEventJson {

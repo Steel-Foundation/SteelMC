@@ -2,10 +2,11 @@
 
 use std::{slice, sync::Arc};
 
-use steel_utils::{Identifier, translations};
 use text_components::TextComponent;
 
-use super::super::{
+use steel_utils::{Identifier, translations};
+
+use crate::command::{
     brigadier::{ArgumentType, CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument,
@@ -13,12 +14,14 @@ use super::super::{
     },
     registration::CommandRegistration,
 };
+use crate::permission::GAMEMASTERS_COLLECTION;
 use crate::player::{Abilities, DEFAULT_FLYING_SPEED, Player};
 
 const MAX_FLY_SPEED_MULTIPLIER: f32 = 30.0;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::from_steel("fly"), |_| command())
+        .permission_collection(GAMEMASTERS_COLLECTION)
 }
 
 fn command() -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> {
@@ -183,8 +186,10 @@ fn speed_from_multiplier(multiplier: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::create_dispatcher;
+    use steel_registry::init_vanilla_registry;
+
     use super::{MAX_FLY_SPEED_MULTIPLIER, set_flight_allowed, speed_from_multiplier};
+    use crate::command::builtins::create_dispatcher;
     use crate::{
         command::{
             brigadier::{ArgumentType, CommandDispatcher, NodeId},
@@ -192,7 +197,6 @@ mod tests {
         },
         player::{Abilities, DEFAULT_FLYING_SPEED},
     };
-    use steel_registry::init_vanilla_registry;
 
     type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
 

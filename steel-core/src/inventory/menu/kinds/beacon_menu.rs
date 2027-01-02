@@ -4,7 +4,6 @@
 //! beacon's pyramid level and configured effects, matching vanilla's
 //! `DATA_LEVELS`, `DATA_PRIMARY`, and `DATA_SECONDARY`.
 
-use crate::player::player_inventory::Prediction;
 use std::slice;
 use std::sync::Arc;
 
@@ -19,6 +18,7 @@ use crate::block_entity::entities::{BeaconBlockEntity, BeaconState};
 use crate::inventory::container::Container;
 use crate::inventory::prelude::*;
 use crate::player::player_inventory::PlayerInventory;
+use crate::player::player_inventory::Prediction;
 use crate::world::World;
 
 /// Payment slot container; capped at 1 item like vanilla's `PaymentSlot`.
@@ -226,15 +226,12 @@ impl MenuKind for BeaconKind {
             return None;
         }
 
-        let clicked = behavior.slots()[slot_index].get_item(guard).clone();
-        if clicked.is_empty() {
+        let Some((clicked, mut remaining)) = behavior.quick_move_stacks(guard, slot_index) else {
             return Some(ItemStack::empty());
-        }
+        };
         if !behavior.slots()[slot_index].may_pickup(guard, player) {
             return Some(ItemStack::empty());
         }
-
-        let mut remaining = clicked.clone();
         let pay_start = self.payment.start();
         let payment_slot = &behavior.slots()[pay_start];
         let is_single_payment = !payment_slot.has_item(guard)
@@ -282,16 +279,7 @@ impl MenuKind for BeaconKind {
         if !moved {
             return Some(ItemStack::empty());
         }
-
-        behavior.update_quick_move_source(guard, slot_index, &remaining, &clicked);
-        if remaining.count == clicked.count {
-            return Some(ItemStack::empty());
-        }
-        let slot = &behavior.slots()[slot_index];
-        if let Some(leftover) = slot.on_take(guard, &remaining, player) {
-            player.add_item_or_drop_with_guard(guard, leftover, Prediction::Predicted);
-        }
-        Some(clicked)
+        Some(behavior.finish_quick_move(guard, slot_index, player, &clicked, &remaining))
     }
 }
 
@@ -305,8 +293,9 @@ mod tests {
     };
     use steel_utils::locks::SyncMutex;
     use steel_utils::types::UpdateFlags;
-    use steel_utils::{BlockPos, ChunkPos, Downcast as _};
+    use steel_utils::{BlockPos, Downcast as _};
 
+    use super::{BeaconKind, beacon};
     use crate::behavior::init_behaviors;
     use crate::block_entity::entities::{BeaconBlockEntity, BeaconState};
     use crate::block_entity::init_block_entities;
@@ -315,10 +304,8 @@ mod tests {
     use crate::inventory::lock::ContainerId;
     use crate::inventory::prelude::Menu;
     use crate::player::Player;
-    use crate::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk};
+    use crate::test_support::{TestPlayerBuilder, fresh_loaded_test_world};
     use crate::world::World;
-
-    use super::{BeaconKind, beacon};
 
     /// Places a beacon and opens its menu, returning the menu and the entity's shared state.
     fn open_test_beacon(
@@ -373,9 +360,8 @@ mod tests {
         init_vanilla_registry();
         init_behaviors();
         init_block_entities();
-        let world_fixture = fresh_test_world("beacon_menu_iron_payment");
+        let world_fixture = fresh_loaded_test_world("beacon_menu_iron_payment");
         let world = &world_fixture.world;
-        insert_ready_full_chunk(world, ChunkPos::new(0, 0));
         let player = TestPlayerBuilder::new(Arc::clone(world), "BeaconTester", 1).build();
 
         let (mut menu, state) = open_test_beacon(world, &player, BlockPos::new(8, 64, 8));
@@ -443,9 +429,8 @@ mod tests {
         init_vanilla_registry();
         init_behaviors();
         init_block_entities();
-        let world_fixture = fresh_test_world("beacon_menu_occupied_payment");
+        let world_fixture = fresh_loaded_test_world("beacon_menu_occupied_payment");
         let world = &world_fixture.world;
-        insert_ready_full_chunk(world, ChunkPos::new(0, 0));
         let player = TestPlayerBuilder::new(Arc::clone(world), "BeaconShift", 1).build();
 
         let (mut menu, _) = open_test_beacon(world, &player, BlockPos::new(8, 64, 8));
@@ -506,9 +491,8 @@ mod tests {
         init_vanilla_registry();
         init_behaviors();
         init_block_entities();
-        let world_fixture = fresh_test_world("beacon_menu_drops_payment");
+        let world_fixture = fresh_loaded_test_world("beacon_menu_drops_payment");
         let world = &world_fixture.world;
-        insert_ready_full_chunk(world, ChunkPos::new(0, 0));
         let player = TestPlayerBuilder::new(Arc::clone(world), "BeaconClose", 1).build();
 
         let (mut menu, _) = open_test_beacon(world, &player, BlockPos::new(8, 64, 8));

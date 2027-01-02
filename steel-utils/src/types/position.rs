@@ -4,18 +4,17 @@ use std::{
     io::{self, Cursor, Write},
 };
 
-use glam::{DVec3, IVec2, IVec3};
+use glam::{DVec3, IVec2, IVec3, Vec3Swizzles};
 use rustc_hash::FxHashSet;
-
-use crate::{
-    axis::Axis,
-    direction::Direction,
-    serial::{ReadFrom, WriteTo},
-};
 
 use super::{
     identifier::Identifier,
     packed_position::{PackedBlockPos, PackedChunkPos, PackedSectionBlockPos, PackedSectionPos},
+};
+use crate::{
+    axis::Axis,
+    direction::Direction,
+    serial::{ReadFrom, WriteTo},
 };
 
 /// A chunk position.
@@ -451,19 +450,37 @@ impl BlockPos {
         )
     }
 
+    /// Returns the exact squared distance to `other`.
+    #[must_use]
+    pub fn squared_distance(&self, other: BlockPos) -> i64 {
+        self.0.as_i64vec3().distance_squared(other.0.as_i64vec3())
+    }
+
+    /// Returns the exact squared horizontal distance to `other`, ignoring `y`.
+    #[must_use]
+    pub fn squared_distance_2d(&self, other: BlockPos) -> i64 {
+        self.0
+            .xz()
+            .as_i64vec2()
+            .distance_squared(other.0.xz().as_i64vec2())
+    }
+
+    /// Returns the squared distance from the center of this block to `point`.
+    #[must_use]
+    pub fn squared_distance_center(&self, point: DVec3) -> f64 {
+        self.get_center().distance_squared(point)
+    }
+
     /// Returns whether this block's center is closer than `distance` to `position`.
     #[must_use]
     pub fn closer_to_center_than(&self, position: DVec3, distance: f64) -> bool {
-        self.get_center().distance_squared(position) < distance * distance
+        self.squared_distance_center(position) < distance * distance
     }
 
-    /// Returns whether the squared integer distance to `other` is below `distance` squared.
+    /// Returns whether `other` is closer than `distance`.
     #[must_use]
     pub fn closer_than(&self, other: BlockPos, distance: f64) -> bool {
-        let dx = f64::from(self.0.x - other.0.x);
-        let dy = f64::from(self.0.y - other.0.y);
-        let dz = f64::from(self.0.z - other.0.z);
-        dx * dx + dy * dy + dz * dz < distance * distance
+        self.0.as_dvec3().distance_squared(other.0.as_dvec3()) < distance * distance
     }
 
     /// Creates a `BlockPos` containing the given floating-point coordinates.
@@ -802,5 +819,11 @@ mod tests {
         assert!(pos.closer_than(BlockPos::new(3, 64, 3), 5.0));
         assert!(!pos.closer_than(BlockPos::new(3, 64, 4), 5.0));
         assert!(pos.closer_than(BlockPos::new(-3, 60, 0), 5.1));
+    }
+
+    #[test]
+    fn closer_than_rejects_extreme_coordinates_without_overflow() {
+        let far = BlockPos::new(i32::MAX, i32::MAX, i32::MAX);
+        assert!(!BlockPos::ZERO.closer_than(far, 1.0));
     }
 }

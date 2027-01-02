@@ -2,10 +2,11 @@
 
 use std::sync::Arc;
 
-use steel_utils::{Identifier, translations};
 use text_components::TextComponent;
 
-use super::super::{
+use steel_utils::{Identifier, translations};
+
+use crate::command::{
     brigadier::{CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandSource, CommandTextResolver, SteelArgumentType, SteelCommandContext,
@@ -13,7 +14,8 @@ use super::super::{
     },
     registration::CommandRegistration,
 };
-use crate::{entity::Entity as _, player::Player};
+use crate::entity::EntityMethods;
+use crate::player::Player;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("title"), |_| command())
@@ -202,8 +204,8 @@ impl TitleOperation {
 mod tests {
     use steel_registry::init_vanilla_registry;
 
-    use super::super::create_dispatcher;
     use crate::command::brigadier::{CommandDispatcher, NodeId};
+    use crate::command::builtins::create_dispatcher;
     use crate::command::execution::{CommandSource, SteelArgumentType, SteelCommandRuntime};
 
     fn child(

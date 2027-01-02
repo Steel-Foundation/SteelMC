@@ -10,10 +10,8 @@ mod wither_wall_skull_block;
 use std::io;
 use std::sync::Arc;
 
-pub use piglin_wall_skull_block::PiglinWallSkullBlock;
-pub use player_head_block::PlayerHeadBlock;
-pub use player_wall_head_block::PlayerWallHeadBlock;
-pub use skull_block::SkullBlock;
+use text_components::TextComponent;
+
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::BlockStateProperties;
 use steel_registry::data_components::DataComponentPatch;
@@ -23,14 +21,17 @@ use steel_registry::{PlayerSkinPatch, ProfileProperty};
 use steel_registry::{REGISTRY, ResolvableProfile, blocks::BlockRef, item_stack::ItemStack};
 use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId, Direction, Downcast, Identifier};
-use text_components::TextComponent;
-pub use wall_skull_block::WallSkullBlock;
-pub use wither_skull_block::WitherSkullBlock;
-pub use wither_wall_skull_block::WitherWallSkullBlock;
 
 use crate::behavior::skull_types;
 use crate::block_entity::entities::SkullBlockEntity;
 use crate::world::World;
+pub use piglin_wall_skull_block::PiglinWallSkullBlock;
+pub use player_head_block::PlayerHeadBlock;
+pub use player_wall_head_block::PlayerWallHeadBlock;
+pub use skull_block::SkullBlock;
+pub use wall_skull_block::WallSkullBlock;
+pub use wither_skull_block::WitherSkullBlock;
+pub use wither_wall_skull_block::WitherWallSkullBlock;
 
 /// Static reference to a skull type
 pub type SkullTypeRef = &'static SkullType;

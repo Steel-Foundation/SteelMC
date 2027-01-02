@@ -3,11 +3,10 @@ use std::time::{Duration, Instant};
 
 use steel_utils::ChunkPos;
 
-use crate::chunk::chunk_request::ChunkRequestState;
-use crate::world::World;
-
 use super::ChunkRequestHandle;
 use super::candidates::CandidateSequence;
+use crate::chunk::chunk_request::ChunkRequestState;
+use crate::world::World;
 
 /// Bounds the time one poll spends evaluating candidates.
 pub(super) struct PollBudget {

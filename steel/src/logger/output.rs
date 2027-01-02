@@ -1,5 +1,6 @@
-use crossterm::cursor::{MoveRight, SetCursorStyle::BlinkingBar};
 use std::io::{Result, Stdout, Write, stdout};
+
+use crossterm::cursor::{MoveRight, SetCursorStyle::BlinkingBar};
 
 /// Prefix rendered before the input line.
 pub const PROMPT: &str = "> ";

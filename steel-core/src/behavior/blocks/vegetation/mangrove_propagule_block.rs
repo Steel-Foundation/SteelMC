@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use rand::{Rng, RngExt};
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{
@@ -12,16 +13,14 @@ use steel_registry::{REGISTRY, vanilla_blocks, vanilla_configured_features};
 use steel_utils::random::worldgen_random::WorldgenRandom;
 use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId};
-use steel_worldgen::biomes::obfuscate_biome_seed;
 
+use super::BlockRef;
 use crate::behavior::block::{BlockBehavior, schedule_water_tick_if_waterlogged};
 use crate::behavior::blocks::vegetation::bonemealable::Bonemealable;
 use crate::behavior::context::BlockPlaceContext;
 use crate::world::{LevelAccessor, LevelReader, ScheduledTickAccess, World};
 use crate::worldgen::feature::FeatureDecorationRunner;
 use crate::worldgen::feature::no_nested_features;
-
-use super::BlockRef;
 
 /// Mangrove propagule block behavior.
 #[block_behavior]
@@ -95,7 +94,6 @@ impl MangrovePropaguleBlock {
             &mut worldgen_random,
             config,
             pos,
-            obfuscate_biome_seed(world.seed()),
             no_nested_features,
         );
 
@@ -230,6 +228,7 @@ mod tests {
     use std::convert::Infallible;
 
     use rand::{SeedableRng, TryRng, rngs::StdRng};
+
     use steel_registry::item_stack::ItemStack;
     use steel_registry::{init_vanilla_registry, vanilla_items};
     use steel_utils::ChunkPos;

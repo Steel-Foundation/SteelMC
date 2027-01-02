@@ -4,6 +4,7 @@ use std::io::{Cursor, Error, Result, Write};
 
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
+
 use steel_utils::{
     BlockStateId,
     codec::VarInt,
@@ -354,15 +355,16 @@ fn push_hash_list_entry(entries: &mut Vec<HashEntry>, key: &str, values: &[ToolR
 mod tests {
     use std::io::Cursor;
 
-    use crate::vanilla_block_tags::BlockTag;
     use simdnbt::borrow::{NbtTag as BorrowedNbtTag, read_tag};
     use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
     use simdnbt::{FromNbtTag, ToNbtTag};
+
     use steel_utils::hash::HashComponent;
     use steel_utils::serial::{ReadFrom, WriteTo};
 
     use super::{Tool, ToolRule, ToolRuleBlocks};
     use crate::init_vanilla_registry;
+    use crate::vanilla_block_tags::BlockTag;
     use crate::vanilla_blocks::{COBWEB, STONE};
 
     fn with_borrowed_tag<R>(tag: NbtTag, visitor: impl FnOnce(BorrowedNbtTag<'_, '_>) -> R) -> R {

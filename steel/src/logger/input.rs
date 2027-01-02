@@ -1,7 +1,12 @@
-use crate::SERVER;
-use crate::logger::history::History;
-use crate::logger::search::ReverseSearch;
-use crate::logger::{CommandLogger, LogState, Move, terminal_width};
+use std::time::Duration;
+use std::{
+    fmt::Write as _,
+    io::{Result, Write, stdin},
+    mem,
+    sync::Arc,
+    thread,
+};
+
 use crossterm::{
     clipboard::CopyToClipboard,
     cursor::SetCursorStyle::{BlinkingBar, BlinkingBlock, DefaultUserShape},
@@ -9,17 +14,16 @@ use crossterm::{
     execute,
     terminal::{Clear, ClearType, disable_raw_mode, enable_raw_mode},
 };
-use std::time::Duration;
-use std::{
-    fmt::Write as _,
-    io::{Result, Write, stdin},
-    mem,
-    sync::Arc,
-};
-use steel_core::command::sender::CommandSender;
 use tokio::sync::RwLockWriteGuard;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::task::spawn_blocking;
+
+use steel_core::command::sender::CommandSender;
+
+use crate::SERVER;
+use crate::logger::history::History;
+use crate::logger::search::ReverseSearch;
+use crate::logger::{CommandLogger, LogState, Move};
 
 enum ExtendedKey {
     Generic(KeyEvent),
@@ -46,7 +50,8 @@ impl CommandLogger {
 
     async fn plain_input_main(self: Arc<Self>) -> Result<()> {
         let cancel_token = self.cancel_token.clone();
-        spawn_blocking(move || {
+        // Not `spawn_blocking`: the runtime would wait for the blocked read on shutdown
+        thread::spawn(move || {
             for line in stdin().lines().map_while(Result::ok) {
                 if cancel_token.is_cancelled() {
                     break;
@@ -391,11 +396,11 @@ impl CommandLogger {
                 () = self.cancel_token.cancelled() => {
                     let mut state = self.input.write().await;
                     state.completion.enabled = false;
-                    state.out.cursor_to(terminal_width())?;
+                    state.out.cursor_to(0)?;
                     write!(state.out, "{}{DefaultUserShape}", Clear(ClearType::FromCursorDown))?;
+                    disable_raw_mode()?;
                     state.history.save().await?;
                     state.out.flush()?;
-                    disable_raw_mode()?;
                     break;
                 },
             }

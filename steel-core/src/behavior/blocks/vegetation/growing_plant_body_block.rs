@@ -1,5 +1,7 @@
-use rand::{Rng, rng};
 use std::sync::Arc;
+
+use rand::{Rng, rng};
+
 use steel_registry::{
     REGISTRY,
     blocks::{BlockRef, block_state_ext::BlockStateExt},
@@ -7,18 +9,12 @@ use steel_registry::{
 };
 use steel_utils::{BlockPos, BlockStateId, Direction};
 
-use crate::{
-    behavior::{
-        BLOCK_BEHAVIORS, BlockBehavior, BlockPlaceContext,
-        block::default_can_be_replaced,
-        blocks::vegetation::{
-            bonemealable::{BonemealAction, Bonemealable},
-            get_top_connected_block, growing_plant_block,
-            growing_plant_head_block::GrowingPlantHeadBlock,
-        },
-    },
-    world::{LevelReader, ScheduledTickAccess, World},
-};
+use crate::behavior::block::default_can_be_replaced;
+use crate::behavior::blocks::vegetation::bonemealable::{BonemealAction, Bonemealable};
+use crate::behavior::blocks::vegetation::growing_plant_head_block::GrowingPlantHeadBlock;
+use crate::behavior::blocks::vegetation::{get_top_connected_block, growing_plant_block};
+use crate::behavior::{BLOCK_BEHAVIORS, BlockBehavior, BlockPlaceContext};
+use crate::world::{LevelReader, ScheduledTickAccess, World};
 
 /// Shared behavior for growing plant blocks.
 pub struct GrowingPlantBodyBlock {
@@ -200,6 +196,7 @@ impl Bonemealable for GrowingPlantBodyBlock {
 #[cfg(test)]
 mod tests {
     use glam::DVec3;
+
     use steel_registry::{
         init_vanilla_registry, item_stack::ItemStack, vanilla_blocks, vanilla_items,
     };

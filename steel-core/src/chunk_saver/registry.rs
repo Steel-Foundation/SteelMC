@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
+
 use steel_utils::Identifier;
 
 use crate::config::{
@@ -190,12 +191,11 @@ fn path_to_string(path: PathBuf) -> String {
 #[cfg(test)]
 mod tests {
     use steel_registry::init_vanilla_registry;
-
-    use crate::config::{DomainConfig, StorageSelection, WorldEntryConfig, WorldsConfig};
-    use crate::worldgen::generator::registry::WorldGeneratorRegistry;
     use steel_utils::Identifier;
 
     use super::WorldStorageRegistry;
+    use crate::config::{DomainConfig, StorageSelection, WorldEntryConfig, WorldsConfig};
+    use crate::worldgen::generator::registry::WorldGeneratorRegistry;
 
     #[test]
     fn domain_storage_accepts_durable_primary_or_entirely_ephemeral_worlds() {

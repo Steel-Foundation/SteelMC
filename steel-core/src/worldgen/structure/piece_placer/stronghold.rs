@@ -6,11 +6,10 @@ use steel_registry::{Registry, vanilla_blocks};
 use steel_utils::random::Random;
 use steel_utils::random::worldgen_random::WorldgenRandom;
 use steel_utils::{BlockStateId, BoundingBox, Direction};
-
-use crate::worldgen::region::WorldGenRegion;
 use steel_worldgen::structure::stronghold::{StrongholdPieceData, StrongholdSmallDoorType};
 
 use super::{StructurePiecePlacer, scattered_feature::ScatteredFeaturePlacer};
+use crate::worldgen::region::WorldGenRegion;
 
 const STRONGHOLD_CORRIDOR_LOOT: &str = "minecraft:chests/stronghold_corridor";
 const STRONGHOLD_CROSSING_LOOT: &str = "minecraft:chests/stronghold_crossing";

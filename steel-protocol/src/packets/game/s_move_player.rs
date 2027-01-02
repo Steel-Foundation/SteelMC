@@ -1,4 +1,5 @@
 use glam::DVec3;
+
 use steel_macros::{ReadFrom, ServerPacket};
 
 const fn unpack_on_ground(packed_byte: u8) -> bool {

@@ -4,11 +4,17 @@ mod banners;
 mod carrying;
 mod chunk_io;
 mod data;
+mod exploration;
+mod job;
+mod preview;
 mod storage;
+mod structures;
 mod terrain;
 mod world;
 
 pub use data::{MapBanner, MapFrame, MapItemSavedData};
+pub(crate) use exploration::ExplorationFailureNotice;
+pub use exploration::ExplorationSearch;
 pub(crate) use storage::{DomainMaps, MapStorage};
 
 /// Width and height of a vanilla map image.
@@ -19,6 +25,9 @@ const DECORATION_EDGE: f32 = (HALF_MAP_SIZE - 1) as f32;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod preview_tests;
 
 #[cfg(test)]
 mod interaction_tests;

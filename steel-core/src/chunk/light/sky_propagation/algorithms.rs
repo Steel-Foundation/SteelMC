@@ -1,17 +1,23 @@
 use super::{
-    BlockPos, BlockStateExt, ChunkPos, Direction, LIGHT_BLOCKED, LightAxisDirection,
-    LightDirectionSet, LightQueueFlags, MAX_LIGHT_LEVEL, PackedLightQueueEntry, SectionPos,
-    SkyLightChunkEdgeChecks, SkyLightPropagationContext, get_light_block_into, get_light_opacity,
+    BlockPos, BlockStateExt, CHUNK_EDGE, ChunkPos, Direction, LIGHT_BLOCKED, LightAxisDirection,
+    LightDirectionSet, LightQueueFlags, MAX_LIGHT_LEVEL, NeighborLowestSkySources,
+    PackedLightQueueEntry, SectionPos, SkyLightChunkEdgeChecks, SkyLightPropagationContext,
+    get_light_block_into, get_light_opacity,
 };
 
 impl SkyLightPropagationContext<'_, '_, '_> {
     /// Runs sky chunk lighting with the selected `ScalableLux` edge-check mode.
-    pub fn light_chunk(&mut self, chunk_pos: ChunkPos, edge_checks: SkyLightChunkEdgeChecks) {
+    pub(super) fn light_chunk(
+        &mut self,
+        chunk_pos: ChunkPos,
+        edge_checks: SkyLightChunkEdgeChecks,
+        neighbor_lowest_source_ys: &NeighborLowestSkySources,
+    ) {
         self.light.rewrite_missing_sections_for_skylight();
         self.missing_section_checked.fill(false);
 
         let min_section = self.layout.range().min_chunk_section_y();
-        let mut highest_non_empty_section = self.layout.range().max_chunk_section_y_exclusive() - 1;
+        let mut highest_non_empty_section = self.layout.range().max_section_y_exclusive() - 1;
 
         loop {
             let section_pos =
@@ -23,7 +29,15 @@ impl SkyLightPropagationContext<'_, '_, '_> {
             }
 
             self.check_missing_section(chunk_pos, highest_non_empty_section, false);
-            self.propagate_full_empty_section_edges(chunk_pos, highest_non_empty_section);
+
+            if self.light.has_non_missing_section(section_pos) {
+                self.light.fill_section(section_pos, MAX_LIGHT_LEVEL);
+                self.propagate_full_empty_section_edges(
+                    chunk_pos,
+                    highest_non_empty_section,
+                    neighbor_lowest_source_ys,
+                );
+            }
 
             if highest_non_empty_section == min_section - 1 {
                 highest_non_empty_section -= 1;
@@ -33,7 +47,11 @@ impl SkyLightPropagationContext<'_, '_, '_> {
         }
 
         if highest_non_empty_section >= min_section {
-            self.propagate_sky_sources_from_top(chunk_pos, highest_non_empty_section);
+            self.propagate_sky_sources_from_top(
+                chunk_pos,
+                highest_non_empty_section,
+                neighbor_lowest_source_ys,
+            );
         }
 
         match edge_checks {
@@ -185,13 +203,25 @@ impl SkyLightPropagationContext<'_, '_, '_> {
         extrude: bool,
         init_removed: bool,
     ) {
-        if self.layout.section_slot(section_pos).is_none()
-            || (!self.light.has_cached_section(section_pos)
-                && (!init_removed || !self.light.materialize_removed_missing_section(section_pos)))
+        let Some(section_slot) = self.layout.section_slot(section_pos) else {
+            return;
+        };
+
+        if (!self.light.has_cached_section(section_pos)
+            && (!init_removed || !self.light.materialize_removed_missing_section(section_pos)))
+            || !self.light.is_section_missing(section_pos)
         {
             return;
         }
-        if !self.light.is_section_missing(section_pos) {
+
+        if !self.light.light_sources_enabled(section_slot) {
+            if !self
+                .light
+                .extrude_lower_from_first_section_above(section_pos)
+            {
+                self.light.set_section_non_missing(section_pos);
+            }
+
             return;
         }
 
@@ -285,8 +315,16 @@ impl SkyLightPropagationContext<'_, '_, '_> {
         need_init_neighbors
     }
 
-    fn propagate_full_empty_section_edges(&mut self, chunk_pos: ChunkPos, section_y: i32) {
-        for direction in LightAxisDirection::HORIZONTAL {
+    fn propagate_full_empty_section_edges(
+        &mut self,
+        chunk_pos: ChunkPos,
+        section_y: i32,
+        neighbor_lowest_source_ys: &NeighborLowestSkySources,
+    ) {
+        for (direction, lowest_source_ys) in LightAxisDirection::HORIZONTAL
+            .into_iter()
+            .zip(neighbor_lowest_source_ys)
+        {
             let (neighbor_offset_x, _, neighbor_offset_z) = direction.offset();
             let neighbor_section_pos = SectionPos::new(
                 chunk_pos.0.x + neighbor_offset_x,
@@ -299,39 +337,49 @@ impl SkyLightPropagationContext<'_, '_, '_> {
 
             let (increment_x, increment_z, start_x, start_z) =
                 Self::current_edge_scan(chunk_pos, direction);
+
             let directions = LightDirectionSet::only(direction);
-            let min_y = section_y << 4;
-            let max_y = min_y | 15;
-            for y in min_y..=max_y {
-                let mut x = start_x;
-                let mut z = start_z;
-                for _ in 0..16 {
+            let min_y = section_y * CHUNK_EDGE as i32;
+            let end_y = min_y + CHUNK_EDGE as i32;
+
+            let mut x = start_x;
+            let mut z = start_z;
+
+            for &lowest_source_y in lowest_source_ys {
+                for y in min_y..end_y.min(lowest_source_y) {
                     self.enqueue_increase(
                         BlockPos::new(x, y, z),
                         MAX_LIGHT_LEVEL,
                         directions,
                         LightQueueFlags::EMPTY,
                     );
-                    x += increment_x;
-                    z += increment_z;
                 }
+
+                x += increment_x;
+                z += increment_z;
             }
         }
     }
 
-    fn propagate_sky_sources_from_top(&mut self, chunk_pos: ChunkPos, highest_section: i32) {
+    fn propagate_sky_sources_from_top(
+        &mut self,
+        chunk_pos: ChunkPos,
+        highest_section: i32,
+        neighbor_lowest_source_ys: &NeighborLowestSkySources,
+    ) {
         let section_min_x = chunk_pos.0.x << 4;
         let section_min_z = chunk_pos.0.y << 4;
         let start_y = (highest_section << 4) | 15;
 
-        for z in 0..super::super::CHUNK_EDGE {
-            for x in 0..super::super::CHUNK_EDGE {
+        for z in 0..CHUNK_EDGE {
+            for x in 0..CHUNK_EDGE {
                 self.try_propagate_skylight_inner(
                     section_min_x + x as i32,
                     start_y + 1,
                     section_min_z + z as i32,
                     false,
                     None,
+                    Some(neighbor_lowest_source_ys),
                 );
             }
         }
@@ -345,7 +393,14 @@ impl SkyLightPropagationContext<'_, '_, '_> {
         extrude_initialized: bool,
         delayed_increases: &mut Vec<PackedLightQueueEntry>,
     ) -> i32 {
-        self.try_propagate_skylight_inner(x, y, z, extrude_initialized, Some(delayed_increases))
+        self.try_propagate_skylight_inner(
+            x,
+            y,
+            z,
+            extrude_initialized,
+            Some(delayed_increases),
+            None,
+        )
     }
 
     fn try_propagate_skylight_inner(
@@ -355,6 +410,7 @@ impl SkyLightPropagationContext<'_, '_, '_> {
         z: i32,
         extrude_initialized: bool,
         mut delayed_increases: Option<&mut Vec<PackedLightQueueEntry>>,
+        neighbor_lowest_source_ys: Option<&NeighborLowestSkySources>,
     ) -> i32 {
         if self.get_light_level_extruded(BlockPos::new(x, y + 1, z)) != MAX_LIGHT_LEVEL {
             return y;
@@ -397,12 +453,18 @@ impl SkyLightPropagationContext<'_, '_, '_> {
                 let Some(cached_block) = self.layout.cached_block(current_pos) else {
                     break;
                 };
+                let directions = neighbor_lowest_source_ys.map_or(
+                    LightDirectionSet::all_except(LightAxisDirection::PositiveY),
+                    |lowest_source_ys| Self::sky_source_directions(current_pos, lowest_source_ys),
+                );
+
                 let increase_entry = self.enqueue_increase(
                     current_pos,
                     MAX_LIGHT_LEVEL,
-                    LightDirectionSet::all_except(LightAxisDirection::PositiveY),
+                    directions,
                     Self::shape_flags(current_state),
                 );
+
                 above_state = current_state;
 
                 if let Some(delayed_increases) = delayed_increases.as_deref_mut() {
@@ -421,6 +483,39 @@ impl SkyLightPropagationContext<'_, '_, '_> {
         }
 
         y
+    }
+
+    fn sky_source_directions(
+        pos: BlockPos,
+        neighbor_lowest_source_ys: &NeighborLowestSkySources,
+    ) -> LightDirectionSet {
+        use LightAxisDirection::{NegativeX, NegativeY, NegativeZ, PositiveX, PositiveZ};
+
+        let local = SectionPos::section_relative_pos(pos);
+        let x = usize::from(local.x());
+        let z = usize::from(local.z());
+        let last = CHUNK_EDGE - 1;
+
+        if (1..last).contains(&x) && (1..last).contains(&z) {
+            return LightDirectionSet::all_except(LightAxisDirection::PositiveY);
+        }
+
+        let mut directions = LightDirectionSet::only(NegativeY);
+        for (direction, at_edge, along_edge) in [
+            (PositiveX, x == last, z),
+            (NegativeX, x == 0, z),
+            (PositiveZ, z == last, x),
+            (NegativeZ, z == 0, x),
+        ] {
+            if !at_edge
+                || pos.y()
+                    < neighbor_lowest_source_ys[usize::from(direction.bit_index())][along_edge]
+            {
+                directions = directions.with(direction);
+            }
+        }
+
+        directions
     }
 
     fn initialize_changed_sections(&mut self, chunk_pos: ChunkPos, positions: &[BlockPos]) {

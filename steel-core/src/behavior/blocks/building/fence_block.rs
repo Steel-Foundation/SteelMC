@@ -4,14 +4,6 @@
 
 use std::sync::Arc;
 
-use crate::behavior::block::{BlockBehavior, schedule_water_tick_if_waterlogged};
-use crate::behavior::blocks::utils::is_excluded_for_connection;
-use crate::behavior::context::BlockPlaceContext;
-use crate::behavior::items::LeadItem;
-use crate::behavior::{InteractionResult, InventoryAccess};
-use crate::entity::ai::path::PathComputationType;
-use crate::player::Player;
-use crate::world::{LevelReader, ScheduledTickAccess, World};
 use steel_macros::block_behavior;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
@@ -21,6 +13,15 @@ use steel_registry::blocks::properties::{
 use steel_registry::items::item::BlockHitResult;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_utils::{BlockPos, BlockStateId};
+
+use crate::behavior::block::{BlockBehavior, schedule_water_tick_if_waterlogged};
+use crate::behavior::blocks::utils::is_excluded_for_connection;
+use crate::behavior::context::BlockPlaceContext;
+use crate::behavior::items::LeadItem;
+use crate::behavior::{InteractionResult, InventoryAccess};
+use crate::entity::ai::path::PathComputationType;
+use crate::player::Player;
+use crate::world::{LevelReader, ScheduledTickAccess, World};
 
 /// Behavior for fence blocks.
 ///
@@ -214,9 +215,8 @@ mod tests {
     use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_fluids};
     use steel_utils::BlockPos;
 
-    use crate::test_support::TestLevel;
-
     use super::*;
+    use crate::test_support::TestLevel;
 
     #[test]
     fn waterlogged_fence_update_shape_schedules_water_tick() {

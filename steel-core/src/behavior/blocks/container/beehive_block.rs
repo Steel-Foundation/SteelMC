@@ -14,10 +14,11 @@ use steel_utils::{BlockPos, BlockStateId};
 use crate::behavior::block::{BlockBehavior, BlockEntityCreation};
 use crate::behavior::context::BlockPlaceContext;
 use crate::block_entity::BLOCK_ENTITIES;
+use crate::loot::OperationResult;
 use crate::world::World;
 
 /// Behavior for beehive and bee nest blocks.
-// TODO: Implement full vanilla beehive interactions, bee release, smoke/fire handling, loot/data components, and ticking.
+// TODO: Implement vanilla beehive interactions, bee release, smoke/fire handling, and ticking.
 #[block_behavior]
 pub struct BeehiveBlock {
     block: BlockRef,
@@ -67,7 +68,7 @@ impl BlockBehavior for BeehiveBlock {
         _world: &World,
         _pos: BlockPos,
         _direction: Direction,
-    ) -> i32 {
-        state.get_value(LEVEL_HONEY).into()
+    ) -> OperationResult<i32> {
+        Ok(state.get_value(LEVEL_HONEY).into())
     }
 }

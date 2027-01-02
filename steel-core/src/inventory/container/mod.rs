@@ -8,16 +8,16 @@ mod helper;
 mod result;
 mod simple;
 
-pub use crafting::CraftingContainer;
-pub use helper::load_all_items;
-pub use result::ResultContainer;
-pub use simple::SimpleContainer;
-
 use std::mem;
 
 use steel_registry::blocks::properties::Direction;
 use steel_registry::item_stack::ItemStack;
 use steel_utils::ErasedType;
+
+pub use crafting::CraftingContainer;
+pub use helper::load_all_items;
+pub use result::ResultContainer;
+pub use simple::SimpleContainer;
 
 /// Extra reach allowed when validating containers and menus.
 pub const DEFAULT_DISTANCE_BUFFER: f32 = 4.0;
@@ -385,9 +385,9 @@ mod tests {
     use std::{array, iter};
 
     use steel_registry::{init_vanilla_registry, vanilla_items};
+    use steel_utils::{DowncastType, DowncastTypeKey};
 
     use super::*;
-    use steel_utils::{DowncastType, DowncastTypeKey};
 
     struct TestContainer {
         items: Vec<ItemStack>,

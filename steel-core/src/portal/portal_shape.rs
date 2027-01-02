@@ -1,7 +1,9 @@
 //! Portal shape detection for validating obsidian frames.
 
-use glam::DVec3;
 use std::sync::Arc;
+
+use glam::DVec3;
+
 use steel_math::inverse_lerp;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
@@ -418,6 +420,7 @@ impl PortalShape {
 #[cfg(test)]
 mod tests {
     use glam::DVec3;
+
     use steel_registry::entity_type::EntityDimensions;
     use steel_utils::BlockPos;
     use steel_utils::axis::Axis;

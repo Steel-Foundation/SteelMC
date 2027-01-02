@@ -1,8 +1,9 @@
 use rustc_hash::FxHashMap;
 use simdnbt::ToNbtTag;
 use simdnbt::owned::NbtTag;
-use steel_utils::Identifier;
 use text_components::TextComponent;
+
+use steel_utils::Identifier;
 
 use crate::sound_event::SoundEventRef;
 use crate::world_clock::WorldClockRef;
@@ -97,6 +98,7 @@ pub struct DimensionType {
     pub fog_start_distance: Option<f32>,
     pub fog_end_distance: Option<f32>,
     pub default_dripstone_particle: Option<&'static str>,
+    pub has_sky_occluder: bool,
 
     // Attributes: gameplay
     pub respawn_anchor_works: bool,
@@ -226,6 +228,10 @@ impl ToNbtTag for &DimensionType {
                 "minecraft:visual/default_dripstone_particle",
                 NbtTag::Compound(particle),
             );
+        }
+
+        if self.has_sky_occluder {
+            attributes.insert("minecraft:visual/has_sky_occluder", self.has_sky_occluder);
         }
 
         // Gameplay attributes
@@ -391,6 +397,8 @@ crate::impl_registry!(
 
 #[cfg(test)]
 mod tests {
+    use simdnbt::ToNbtTag as _;
+
     use crate::dimension_type::DimensionType;
     use crate::vanilla_dimension_types::{OVERWORLD, THE_END, THE_NETHER};
 
@@ -408,5 +416,18 @@ mod tests {
             DimensionType::get_teleportation_scale(&THE_END, &THE_NETHER),
             0.125
         );
+    }
+
+    #[test]
+    fn network_nbt_marks_only_dimensions_with_a_sky_occluder() {
+        let sky_occluder = |dimension_type: &DimensionType| {
+            let nbt = dimension_type.to_nbt_tag();
+            nbt.compound()
+                .and_then(|nbt| nbt.compound("attributes"))
+                .and_then(|attributes| attributes.byte("minecraft:visual/has_sky_occluder"))
+        };
+
+        assert_eq!(sky_occluder(&OVERWORLD), Some(1));
+        assert_eq!(sky_occluder(&THE_NETHER), None);
     }
 }

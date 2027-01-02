@@ -4,14 +4,14 @@ use std::{
     time::Duration,
 };
 
-use super::scheduler::{RegisteredChunkTicks, TickKind};
-use super::*;
 use steel_registry::blocks::Block;
 use steel_registry::blocks::behavior::BlockConfig;
 use steel_registry::init_vanilla_registry;
 use steel_registry::vanilla_fluids;
 use steel_utils::Identifier;
 
+use super::scheduler::{RegisteredChunkTicks, TickKind};
+use super::*;
 use crate::behavior::init_behaviors;
 use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
 

@@ -6,12 +6,11 @@
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_utils::Downcast as _;
 
-use super::super::super::prelude::*;
-use super::super::super::runner::FeatureDecorationRunner;
 use super::{NestedFeaturePlacer, TreePlacement};
-use crate::java_block_pos_set::JavaBlockPosSet;
-
 use crate::block_entity::entities::BeehiveBlockEntity;
+use crate::java_block_pos_set::JavaBlockPosSet;
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 const BEEHIVE_WORLDGEN_FACING: Direction = Direction::South;
 const BEEHIVE_SPAWN_DIRECTIONS: [Direction; 3] =
@@ -26,7 +25,6 @@ impl FeatureDecorationRunner {
         random: &mut WorldgenRandom,
         decorators: &[TreeDecorator],
         placement: &mut TreePlacement,
-        biome_zoom_seed: i64,
         place_nested: NestedFeaturePlacer<L>,
     ) {
         for decorator in decorators {
@@ -88,7 +86,6 @@ impl FeatureDecorationRunner {
                         *trunk_probability,
                         *ground_probability,
                         placement,
-                        biome_zoom_seed,
                         place_nested,
                     );
                 }
@@ -795,7 +792,6 @@ impl FeatureDecorationRunner {
         trunk_probability: f32,
         ground_probability: f32,
         placement: &mut TreePlacement,
-        biome_zoom_seed: i64,
         place_nested: NestedFeaturePlacer<L>,
     ) {
         let mut shuffled_logs = Self::sorted_tree_positions(&placement.trunks);
@@ -818,7 +814,6 @@ impl FeatureDecorationRunner {
                 random,
                 &pale_moss_patch.kind,
                 origin.above(),
-                biome_zoom_seed,
             );
         }
 

@@ -1,14 +1,16 @@
-use super::snowy_block::is_snowy_setting;
-use crate::behavior::BlockRef;
-use crate::chunk::light::{MAX_LIGHT_LEVEL, get_light_block_into};
-use crate::world::{LevelReader, World};
 use std::sync::Arc;
+
 use steel_registry::blocks::properties::BlockStateProperties;
 use steel_registry::entity_data::Direction;
 use steel_registry::vanilla_blocks;
 use steel_registry::{blocks::block_state_ext::BlockStateExt, vanilla_fluid_tags::FluidTag};
 use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId};
+
+use super::snowy_block::is_snowy_setting;
+use crate::behavior::BlockRef;
+use crate::chunk::light::{MAX_LIGHT_LEVEL, get_light_block_into};
+use crate::world::{LevelReader, World};
 
 /// A structure implementing the spreading of grass blocks and its variants
 pub struct SpreadingGrassBlock {}

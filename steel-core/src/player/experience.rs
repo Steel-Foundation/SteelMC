@@ -1,9 +1,8 @@
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::sound_events;
 
-use crate::entity::Entity;
-
 use super::Player;
+use crate::entity::Entity;
 
 /// Player experience state.
 ///

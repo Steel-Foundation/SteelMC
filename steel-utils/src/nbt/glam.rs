@@ -2,10 +2,10 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use glam::{Mat4, Quat, Vec3};
 use simdnbt::FromNbtTag;
+use simdnbt::borrow::NbtTag as BorrowedNbtTag;
 use simdnbt::owned::{NbtList, NbtTag};
 
 use crate::nbt::{NbtNumeric, nbt_collection_values};
-use simdnbt::borrow::NbtTag as BorrowedNbtTag;
 
 fn numeric_f32_list(tag: BorrowedNbtTag, len: usize) -> Option<Vec<f32>> {
     let values = nbt_collection_values(&tag.to_owned())?;

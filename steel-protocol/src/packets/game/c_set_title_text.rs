@@ -1,6 +1,7 @@
+use text_components::TextComponent;
+
 use steel_macros::{ClientPacket, WriteTo};
 use steel_registry::packets::play::C_SET_TITLE_TEXT;
-use text_components::TextComponent;
 
 /// Sets the title text displayed by the client.
 #[derive(ClientPacket, WriteTo, Clone, Debug)]

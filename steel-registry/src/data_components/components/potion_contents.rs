@@ -5,6 +5,7 @@ use std::num::Wrapping;
 
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
+
 use steel_utils::codec::VarInt;
 use steel_utils::hash::{ComponentHasher, HashComponent, HashEntry, sort_map_entries};
 use steel_utils::nbt::NbtNumeric as _;
@@ -72,6 +73,13 @@ impl PotionContents {
             potion: Some(RegistryReference::new(potion)),
             ..self
         }
+    }
+
+    /// Returns these contents with `effect` appended to the custom effects.
+    #[must_use]
+    pub fn with_effect_added(mut self, effect: MobEffectInstance) -> Self {
+        self.custom_effects.push(effect);
+        self
     }
 
     #[must_use]
@@ -388,6 +396,7 @@ mod tests {
 
     use simdnbt::owned::NbtTag;
     use simdnbt::{FromNbtTag as _, ToNbtTag as _};
+
     use steel_utils::hash::HashComponent as _;
     use steel_utils::serial::{ReadFrom as _, WriteTo as _};
 

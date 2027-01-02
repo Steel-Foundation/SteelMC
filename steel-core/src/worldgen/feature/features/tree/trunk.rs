@@ -8,9 +8,9 @@ use std::f64::consts::PI;
 
 use steel_math::trig;
 
-use super::super::super::prelude::*;
-use super::super::super::runner::FeatureDecorationRunner;
 use super::{FoliageAttachment, TreePlacement, abs_i32};
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 const FANCY_TRUNK_HEIGHT_SCALE: f64 = 0.618;
 const FANCY_CLUSTER_DENSITY_MAGIC: f64 = 1.382;
@@ -955,10 +955,9 @@ impl FeatureDecorationRunner {
                         config,
                         placement,
                     ) {
-                        let dx = origin.x() - check_start.x();
-                        let dz = origin.z() - check_start.z();
                         let branch_height = f64::from(check_start.y())
-                            - f64::from(dx * dx + dz * dz).sqrt() * FANCY_BRANCH_SLOPE;
+                            - (origin.squared_distance_2d(check_start) as f64).sqrt()
+                                * FANCY_BRANCH_SLOPE;
                         let branch_top = if branch_height > f64::from(trunk_top) {
                             trunk_top
                         } else {

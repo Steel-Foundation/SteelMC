@@ -3,12 +3,12 @@ use std::{ptr, sync::Arc};
 
 use steel_protocol::packets::game::{CGameEvent, GameEventType};
 use steel_registry::{vanilla_custom_stats, vanilla_entities};
-use steel_utils::ChunkPos;
 
+use crate::entity::prelude::*;
 use crate::{
     entity::{
-        AddEntityError, Entity, EntityOwnership, LivingEntity, NullEntityCallback,
-        PlayerEntityCallback, RemovalReason, SharedEntity,
+        AddEntityError, Entity, EntityOwnership, NullEntityCallback, PlayerEntityCallback,
+        RemovalReason, SharedEntity,
     },
     player::connection::NetworkConnection,
     player::player_data::PersistentPlayerData,
@@ -100,10 +100,9 @@ impl World {
         }
     }
 
-    fn unride_player_for_removal(&self, player: &Player, store_root_vehicle: bool) {
+    pub(crate) fn unride_player_for_removal(player: &Player, store_root_vehicle: bool) {
         for passenger in player.passengers() {
             passenger.stop_riding();
-            self.mark_chunk_dirty(ChunkPos::from_entity_pos(passenger.position()));
         }
 
         if store_root_vehicle
@@ -115,9 +114,8 @@ impl World {
             return;
         }
 
-        if let Some(vehicle) = player.vehicle() {
+        if player.vehicle().is_some() {
             player.stop_riding();
-            self.mark_chunk_dirty(ChunkPos::from_entity_pos(vehicle.position()));
         }
     }
 
@@ -138,11 +136,10 @@ impl World {
         // Combat entries hold strong references to the entities involved; release
         // them before this player leaves the world so disconnecting players
         // cannot keep each other alive.
-        player.clear_combat_history();
-        self.remove_entity_from_tracker(entity_id);
+        player.living().clear_combat_history();
+        self.remove_entity_from_tracker(player);
 
-        self.entity_manager()
-            .remove_live_entity(entity_id, RemovalReason::ChangedWorld);
+        self.entity_manager().remove_live_entity(entity_id);
         player.set_level_callback(Arc::new(NullEntityCallback));
     }
 
@@ -222,19 +219,19 @@ impl World {
         let Some(player) = self.take_player_for_removal(&player) else {
             // End credits and failed target admission deliberately have no live
             // world membership but still need one authoritative disconnect save.
-            player.clear_combat_history();
+            player.living().clear_combat_history();
             let domain = self.domain().to_owned();
             let player_data = PersistentPlayerData::from_player(&player);
             player.store_ender_pearls_with_player();
             return (player, domain, player_data);
         };
         let domain = self.domain().to_owned();
-        if player.is_sleeping() {
+        if player.living().is_sleeping() {
             player.stop_sleep_in_bed(true, false);
         }
         let player_data = PersistentPlayerData::from_player(&player);
 
-        self.unride_player_for_removal(&player, true);
+        Self::unride_player_for_removal(&player, true);
         player.store_ender_pearls_with_player();
         self.unregister_player_entity(&player);
 
@@ -253,8 +250,7 @@ impl World {
         let Some(player) = self.take_player_for_removal(player) else {
             return;
         };
-        player.award_custom_stat(&vanilla_custom_stats::LEAVE_GAME);
-        self.unride_player_for_removal(&player, false);
+        Self::unride_player_for_removal(&player, false);
         self.unregister_player_entity(&player);
         self.entity_tracker().on_player_leave(&player);
         self.player_area_map.on_player_leave(&player);
@@ -274,7 +270,7 @@ impl World {
         if !self.contains_player(player) {
             return false;
         }
-        if player.is_sleeping() {
+        if player.living().is_sleeping() {
             player.stop_sleep_in_bed(true, false);
         }
 
@@ -288,7 +284,7 @@ impl World {
         };
 
         self.chunk_map.remove_player(&detached_player);
-        self.unride_player_for_removal(&detached_player, false);
+        Self::unride_player_for_removal(&detached_player, false);
         self.unregister_player_entity(&detached_player);
         self.entity_tracker().on_player_leave(&detached_player);
         self.player_area_map.on_player_leave(&detached_player);
@@ -314,7 +310,7 @@ impl World {
         player.award_custom_stat(&vanilla_custom_stats::LEAVE_GAME);
         let player_data = PersistentPlayerData::from_player(&player);
 
-        self.unride_player_for_removal(&player, true);
+        Self::unride_player_for_removal(&player, true);
         player.store_ender_pearls_with_player();
         self.unregister_player_entity(&player);
         self.entity_tracker().on_player_leave(&player);
@@ -334,6 +330,11 @@ impl World {
             return false;
         }
         if !self.players.insert(Arc::clone(&player)) {
+            tracing::error!(
+                player = %player.gameprofile.name(),
+                world = %self.key,
+                "Closing connection: player already registered in world player set"
+            );
             player.connection.close();
             return false;
         }

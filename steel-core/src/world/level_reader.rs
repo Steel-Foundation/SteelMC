@@ -13,12 +13,11 @@ use steel_registry::game_events::GameEventRef;
 use steel_registry::sound_event::SoundEventRef;
 use steel_utils::{BlockPos, BlockStateId, WorldAabb, types::UpdateFlags};
 
+use super::World;
 use crate::block_entity::SharedBlockEntity;
 use crate::chunk::heightmap::HeightmapType;
 use crate::chunk::light::MAX_LIGHT_LEVEL;
 use crate::world::game_event::GameEventContext;
-
-use super::World;
 
 /// Read-only level access needed by block behavior and worldgen predicates.
 pub trait LevelReader {
@@ -217,6 +216,7 @@ pub trait LevelAccessor: ScheduledTickAccess {
 #[cfg(test)]
 mod tests {
     use glam::DVec3;
+
     use steel_registry::vanilla_blocks;
     use steel_worldgen::density_functions::overworld::OverworldNoiseSettings;
 

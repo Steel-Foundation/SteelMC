@@ -3,12 +3,14 @@
 //! Scans `src/behavior/items/**/*.rs` for structs annotated with `#[item_behavior]`,
 //! cross-references with `classes.json`, and generates `register_item_behaviors()`.
 
-use crate::common::{self, GeneratedImports, scan_object_behaviors};
+use std::collections::BTreeSet;
+
 use heck::ToShoutySnakeCase;
 use proc_macro2::{Ident, Span};
 use quote::quote;
 use serde::Deserialize;
-use std::collections::BTreeSet;
+
+use crate::common::{self, GeneratedImports, scan_object_behaviors};
 
 #[derive(Debug, Deserialize)]
 pub struct ItemClass {
@@ -37,30 +39,22 @@ pub fn build(items: &[ItemClass]) -> String {
 
         imports.add_fields(&info.fields);
 
-        // Need to divide here into two cases because blocks always have a block property while items don't have that.
-        let registration = if info.fields.is_empty() {
-            // Unit struct or struct with no json_args — instantiate directly
-            quote! {
-                registry.set_behavior(
-                    &*vanilla_items::#item_field,
-                    Box::new(#struct_ident),
-                );
-            }
+        let behavior = if info.unit_struct {
+            quote! { Box::new(#struct_ident) }
+        } else if info.fields.is_empty() {
+            quote! { Box::<#struct_ident>::default() }
         } else {
             let mut args = Vec::new();
             for field in &info.fields {
                 args.push(common::generate_arg(field, &item.extra, &item.name));
             }
 
-            quote! {
-                registry.set_behavior(
-                    &*vanilla_items::#item_field,
-                    Box::new(#struct_ident::new(#(#args),*)),
-                );
-            }
+            quote! { Box::new(#struct_ident::new(#(#args),*)) }
         };
 
-        registrations.push(registration);
+        registrations.push(quote! {
+            registry.set_behavior(&*vanilla_items::#item_field, #behavior);
+        });
     }
 
     for (class_name, info) in &discovered {

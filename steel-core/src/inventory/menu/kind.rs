@@ -1,11 +1,14 @@
 //! Per-menu behavior hooks.
 
 use smallvec::SmallVec;
+
 use steel_registry::blocks::{BlockRef, block_state_ext::BlockStateExt as _};
 use steel_registry::item_stack::ItemStack;
 use steel_registry::mob_effect::MobEffectRef;
 use steel_utils::{BlockPos, ErasedType};
 
+use crate::behavior::blocks::DOUBLE_CHEST_HALVES;
+use crate::inventory::click::{Click, ClickOutcome, QuickCraft};
 use crate::inventory::container::DEFAULT_DISTANCE_BUFFER;
 use crate::inventory::menu::behavior::MenuBehavior;
 use crate::world::World;
@@ -14,7 +17,8 @@ use crate::{
     player::Player,
 };
 
-use crate::inventory::click::{Click, ClickOutcome, QuickCraft};
+/// Identities of inventories with an open menu.
+pub type OpenedContainers = SmallVec<ContainerId, DOUBLE_CHEST_HALVES>;
 
 /// Per-menu behavior that isn't shared: recompute-on-change, validity, close
 /// cleanup, and the optional shift-click override.
@@ -27,7 +31,7 @@ use crate::inventory::click::{Click, ClickOutcome, QuickCraft};
 pub trait MenuKind: ErasedType + Send + Sync {
     /// Chest inventories counted as open by this menu's container users.
     /// This identity-only query runs under the player's menu-transition lock.
-    fn opened_containers(&self) -> SmallVec<[ContainerId; 2]> {
+    fn opened_containers(&self) -> OpenedContainers {
         SmallVec::new()
     }
     /// Recompute recipe-driven slots after a click touched a real slot.

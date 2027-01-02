@@ -4,6 +4,7 @@ use core::iter;
 
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtList};
+
 use steel_protocol::packets::game::{AttributeModifierData, AttributeSnapshot};
 pub use steel_registry::attribute::AttributeModifierOperation;
 use steel_registry::attribute::AttributeRef;
@@ -356,6 +357,20 @@ impl AttributeMap {
         value
     }
 
+    /// Gets the base value of an attribute that must exist on this entity.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the entity type was not constructed with the requested
+    /// attribute, matching [`Self::required_value`].
+    #[must_use]
+    pub fn required_base_value(&self, attribute: AttributeRef) -> f64 {
+        let Some(value) = self.get_base_value(attribute) else {
+            panic!("required attribute {} is missing", attribute.key);
+        };
+        value
+    }
+
     /// Gets the base value of an attribute
     #[must_use]
     pub fn get_base_value(&self, attribute: AttributeRef) -> Option<f64> {
@@ -663,6 +678,31 @@ impl AttributeMap {
         snapshots
     }
 
+    /// Returns every attribute to the default base value of `entity_type` with
+    /// no modifiers, as on a newly created entity.
+    pub(crate) fn reset_to_defaults(&mut self, entity_type: EntityTypeRef) {
+        let Self {
+            instances,
+            to_update,
+            to_sync,
+        } = self;
+        let defaults = Self::new_for_entity(entity_type).instances;
+        for (id, (slot, default)) in instances.iter_mut().zip(defaults).enumerate() {
+            let (Some(instance), Some(default)) = (slot.as_mut(), default) else {
+                continue;
+            };
+            let changed = instance.base_value.to_bits() != default.base_value.to_bits()
+                || !instance.modifiers.is_empty();
+            *instance = default;
+            if changed {
+                to_update.mark(id as u16);
+                if instance.attribute.syncable {
+                    to_sync.mark(id as u16);
+                }
+            }
+        }
+    }
+
     /// Removes all transient modifiers (e.g. on respawn)
     pub fn remove_all_transient(&mut self) {
         let Self {
@@ -705,6 +745,7 @@ impl AttributeMap {
 #[cfg(test)]
 mod tests {
     use simdnbt::owned::NbtTag;
+
     use steel_registry::{REGISTRY, init_vanilla_registry, vanilla_attributes, vanilla_entities};
 
     use super::*;

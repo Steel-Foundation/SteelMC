@@ -1,11 +1,10 @@
 use steel_registry::{blocks::block_state_ext::BlockStateExt, vanilla_blocks};
 use steel_utils::{BlockStateId, Direction, SectionPos};
 
-use crate::chunk::section::Sections;
-
 use super::{
     CHUNK_COLUMN_COUNT, CHUNK_EDGE, LightSectionRangeError, NEGATIVE_INFINITY, light_face_occludes,
 };
+use crate::chunk::section::Sections;
 
 /// Per-chunk cache of the lowest skylight source edge in each X/Z column.
 ///

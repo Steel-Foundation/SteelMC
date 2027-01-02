@@ -22,21 +22,16 @@ use steel_utils::{
     types::{self, UpdateFlags},
 };
 
-use crate::{
-    behavior::{
-        BlockBehavior, BlockPlaceContext, InteractionResult, InventoryAccess,
-        block::{
-            default_can_be_replaced, schedule_placed_liquid_tick,
-            schedule_water_tick_if_waterlogged,
-        },
-    },
-    entity::{Entity, projectile::Projectile},
-    player::{self, Player},
-    world::{
-        ClipHitResult, LevelAccessor, LevelReader, ScheduledTickAccess, World,
-        explosion::Explosion, game_event::GameEventContext,
-    },
+use crate::behavior::block::{
+    default_can_be_replaced, schedule_placed_liquid_tick, schedule_water_tick_if_waterlogged,
 };
+use crate::behavior::{BlockBehavior, BlockPlaceContext, InteractionResult, InventoryAccess};
+use crate::entity::Entity;
+use crate::entity::projectile::Projectile;
+use crate::player::{self, Player};
+use crate::world::explosion::Explosion;
+use crate::world::game_event::GameEventContext;
+use crate::world::{ClipHitResult, LevelAccessor, LevelReader, ScheduledTickAccess, World};
 
 const CANDLES_PROPERTY: &IntProperty = &BlockStateProperties::CANDLES;
 const LIT_PROPERTY: &BoolProperty = &BlockStateProperties::LIT;
@@ -174,7 +169,7 @@ impl BlockBehavior for CandleBlock {
         state: steel_utils::BlockStateId,
         world: &Arc<World>,
         hit: &ClipHitResult,
-        projectile: &dyn Projectile,
+        projectile: &Projectile<'_>,
     ) {
         let Some(lit_state) = Self::projectile_lit_state(state, projectile.is_on_fire()) else {
             return;
@@ -221,7 +216,7 @@ impl BlockBehavior for CandleBlock {
         fluid_state: FluidState,
     ) -> bool {
         if state.try_get_value(WATERLOGGED) != Some(false)
-            || fluid_state.fluid_id != &vanilla_fluids::WATER
+            || !fluid_state.is_source_of_type(&vanilla_fluids::WATER)
         {
             return false;
         }
@@ -240,11 +235,12 @@ impl BlockBehavior for CandleBlock {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use glam::DVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_items};
     use steel_utils::ChunkPos;
 
+    use super::*;
     use crate::{
         behavior::{PlacementOrientation, PlacementSource, init_behaviors},
         test_support::{TestLevel, fresh_test_world, insert_ready_full_chunk, test_world},

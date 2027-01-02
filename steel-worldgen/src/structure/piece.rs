@@ -1,20 +1,20 @@
 //! Runtime structure-piece payload model used by feature-stage placement.
 
 use glam::IVec3;
+
+use steel_registry::Registry;
 use steel_registry::structure::{
     LiquidSettingsData, OceanRuinBiomeTempData, RuinedPortalPlacementData,
 };
 use steel_registry::template_pool::Projection;
+use steel_registry::vanilla_blocks;
+use steel_utils::BlockStateId;
 use steel_utils::{BoundingBox, Direction, Identifier, Rotation};
 
 use super::{
     desert_pyramid, fortress, jigsaw, jungle_temple, mineshaft, ocean_monument, stronghold,
     swamp_hut,
 };
-
-use steel_registry::Registry;
-use steel_registry::vanilla_blocks;
-use steel_utils::BlockStateId;
 
 /// Vanilla's `StructurePiece` runtime state.
 #[derive(Debug, Clone)]

@@ -5,6 +5,7 @@ use std::str::FromStr;
 
 use simdnbt::owned::{NbtList, NbtTag, read_tag};
 use simdnbt::{FromNbtTag, ToNbtTag};
+
 use steel_utils::Identifier;
 use steel_utils::hash::{ComponentHasher, HashComponent};
 use steel_utils::nbt::vanilla_nbt_heap_size;
@@ -111,6 +112,7 @@ mod tests {
     use simdnbt::borrow::read_tag;
     use simdnbt::owned::{NbtList, NbtTag};
     use simdnbt::{FromNbtTag as _, ToNbtTag as _};
+
     use steel_utils::Identifier;
     use steel_utils::hash::HashComponent as _;
     use steel_utils::serial::{ReadFrom as _, WriteTo as _};

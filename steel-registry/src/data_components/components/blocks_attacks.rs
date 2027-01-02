@@ -4,6 +4,7 @@ use std::io::{Cursor, Error, Result, Write};
 
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
+
 use steel_math::{DEG_TO_RAD, DEGREE_90, clamp_f32, round_f32};
 use steel_utils::TICKS_PER_SECOND;
 use steel_utils::codec::VarInt;
@@ -429,13 +430,13 @@ impl BlocksAttacks {
         damage_type: &'static DamageType,
         dealt_damage: f32,
         angle: f64,
-    ) -> f32 {
+    ) -> Option<f32> {
         let blocked_damage = self
             .damage_reductions
             .iter()
             .map(|reduction| reduction.resolve(damage_type, dealt_damage, angle))
             .fold(0.0, |total, blocked| total + blocked);
-        clamp_f32(blocked_damage, 0.0, dealt_damage)
+        (blocked_damage > 0.0).then(|| blocked_damage.min(dealt_damage))
     }
 
     fn to_nbt_tag_ref(&self) -> NbtTag {
@@ -707,6 +708,7 @@ mod tests {
     use std::io::Cursor;
 
     use simdnbt::{FromNbtTag as _, ToNbtTag as _};
+
     use steel_utils::serial::{ReadFrom as _, WriteTo as _};
 
     use super::{BlocksAttacks, DamageReduction, ItemDamageFunction};

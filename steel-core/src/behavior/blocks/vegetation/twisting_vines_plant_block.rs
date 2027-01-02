@@ -1,10 +1,13 @@
-use rand::Rng;
 use std::sync::Arc;
+
+use rand::Rng;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::{item_stack::ItemStack, vanilla_blocks, vanilla_items};
 use steel_utils::{BlockPos, BlockStateId, Direction};
 
+use super::BlockRef;
 use crate::behavior::blocks::vegetation::bonemealable::{BonemealAction, Bonemealable};
 use crate::behavior::context::BlockPlaceContext;
 use crate::behavior::{
@@ -12,8 +15,6 @@ use crate::behavior::{
 };
 use crate::block_entity::SharedBlockEntity;
 use crate::world::{LevelReader, ScheduledTickAccess, World};
-
-use super::BlockRef;
 
 /// Vanilla `TwistingVinesPlantBlock` (body) survival.
 #[block_behavior]

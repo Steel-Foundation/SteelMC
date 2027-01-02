@@ -4,48 +4,42 @@ use std::{
     sync::{Arc, Weak},
 };
 
-use steel_registry::vanilla_menu_types;
-use steel_utils::Identifier;
 use text_components::TextComponent;
 
-use super::super::{
+use steel_registry::vanilla_menu_types;
+use steel_utils::Identifier;
+
+use crate::command::{
     brigadier::{CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandPermissionSource, CommandSource, SteelArgumentType, SteelCommandRuntime, argument,
         literal,
     },
-    registration::{CommandRegistration, CommandRegistrationError},
+    registration::CommandRegistration,
 };
-use crate::entity::Entity;
+use crate::entity::EntityMethods;
 use crate::inventory::menu::Menu;
 use crate::inventory::prelude::*;
 use crate::inventory::slots::CraftingHandler;
-use crate::permission::{PermissionExpr, PermissionKey, PermissionKeyError};
+use crate::permission::PermissionExpr;
 use crate::player::player_inventory::{PlayerInventory, armor_equipment};
-use crate::player::{Player, connection::NetworkConnection};
+use crate::player::{Player, PlayerSession, connection::NetworkConnection};
 
-const INVSEE_PERMISSION: &str = "steel.command.invsee";
-const MODIFY_PERMISSION: &str = "steel.command.invsee.modify";
+const INVSEE_PERMISSION: Identifier = Identifier::new_static("steel", "command.invsee");
+const MODIFY_PERMISSION: Identifier = Identifier::new_static("steel", "command.invsee.modify");
 
-pub(super) fn registration() -> Result<CommandRegistration<CommandSource>, CommandRegistrationError>
-{
+pub(super) fn registration() -> CommandRegistration<CommandSource> {
     let id = Identifier::from_steel("invsee");
-    let (access_permission, modify_permission) = invsee_permissions().map_err(|source| {
-        CommandRegistrationError::InvalidExplicitPermission {
-            id: id.clone(),
-            source,
-        }
-    })?;
-    Ok(
-        CommandRegistration::new(id, move |_| command(modify_permission))
-            .permission(access_permission),
-    )
+    let (access_permission, modify_permission) = invsee_permissions();
+    CommandRegistration::new(id, move |_| command(modify_permission))
+        .permission(access_permission)
+        .collection_permission(MODIFY_PERMISSION)
 }
 
-fn invsee_permissions() -> Result<(PermissionExpr, PermissionExpr), PermissionKeyError> {
-    let access = PermissionExpr::key(PermissionKey::parse(INVSEE_PERMISSION)?);
-    let modify = PermissionExpr::key(PermissionKey::parse(MODIFY_PERMISSION)?);
-    Ok((PermissionExpr::Any(vec![access, modify.clone()]), modify))
+fn invsee_permissions() -> (PermissionExpr, PermissionExpr) {
+    let access = PermissionExpr::key(INVSEE_PERMISSION);
+    let modify = PermissionExpr::key(MODIFY_PERMISSION);
+    (PermissionExpr::Any(vec![access, modify.clone()]), modify)
 }
 
 fn command(
@@ -147,7 +141,7 @@ fn invsee(container_id: u8, source: &Arc<Player>, target: &Arc<Player>, modify: 
     }
 
     b.build(InvseeMenuKind {
-        target: Arc::downgrade(target),
+        target: Arc::downgrade(&target.session),
         target_inventory_id: ContainerId::from_arc(&target.inventory),
         domain: target.get_world().domain().into(),
         modify,
@@ -159,7 +153,8 @@ fn invsee(container_id: u8, source: &Arc<Player>, target: &Arc<Player>, modify: 
 }
 
 struct InvseeMenuKind {
-    target: Weak<Player>,
+    /// The session identifies the active player across respawns.
+    target: Weak<PlayerSession>,
     target_inventory_id: ContainerId,
     domain: Box<str>,
     modify: bool,
@@ -240,7 +235,7 @@ impl MenuKind for InvseeMenuKind {
     }
 
     fn still_valid(&self, _behavior: &MenuBehavior, player: &Player) -> bool {
-        let Some(target) = self.target.upgrade() else {
+        let Some(target) = self.target() else {
             return false;
         };
         let player_world = player.get_world();
@@ -254,6 +249,12 @@ impl MenuKind for InvseeMenuKind {
 }
 
 impl InvseeMenuKind {
+    /// The target's live entity, while it still owns the viewed inventory.
+    fn target(&self) -> Option<Arc<Player>> {
+        let target = self.target.upgrade()?.current_player()?;
+        (ContainerId::from_arc(&target.inventory) == self.target_inventory_id).then_some(target)
+    }
+
     fn snapshot_inventory_before_click(&mut self, guard: &ContainerLockGuard) {
         if !self.modify {
             return;
@@ -282,7 +283,7 @@ impl InvseeMenuKind {
         if changed_slots.is_empty() {
             return;
         }
-        let Some(target) = self.target.upgrade() else {
+        let Some(target) = self.target() else {
             return;
         };
         target.request_inventory_resync(changed_slots);

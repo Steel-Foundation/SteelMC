@@ -40,10 +40,9 @@ mod tests {
     use steel_registry::init_vanilla_registry;
     use steel_registry::vanilla_blocks;
 
+    use super::MudBlock;
     use crate::behavior::block::BlockBehavior;
     use crate::entity::ai::path::PathComputationType;
-
-    use super::MudBlock;
 
     #[test]
     fn is_pathfindable_returns_false_for_all_types() {

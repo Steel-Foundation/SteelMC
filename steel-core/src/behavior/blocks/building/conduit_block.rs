@@ -1,5 +1,15 @@
 use std::sync::{Arc, Weak};
 
+use steel_macros::block_behavior;
+use steel_registry::block_entity_type::BlockEntityTypeRef;
+use steel_registry::blocks::{
+    BlockRef,
+    block_state_ext::BlockStateExt,
+    properties::{BlockStateProperties, BoolProperty},
+};
+use steel_registry::vanilla_block_entity_types;
+use steel_utils::{BlockPos, BlockStateId, Direction};
+
 use crate::{
     behavior::{
         BlockBehavior, BlockPlaceContext,
@@ -10,15 +20,6 @@ use crate::{
     fluid::{FluidStateExt as _, get_fluid_state},
     world::{ScheduledTickAccess, World},
 };
-use steel_macros::block_behavior;
-use steel_registry::block_entity_type::BlockEntityTypeRef;
-use steel_registry::blocks::{
-    BlockRef,
-    block_state_ext::BlockStateExt,
-    properties::{BlockStateProperties, BoolProperty},
-};
-use steel_registry::vanilla_block_entity_types;
-use steel_utils::{BlockPos, BlockStateId, Direction};
 
 /// Behavior for vanilla conduit blocks.
 #[block_behavior]

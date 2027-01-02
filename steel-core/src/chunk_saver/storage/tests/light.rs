@@ -1,24 +1,48 @@
 use super::*;
 
 #[test]
-fn persisted_light_is_ignored_before_light_status() {
-    let persistent = PersistentLightData {
-        block: vec![PersistentLightSection::Initialized {
-            section_index: 1,
-            data: vec![0xFF; DATA_LAYER_SIZE],
-        }],
-        sky: vec![PersistentLightSection::Initialized {
-            section_index: 1,
-            data: vec![0xFF; DATA_LAYER_SIZE],
-        }],
-    };
+fn initialized_chunk_restores_incoming_light_before_activating_sources() {
+    init_globals();
+    let mut incoming = ChunkLightData::for_valid_world_height(0, 16);
+    let mut block = LightSectionData::homogeneous(0);
+    block.set(4, 5, 0, 7);
+    *incoming
+        .block
+        .section_mut(0)
+        .expect("real section in range") = LightSection::visible(block);
+    *incoming.sky.section_mut(1).expect("top section in range") =
+        LightSection::visible(LightSectionData::homogeneous(14));
 
-    let light = ChunkStorage::persistent_to_light(&persistent, 0, 16, ChunkStatus::InitializeLight);
+    let pos = ChunkPos::new(0, 0);
+    let persistent = ChunkStorage::to_persistent(
+        &single_empty_section(),
+        None,
+        &[],
+        &[],
+        &[],
+        0,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        ChunkStorage::light_to_persistent(&incoming),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        pos,
+    );
+    let loaded = ChunkStorage::persistent_to_chunk(
+        &persistent,
+        pos,
+        ChunkStatus::InitializeLight,
+        0,
+        16,
+        Weak::new(),
+    );
 
-    assert!(matches!(
-        light.block.section(0),
-        Some(LightSection::Missing)
-    ));
+    assert_eq!(loaded.status, ChunkStatus::InitializeLight);
+    let light = loaded.chunk.light.read();
+    assert_eq!(light.block.get_light_value(BlockPos::new(4, 5, 0)), 7);
+    assert_eq!(visible_homogeneous_value(light.sky.section(1)), Some(14));
     assert!(matches!(light.sky.section(0), Some(LightSection::Missing)));
 }
 
@@ -26,9 +50,9 @@ fn persisted_light_is_ignored_before_light_status() {
 fn loaded_sky_light_fills_missing_sections_below_loaded_data_with_zero() {
     let persistent = PersistentLightData {
         block: Vec::new(),
-        sky: vec![PersistentLightSection::Initialized {
+        sky: vec![PersistentLightSection::VisibleHomogeneous {
             section_index: 2,
-            data: vec![0xFF; DATA_LAYER_SIZE],
+            value: 15,
         }],
     };
 
@@ -56,7 +80,7 @@ fn chunk_light_persistence_canonicalizes_visible_and_internal_sections() {
 
     assert_eq!(persistent.block.len(), 1);
     match &persistent.block[0] {
-        PersistentLightSection::Initialized {
+        PersistentLightSection::VisiblePacked {
             section_index,
             data,
         } => {
@@ -64,20 +88,23 @@ fn chunk_light_persistence_canonicalizes_visible_and_internal_sections() {
             assert_eq!(data.len(), DATA_LAYER_SIZE);
             assert_eq!(data[280], 0xC0);
         }
-        _ => panic!("block light should persist initialized data"),
+        _ => panic!("block light should persist packed data"),
     }
 
     assert_eq!(persistent.sky.len(), 2);
     assert!(matches!(
         persistent.sky[0],
-        PersistentLightSection::Internal {
+        PersistentLightSection::InternalHomogeneous {
             section_index: 0,
-            ..
+            value: 7,
         }
     ));
     assert!(matches!(
         persistent.sky[1],
-        PersistentLightSection::Uninitialized { section_index: 1 }
+        PersistentLightSection::VisibleHomogeneous {
+            section_index: 1,
+            value: 0,
+        }
     ));
 }
 
@@ -90,6 +117,7 @@ fn persistent_chunk_loads_chunk_owned_light_into_full_chunk() {
     let persistent_light = ChunkStorage::light_to_persistent(&light);
     let persistent = ChunkStorage::to_persistent(
         &single_empty_section(),
+        None,
         &[],
         &[],
         &[],
@@ -98,7 +126,6 @@ fn persistent_chunk_loads_chunk_owned_light_into_full_chunk() {
         Vec::new(),
         Vec::new(),
         persistent_light,
-        Vec::new(),
         Vec::new(),
         Vec::new(),
         Vec::new(),

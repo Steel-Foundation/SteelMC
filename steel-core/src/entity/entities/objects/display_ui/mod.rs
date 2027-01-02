@@ -1,4 +1,4 @@
-//! Display and UI entity implementations.
+//! Display and UI entities.
 
 mod item_frame;
 mod leash_fence_knot;

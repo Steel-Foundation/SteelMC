@@ -4,33 +4,33 @@ pub mod context;
 mod empty;
 mod flat;
 mod generation_chunk;
+pub(crate) mod noise_column;
 pub mod registry;
 mod surface_biomes;
 pub(crate) mod vanilla;
 
-pub use empty::EmptyChunkGenerator;
-pub use flat::FlatChunkGenerator;
-#[cfg(feature = "benchmark-support")]
-pub use generation_chunk::benchmark_support as generation_benchmark_support;
-pub use generation_chunk::{GenerationChunk, TerrainPhase};
-pub use vanilla::{
-    NoiseSpawnTarget, SteelPostNoiseState, VanillaGenerator, VanillaPostNoiseStateType,
-};
-
 use enum_dispatch::enum_dispatch;
 use glam::IVec3;
+
 use steel_registry::biome::BiomeRef;
 use steel_utils::random::{
     PositionalRandom as _, Random as _, RandomSource, RandomSplitter, name_hash::NameHash,
     xoroshiro::Xoroshiro,
 };
 use steel_utils::{BlockPos, ChunkPos};
+use steel_worldgen::noise::Beardifier;
 
 use self::context::{ChunkGeneratorType, EndGenerator, NetherGenerator, OverworldGenerator};
 use crate::chunk::Chunk;
+use crate::chunk::noise_biomes::NoiseBiomeChunk;
 use crate::worldgen::region::WorldGenRegion;
 use crate::worldgen::structure::StructureGenerator;
-use steel_worldgen::noise::Beardifier;
+pub use empty::EmptyChunkGenerator;
+pub use flat::FlatChunkGenerator;
+#[cfg(feature = "benchmark-support")]
+pub use generation_chunk::benchmark_support as generation_benchmark_support;
+pub use generation_chunk::{GenerationChunk, TerrainPhase};
+pub use vanilla::{NoiseSpawnTarget, VanillaGenerator};
 
 /// A trait for generating chunks.
 #[enum_dispatch]
@@ -43,6 +43,25 @@ pub trait ChunkGenerator: Send + Sync {
 
     /// Returns the generator biome at one quart position without requiring a loaded chunk.
     fn noise_biome(&self, quart_x: i32, quart_y: i32, quart_z: i32) -> BiomeRef;
+
+    /// Returns one biome per quart position in input order.
+    /// Earlier samples may affect how later ties are resolved.
+    fn noise_biomes(&self, positions: &[IVec3]) -> Vec<BiomeRef> {
+        positions
+            .iter()
+            .map(|pos| self.noise_biome(pos.x, pos.y, pos.z))
+            .collect()
+    }
+
+    /// Returns the closest matching biome using vanilla's 3D outward sample search.
+    fn find_closest_biome_3d(
+        &self,
+        origin: BlockPos,
+        search_radius: i32,
+        sample_resolution_horizontal: i32,
+        sample_resolution_vertical: i32,
+        allowed: &dyn Fn(BiomeRef) -> bool,
+    ) -> Option<(BlockPos, BiomeRef)>;
 
     /// Returns the climate-selected origin used by vanilla before searching for a safe spawn chunk.
     fn initial_spawn_search_origin(&self) -> BlockPos {
@@ -63,48 +82,17 @@ pub trait ChunkGenerator: Send + Sync {
     /// Creates the structures in a chunk.
     fn create_structures(&self, chunk: &Chunk);
 
-    /// Creates the biomes in a chunk.
-    fn create_biomes(&self, chunk: &Chunk);
+    /// Samples the biome source for every quart of a chunk.
+    fn create_noise_biomes(&self, chunk: &Chunk) -> NoiseBiomeChunk;
 
-    /// Builds vanilla's atomic Terrain generation step.
+    /// Builds the chunk's terrain from noise, surface rules and carvers.
+    ///
+    /// `beardifier` adapts the terrain to the structures that the chunk references, if any do.
     fn build_terrain(
         &self,
         chunk: GenerationChunk<'_, TerrainPhase>,
         beardifier: Option<&Beardifier>,
-        neighbor_biomes: &dyn Fn(IVec3) -> u16,
-    ) {
-        self.fill_from_noise(chunk, beardifier);
-        self.build_surface(chunk, neighbor_biomes);
-        self.apply_carvers(chunk);
-        chunk.clear_post_noise_state();
-    }
-
-    /// Fills the chunk with noise as part of Terrain generation.
-    ///
-    /// `beardifier` carries pre-collected structure-piece terrain adaptation. The caller
-    /// (production: noise stage; tests: harness) is responsible for walking the chunk's
-    /// structure references and building the beardifier — this trait stays free of any
-    /// cross-chunk lookup. `None` skips the integration entirely (cheaper than passing
-    /// an empty beardifier).
-    fn fill_from_noise(
-        &self,
-        chunk: GenerationChunk<'_, TerrainPhase>,
-        beardifier: Option<&Beardifier>,
     );
-
-    /// Builds the surface as part of Terrain generation.
-    ///
-    /// `neighbor_biomes` maps `(quart_x, quart_y, quart_z)` to a biome palette ID,
-    /// reading from neighbor chunk palettes for out-of-chunk biome lookups (matching
-    /// vanilla's `WorldGenRegion.getNoiseBiome`).
-    fn build_surface(
-        &self,
-        chunk: GenerationChunk<'_, TerrainPhase>,
-        neighbor_biomes: &dyn Fn(IVec3) -> u16,
-    );
-
-    /// Applies carvers as part of Terrain generation.
-    fn apply_carvers(&self, chunk: GenerationChunk<'_, TerrainPhase>);
 
     /// Creates the per-region random source exposed by vanilla `WorldGenRegion.getRandom()`.
     fn create_worldgen_region_random(&self, world_seed: i64, center: ChunkPos) -> RandomSource;
@@ -112,9 +100,9 @@ pub trait ChunkGenerator: Send + Sync {
     /// Applies structure piece placement and biome feature decorations.
     fn apply_biome_decorations(&self, region: &mut WorldGenRegion<'_>);
 
-    /// returns the biome zoom seed if this generator spawns original mobs
-    fn original_mob_spawn_biome_seed(&self) -> Option<i64> {
-        None
+    /// Returns whether chunks receive animals when they generate.
+    fn spawns_original_mobs(&self) -> bool {
+        false
     }
 }
 

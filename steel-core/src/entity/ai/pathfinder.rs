@@ -2,6 +2,7 @@
 
 use std::cmp::Ordering;
 
+use steel_math::length;
 use steel_utils::BlockPos;
 
 use crate::entity::ai::node::{Node, NodeHeap, Target};
@@ -163,17 +164,12 @@ impl PathFinder {
             .copied()
             .map(PathTarget::new)
             .collect::<Vec<_>>();
-        let from_point = NodePoint::from_node(evaluator.node(from)?);
-        let from_h = Self::get_best_h(evaluator.node(from)?, &mut target_entries);
-        {
-            let from_node = evaluator.node_mut(from)?;
-            from_node.g = 0.0;
-            from_node.h = from_h;
-            from_node.f = from_h;
-            from_node.walked_distance = 0.0;
-            from_node.came_from = None;
-            from_node.closed = false;
-        }
+        let from_node = evaluator.node_mut(from)?;
+        let from_point = NodePoint::from_node(from_node);
+        let from_h = Self::get_best_h(from_node, &mut target_entries);
+        from_node.h = from_h;
+        from_node.f = from_h;
+
         if !self.open_set.insert(evaluator.nodes_mut(), from) {
             return None;
         }
@@ -304,7 +300,7 @@ impl NodePoint {
         let yd = (other.y - self.y) as f32;
         let zd = (other.z - self.z) as f32;
 
-        (xd * xd + yd * yd + zd * zd).sqrt()
+        length(xd, yd, zd)
     }
 
     fn manhattan_to_node(self, other: &Node) -> f32 {

@@ -6,17 +6,19 @@
 //! - [`DataComponentPatch`] - Diff representation for network/storage
 //! - [`DataComponentType`] - Type-safe handle for accessing components
 
+use std::{
+    fmt::Debug,
+    io::{Cursor, Result, Write},
+    marker::PhantomData,
+};
+
 use rustc_hash::FxHashMap;
 use simdnbt::{
     FromNbtTag, ToNbtTag,
     borrow::{NbtTag as BorrowedNbtTag, read_tag},
     owned::{NbtCompound, NbtTag as OwnedNbtTag},
 };
-use std::{
-    fmt::Debug,
-    io::{Cursor, Result, Write},
-    marker::PhantomData,
-};
+use text_components::EmbeddedNbtCodec;
 
 use steel_utils::{
     DowncastType, DowncastTypeKey, Identifier,
@@ -24,7 +26,6 @@ use steel_utils::{
     hash::{ComponentHasher, HashComponent, HashEntry, sort_map_entries},
     serial::{ReadFrom, WriteTo},
 };
-use text_components::EmbeddedNbtCodec;
 
 use super::component_data::{Component, ComponentData};
 use super::components::{
@@ -47,14 +48,13 @@ pub(crate) use codecs::ValidatePersistentComponent;
 pub use codecs::{
     ComponentEntry, ComponentEntryRef, NbtReader, NbtWriter, NetworkReader, NetworkWriter,
 };
-pub use component_map::DataComponentMap;
-pub use patch::{ComponentPatchEntry, DataComponentPatch};
-pub use patch_persistence::component_try_into;
-
 use codecs::{
     PersistentCodecFns, hash_component, read_typed_nbt, read_typed_network, validate_component,
     write_typed_nbt, write_typed_network,
 };
+pub use component_map::DataComponentMap;
+pub use patch::{ComponentPatchEntry, DataComponentPatch};
+pub use patch_persistence::component_try_into;
 
 /// A typed handle for a data component.
 ///

@@ -1,12 +1,14 @@
+use std::collections::BTreeMap;
+
+use heck::ToUpperCamelCase;
+use quote::format_ident;
+use serde::{Deserialize, Deserializer, de::IgnoredAny};
+
 use super::{
     Compiler, TokenStream, ident, identifier,
     model::{Bounds, IntRange, yes},
     quote,
 };
-use heck::ToUpperCamelCase;
-use quote::format_ident;
-use serde::{Deserialize, Deserializer, de::IgnoredAny};
-use std::collections::BTreeMap;
 
 impl Compiler {
     pub(super) fn item_predicate(predicate: &ItemPredicate) -> TokenStream {

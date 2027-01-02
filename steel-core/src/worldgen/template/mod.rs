@@ -10,6 +10,9 @@ use simdnbt::borrow::{
     read_compound as read_borrowed_compound,
 };
 use simdnbt::owned::{NbtCompound, NbtTag};
+use text_components::TextComponent;
+use uuid::Uuid;
+
 use steel_registry::block_entity_type::BlockEntityTypeRef;
 use steel_registry::blocks::properties::Direction as BlockPropertyDirection;
 use steel_registry::blocks::properties::{BlockStateProperties, Half};
@@ -36,8 +39,8 @@ use steel_utils::value_providers::IntProvider;
 use steel_utils::{
     BlockPos, BlockStateId, BoundingBox, Direction, Identifier, Rotation, types::UpdateFlags,
 };
-use text_components::TextComponent;
-use uuid::Uuid;
+use steel_worldgen::state_resolver::WorldgenStateResolver;
+use steel_worldgen::structure::{StructureBlockIgnore, StructureMirror};
 
 use crate::behavior::BLOCK_BEHAVIORS;
 use crate::chunk::heightmap::HeightmapType;
@@ -46,8 +49,6 @@ use crate::entity::{
     MAX_ENTITY_TAGS,
 };
 use crate::worldgen::region::WorldGenRegion;
-use steel_worldgen::state_resolver::WorldgenStateResolver;
-use steel_worldgen::structure::{StructureBlockIgnore, StructureMirror};
 
 /// Loaded vanilla structure template payload.
 ///

@@ -1,7 +1,6 @@
-use std::io::{Cursor, Error, Write};
-
 #[cfg(all(target_arch = "x86_64", target_feature = "bmi2"))]
 use std::arch::x86_64::_pdep_u64;
+use std::io::{Cursor, Error, Write};
 
 use tokio::io::{AsyncRead, AsyncReadExt};
 
@@ -161,8 +160,9 @@ impl From<VarInt> for i32 {
 
 #[cfg(test)]
 mod var_int_tests {
-    use super::*;
     use std::io::Cursor;
+
+    use super::*;
 
     #[test]
     fn test_varint_read_write_negative() {
@@ -268,8 +268,9 @@ impl From<VarLong> for i64 {
 
 #[cfg(test)]
 mod var_long_tests {
-    use super::*;
     use std::io::Cursor;
+
+    use super::*;
 
     #[test]
     fn test_varlong_read_write() {

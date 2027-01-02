@@ -1,10 +1,11 @@
-use super::super::{
+use serde::Deserialize;
+
+use super::EntryExpansion;
+use crate::loot_tables::{
     Compiler, ident, identifier,
     model::{CompileEntry, Condition, Holder, LootTable, Modifier, one},
     quote,
 };
-use super::EntryExpansion;
-use serde::Deserialize;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,11 +28,11 @@ impl CompileEntry for ItemEntry {
             ..
         } = self;
         let item = ident(name);
-        Compiler::weighted_candidate(
+        EntryExpansion::Statements(Compiler::push_candidate(
             *weight,
             *quality,
             quote! { |ctx, output| output(ctx, ItemStack::new(&vanilla_items::#item)) },
-        )
+        ))
     }
 }
 
@@ -55,16 +56,18 @@ impl CompileEntry for DynamicEntry {
             quality,
             ..
         } = self;
-        let operation = format!(
-            "minecraft:dynamic entry '{name}': context-provided dynamic drops are not implemented"
-        );
-        // TODO: Emit context-provided named dynamic drops when selected, including
-        // decorated-pot sherds, instead of rejecting every dynamic entry.
-        Compiler::weighted_candidate(
+        let name = identifier(name);
+        let create = quote! {{
+            for item in ctx.dynamic_items(&#name) {
+                output(ctx, item)?;
+            }
+            Ok(())
+        }};
+        EntryExpansion::Statements(Compiler::push_candidate(
             *weight,
             *quality,
-            quote! { |ctx, _| ctx.unsupported(#operation) },
-        )
+            quote! { |ctx, output| #create },
+        ))
     }
 }
 
@@ -98,7 +101,11 @@ impl CompileEntry for LootTableEntry {
                 quote! { #function(ctx, output) }
             }
         };
-        Compiler::weighted_candidate(*weight, *quality, quote! { |ctx, output| #create })
+        EntryExpansion::Statements(Compiler::push_candidate(
+            *weight,
+            *quality,
+            quote! { |ctx, output| #create },
+        ))
     }
 }
 
@@ -115,7 +122,11 @@ pub struct EmptyEntry {
 
 impl CompileEntry for EmptyEntry {
     fn compile_expansion(&self, _compiler: &mut Compiler) -> EntryExpansion {
-        Compiler::weighted_candidate(self.weight, self.quality, quote! { |_, _| Ok(()) })
+        EntryExpansion::Statements(Compiler::push_candidate(
+            self.weight,
+            self.quality,
+            quote! { |_, _| Ok(()) },
+        ))
     }
 }
 
@@ -145,34 +156,32 @@ impl CompileEntry for TagEntry {
         } = self;
         let Some(tag_name) = items.strip_prefix('#') else {
             panic!(
-                "minecraft:tag entry has unsupported 'items' value {items:?}: \
-                 expected a named item tag starting with '#'; direct item holder sets are not implemented"
+                "minecraft:tag entry has unsupported 'items' value {items:?}: expected a named item tag starting with '#'; direct item holder sets are not implemented"
             );
         };
         let tag = identifier(tag_name);
         let missing_tag = format!("minecraft:tag entry: item tag '{items}' is not registered");
         if *expand {
-            EntryExpansion::Statements(quote! {{
-                let Some(items) = REGISTRY.items.get_tag(&#tag) else {
-                    return ctx.unsupported(#missing_tag);
-                };
-                for item in items {
-                    candidates.push(LootCandidate::new(#weight, #quality, ctx.luck, move |ctx, output| output(ctx, ItemStack::new(item))));
-                }
-            }})
-        } else {
-            Compiler::weighted_candidate(
+            let push = Compiler::push_candidate(
                 *weight,
                 *quality,
-                quote! { |ctx, output| {
-                        let Some(items) = REGISTRY.items.get_tag(&#tag) else {
-                            return ctx.unsupported(#missing_tag);
-                        };
-                        for item in items { output(ctx, ItemStack::new(item))?; }
-                        Ok(())
-                    }
-                },
-            )
+                quote! { move |ctx, output| output(ctx, ItemStack::new(item)) },
+            );
+            EntryExpansion::Statements(quote! {{
+                let Some(items) = REGISTRY.items.get_tag(&#tag) else { return ctx.unsupported(#missing_tag); };
+                for item in items { #push }
+            }})
+        } else {
+            let create = quote! {{
+                let Some(items) = REGISTRY.items.get_tag(&#tag) else { return ctx.unsupported(#missing_tag); };
+                for item in items { output(ctx, ItemStack::new(item))?; }
+                Ok(())
+            }};
+            EntryExpansion::Statements(Compiler::push_candidate(
+                *weight,
+                *quality,
+                quote! { |ctx, output| #create },
+            ))
         }
     }
 }

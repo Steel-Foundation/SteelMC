@@ -1,11 +1,5 @@
 //! Build script for steel-utils that generates translation constants.
 
-use chrono::{DateTime, Utc};
-use proc_macro2::TokenStream;
-use quote::quote;
-use reqwest::blocking::{self, Response};
-use serde::Deserialize;
-use sha1::{Digest, Sha1};
 use std::{
     env,
     fmt::Write as _,
@@ -17,6 +11,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+use jiff::Timestamp;
+use proc_macro2::TokenStream;
+use quote::quote;
+use reqwest::blocking::{self, Response};
+use serde::Deserialize;
+use sha1::{Digest, Sha1};
 use text_components::build::build_translations;
 
 #[path = "../../build/codegen.rs"]
@@ -425,10 +425,12 @@ fn build_version_constants(manifest_dir: &str) -> TokenStream {
     );
     let data_pack_version =
         format_pack_version(info.pack_version.data_major, info.pack_version.data_minor);
-    let build_time = DateTime::parse_from_rfc3339(&info.build_time)
+
+    let build_time = info
+        .build_time
+        .parse::<Timestamp>()
         .unwrap_or_else(|e| panic!("Failed to parse build_time {:?}: {e}", info.build_time))
-        .with_timezone(&Utc)
-        .format("%a %b %d %H:%M:%S UTC %Y")
+        .strftime("%a %b %d %H:%M:%S UTC %Y")
         .to_string();
 
     let VersionInfo {

@@ -7,6 +7,7 @@ use glam::DVec3;
 use rand::{Rng, RngExt, rng};
 use simdnbt::borrow::NbtCompound as NbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtList};
+
 use steel_math::DEGREE_360;
 use steel_registry::data_components::components::EntityData;
 use steel_registry::entity_type::{EntityTypeRef, MobCategory};
@@ -16,16 +17,19 @@ use steel_registry::{
 use steel_utils::entity_events::EntityStatus;
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::{NbtNumeric, merge_nbt_compounds};
+use steel_utils::random::RandomSource;
+use steel_utils::random::legacy_random::LegacyRandom;
 use steel_utils::types::Difficulty;
 use steel_utils::{BlockPos, Identifier, WorldAabb};
 
 use super::spawn_data::{EquipmentTable, SpawnData, WeightedSpawnData};
+use crate::entity::prelude::*;
 use crate::entity::{
-    Entity, EntitySpawnReason, Mob, SpawnPlacements, entity_loot_ref, living_loot_equipment,
+    EntitySpawnReason, Mob, SpawnPlacements, entity_loot_ref, living_loot_equipment,
     load_entity_recursive_owned, nbt_dvec3,
 };
 use crate::inventory::equipment::EquipmentSlot;
-use crate::loot::{LOOT_TABLES, LootContext, LootResult};
+use crate::loot::{LOOT_TABLES, LootContext, OperationResult};
 use crate::physics::{WorldCollisionProvider, has_collision};
 use crate::world::World;
 
@@ -428,13 +432,17 @@ impl BaseSpawner {
                 if !custom_rules.is_valid_position(world, spawn_block_pos) {
                     continue;
                 }
-            } else if !SpawnPlacements::check_spawner_spawn_rules(
-                entity_type,
-                world,
-                spawn_block_pos,
-                &mut random,
-            ) {
-                continue;
+            } else {
+                let mut spawn_rule_random =
+                    RandomSource::Legacy(LegacyRandom::from_seed(random.random::<u64>()));
+                if !SpawnPlacements::check_spawner_spawn_rules(
+                    entity_type,
+                    world,
+                    spawn_block_pos,
+                    &mut spawn_rule_random,
+                ) {
+                    continue;
+                }
             }
 
             let Some(loaded) = load_entity_recursive_owned(
@@ -462,7 +470,7 @@ impl BaseSpawner {
 
             let yaw = random.random::<f32>() * DEGREE_360;
             entity.snap_to(entity.position(), yaw, 0.0);
-            if let Some(mob) = entity.as_mob() {
+            if let Some(mob) = entity.cast::<Mob<'_>>() {
                 if (next_spawn_data.custom_spawn_rules.is_none()
                     && !mob.check_spawn_rules(world, EntitySpawnReason::Spawner))
                     || !mob.check_spawn_obstruction(world)
@@ -475,7 +483,7 @@ impl BaseSpawner {
                     let _ = mob.finalize_spawn(world, difficulty, EntitySpawnReason::Spawner, None);
                 }
                 if let Some(equipment) = &next_spawn_data.equipment
-                    && let Err(error) = equip_from_table(world, mob, equipment)
+                    && let Err(error) = equip_from_table(world, &mob, equipment)
                 {
                     log::error!("Failed to generate spawner equipment: {error}");
                 }
@@ -494,7 +502,7 @@ impl BaseSpawner {
                 spawn_block_pos,
                 &crate::world::game_event::GameEventContext::new(Some(entity.as_ref()), None),
             );
-            if entity.as_mob().is_some() {
+            if entity.is_type::<Mob<'_>>() {
                 entity.broadcast_entity_event(EntityStatus::SilverfishMergeAnim);
             }
             spawned_any = true;
@@ -619,13 +627,17 @@ fn random_spawn_position<R: Rng + ?Sized>(
     )
 }
 
-fn equip_from_table(world: &World, mob: &dyn Mob, equipment: &EquipmentTable) -> LootResult<()> {
+fn equip_from_table(
+    world: &World,
+    mob: &Mob<'_>,
+    equipment: &EquipmentTable,
+) -> OperationResult<()> {
     let Some(table) = LOOT_TABLES.by_key(&equipment.loot_table) else {
         return Ok(());
     };
 
-    let mob_equipment = living_loot_equipment(mob);
-    let entity_ref = entity_loot_ref(mob.as_entity_event_source(), Some(&mob_equipment));
+    let mob_equipment = living_loot_equipment(&mob.living());
+    let entity_ref = entity_loot_ref(mob.as_entity(), Some(&mob_equipment));
     let position = mob.position();
     let items = world.with_loot_random(Some(table), 0, |random| {
         let mut context = LootContext::new(random)

@@ -1,7 +1,5 @@
 //! Slots, client-sync state, and click handling shared by every menu.
 
-use crate::loot::LootResult;
-use crate::player::player_inventory::Prediction;
 use std::fmt;
 use std::{mem, sync::Arc};
 
@@ -18,6 +16,8 @@ use steel_registry::{
     item_stack::ItemStack, menu_type::MenuTypeRef,
 };
 
+use crate::loot::OperationResult;
+use crate::player::player_inventory::Prediction;
 use crate::{
     inventory::{
         click::{DragKind, MouseButton, QuickCraft, can_item_quick_replace},
@@ -109,7 +109,7 @@ impl MenuBehavior {
     /// # Errors
     /// Returns a loot preparation error if an access callback fails; the group's
     /// inventory locks have not yet been acquired.
-    pub fn lock_all_containers(&self) -> LootResult<ContainerLockGuard> {
+    pub fn lock_all_containers(&self) -> OperationResult<ContainerLockGuard> {
         ContainerLockGuard::lock_all(&self.container_refs)
     }
 
@@ -122,7 +122,7 @@ impl MenuBehavior {
     pub(crate) fn lock_all_containers_with(
         &self,
         additional: ContainerRef,
-    ) -> LootResult<ContainerLockGuard> {
+    ) -> OperationResult<ContainerLockGuard> {
         let mut container_refs = self.container_refs.clone();
         container_refs.push(additional);
         ContainerLockGuard::lock_all(&container_refs)
@@ -200,6 +200,45 @@ impl MenuBehavior {
     pub(crate) fn reset_quick_craft(&mut self) {
         self.quickcraft = None;
         self.quickcraft_slots.clear();
+    }
+
+    /// Returns the clicked stack and its working copy for a quick move from
+    /// `slot_index`, or `None` when the slot is out of range or empty.
+    pub(crate) fn quick_move_stacks(
+        &self,
+        guard: &ContainerLockGuard,
+        slot_index: usize,
+    ) -> Option<(ItemStack, ItemStack)> {
+        let clicked = self.slots.get(slot_index)?.get_item(guard).clone();
+        if clicked.is_empty() {
+            return None;
+        }
+        let remaining = clicked.clone();
+        Some((clicked, remaining))
+    }
+
+    /// Shared tail of a quick move that moved items out of `slot_index`: writes
+    /// the remainder back to the source slot and runs its take callbacks.
+    /// Returns the stack to report to the client.
+    pub(crate) fn finish_quick_move(
+        &self,
+        guard: &mut ContainerLockGuard,
+        slot_index: usize,
+        player: &Player,
+        clicked: &ItemStack,
+        remaining: &ItemStack,
+    ) -> ItemStack {
+        self.update_quick_move_source(guard, slot_index, remaining, clicked);
+        if remaining.count() == clicked.count() {
+            return ItemStack::empty();
+        }
+        let taken = clicked.copy_with_count(clicked.count - remaining.count);
+        let slot = &self.slots[slot_index];
+        slot.on_quick_craft(&taken, player);
+        if let Some(remainder) = slot.on_take(guard, &taken, player) {
+            player.add_item_or_drop_with_guard(guard, remainder, Prediction::Predicted);
+        }
+        clicked.clone()
     }
 
     /// Writes a quick-move remainder back to its source slot. Fake slots are
@@ -974,6 +1013,7 @@ fn hashed_stack_matches(hash: &HashedStack, item: &ItemStack) -> bool {
 /// Validates that the hashed component patch matches the local patch.
 fn validate_component_hashes(hashed: &HashedPatchMap, patch: &DataComponentPatch) -> bool {
     use rustc_hash::FxHashSet;
+
     use steel_registry::data_components::ComponentPatchEntry;
 
     // Removed components must match.

@@ -1,9 +1,10 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
+
+use futures::FutureExt;
 
 use super::*;
 use crate::chunk::chunk_request::{ChunkRequestLease, ChunkTicketKind};
-use futures::FutureExt;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 
 #[test]
 fn dropping_pending_radius_request_preserves_pearl_simulation() {
@@ -14,7 +15,7 @@ fn dropping_pending_radius_request_preserves_pearl_simulation() {
     let neighbor = ChunkPos::new(1, 0);
     let edge = ChunkPos::new(3, 0);
     // Keep the request pending without depending on generation timing.
-    chunk_map.stop_generation_refill_loop();
+    chunk_map.stop_generation_scheduler();
     let _runtime = chunk_map.chunk_runtime.enter();
     chunk_map.place_ender_pearl_ticket(center);
 
@@ -59,7 +60,7 @@ fn panicking_radius_callback_releases_its_request() {
     let world = &world_fixture.world;
     let chunk_map = &world.chunk_map;
     let center = ChunkPos::new(0, 0);
-    chunk_map.stop_generation_refill_loop();
+    chunk_map.stop_generation_scheduler();
     let holder = insert_ready_full_chunk(world, center);
 
     let result = catch_unwind(AssertUnwindSafe(|| {
@@ -80,7 +81,7 @@ fn cancelling_handle_releases_once_and_preserves_another_lease() {
     let world = &world_fixture.world;
     let chunk_map = &world.chunk_map;
     let center = ChunkPos::new(0, 0);
-    chunk_map.stop_generation_refill_loop();
+    chunk_map.stop_generation_scheduler();
     let _runtime = chunk_map.chunk_runtime.enter();
     let lease = ChunkRequestLease::new(
         Arc::clone(chunk_map),

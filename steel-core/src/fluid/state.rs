@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_math::vector;
 use steel_registry::REGISTRY;
 use steel_registry::blocks::BlockRef;
@@ -14,11 +15,11 @@ use steel_registry::blocks::properties::BlockStateProperties;
 use steel_registry::fluid::{FluidRef, FluidState};
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_blocks;
+use steel_registry::vanilla_fluids;
 use steel_utils::{BlockPos, BlockStateId, Direction};
 
 use crate::behavior::FLUID_BEHAVIORS;
 use crate::world::{LevelReader, World};
-use steel_registry::vanilla_fluids;
 
 const FLOW_BELOW_HEIGHT_OFFSET: f32 = 0.888_888_9;
 const FALLING_FLOW_DOWNWARD: f64 = -6.0;
@@ -61,7 +62,7 @@ pub fn fluid_state_to_block_with_existing(
         return REGISTRY.blocks.get_default_state_id(&vanilla_blocks::AIR);
     }
 
-    if fluid_id == &vanilla_fluids::WATER
+    if fluid_state.is_source_of_type(&vanilla_fluids::WATER)
         && existing_state
             .try_get_value(&BlockStateProperties::WATERLOGGED)
             .is_some()
@@ -212,7 +213,7 @@ where
         }
     }
 
-    if fluid_state.falling {
+    if fluid_state.is_falling() {
         for direction in Direction::HORIZONTAL {
             let neighbor_pos = direction.relative(pos);
             if is_solid_face_with(
@@ -268,6 +269,7 @@ where
         return true;
     }
 
+    // TODO: Exclude brittle ice too, like ice and frosted ice.
     let block = state.get_block();
     block != &vanilla_blocks::ICE
         && block != &vanilla_blocks::FROSTED_ICE
@@ -276,11 +278,11 @@ where
 
 #[cfg(test)]
 mod tests {
-    use crate::behavior::init_behaviors;
     use steel_registry::fluid::FluidStateExt as _;
     use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_fluids};
 
     use super::*;
+    use crate::behavior::init_behaviors;
 
     fn same_water(candidate: FluidState) -> bool {
         candidate.is_water()
@@ -292,27 +294,17 @@ mod tests {
         init_behaviors();
 
         let cases = [
-            (
-                &vanilla_fluids::WATER,
-                &vanilla_fluids::FLOWING_WATER,
-                &vanilla_blocks::WATER,
-            ),
-            (
-                &vanilla_fluids::LAVA,
-                &vanilla_fluids::FLOWING_LAVA,
-                &vanilla_blocks::LAVA,
-            ),
+            (&vanilla_fluids::WATER, &vanilla_blocks::WATER),
+            (&vanilla_fluids::LAVA, &vanilla_blocks::LAVA),
         ];
         let stone = REGISTRY.blocks.get_default_state_id(&vanilla_blocks::STONE);
-        for (source, flowing, block) in cases {
+        for (fluid, block) in cases {
             let base = REGISTRY.blocks.get_default_state_id(block);
             let mut states = vec![
-                (FluidState::source(source), 0),
-                (FluidState::flowing(flowing, 8, true), 8),
+                (FluidState::source(fluid), 0),
+                (FluidState::flowing(fluid, 8), 8),
             ];
-            states.extend(
-                (1..=7).map(|amount| (FluidState::flowing(flowing, amount, false), 8 - amount)),
-            );
+            states.extend((1..=7).map(|amount| (FluidState::flowing(fluid, amount), 8 - amount)));
             for (fluid_state, level) in states {
                 let expected = base.set_value(&BlockStateProperties::LEVEL, level);
                 assert_eq!(
@@ -334,13 +326,13 @@ mod tests {
     }
 
     #[test]
-    fn height_treats_source_and_flowing_variants_as_same_fluid_above() {
+    fn height_treats_source_and_flowing_states_as_same_fluid_above() {
         init_vanilla_registry();
 
         assert_eq!(
             get_height_with(
                 FluidState::source(&vanilla_fluids::WATER),
-                FluidState::flowing(&vanilla_fluids::FLOWING_WATER, 4, false),
+                FluidState::flowing(&vanilla_fluids::WATER, 4),
                 same_water,
             )
             .to_bits(),
@@ -348,7 +340,7 @@ mod tests {
         );
         assert_eq!(
             get_height_with(
-                FluidState::flowing(&vanilla_fluids::FLOWING_WATER, 4, false),
+                FluidState::flowing(&vanilla_fluids::WATER, 4),
                 FluidState::source(&vanilla_fluids::WATER),
                 same_water,
             )
@@ -382,7 +374,7 @@ mod tests {
             same_water,
             |fluid_pos| {
                 if fluid_pos == pos.east() {
-                    FluidState::flowing(&vanilla_fluids::FLOWING_WATER, 4, false)
+                    FluidState::flowing(&vanilla_fluids::WATER, 4)
                 } else {
                     FluidState::EMPTY
                 }
@@ -402,7 +394,7 @@ mod tests {
         let pos = BlockPos::new(0, 64, 0);
         let flow = get_flow_with(
             pos,
-            FluidState::flowing(&vanilla_fluids::FLOWING_WATER, 8, true),
+            FluidState::flowing(&vanilla_fluids::WATER, 8),
             same_water,
             |_fluid_pos| FluidState::EMPTY,
             |block_pos| {

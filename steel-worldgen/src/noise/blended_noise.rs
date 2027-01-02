@@ -1,14 +1,35 @@
 //! Float-based blended terrain noise from vanilla 26.3.
 
-use crate::noise::ImprovedNoise;
-use crate::random::RandomSource;
 use std::array;
 use std::simd::cmp::SimdPartialEq;
 use std::simd::num::SimdFloat;
 use std::simd::{Select, Simd};
+use std::sync::OnceLock;
+
 use steel_math::clamped_lerp;
 
+use crate::density::NoiseSettings;
+use crate::noise::ImprovedNoise;
+use crate::noise::improved_noise::{PreparedSmearedNoiseXz, PreparedSmearedNoiseY};
+use crate::random::RandomSource;
+
 const BASE_SCALE: f64 = 684.412;
+const LIMIT_OCTAVES: usize = 16;
+const MAIN_OCTAVES: usize = 8;
+const TOTAL_OCTAVES: usize = MAIN_OCTAVES + 2 * LIMIT_OCTAVES;
+const COLUMN_LANES: usize = if cfg!(target_feature = "avx512f") {
+    8
+} else {
+    4
+};
+
+type PreparedColumnY = PreparedSmearedNoiseY<COLUMN_LANES>;
+
+#[derive(Debug, Clone)]
+struct PreparedYGrid {
+    block_ys: Box<[i32]>,
+    layers: Box<[PreparedColumnY]>,
+}
 
 #[derive(Debug, Clone)]
 struct SmearedLayer {
@@ -26,11 +47,10 @@ struct SmearedStack {
 impl SmearedStack {
     fn create(
         random: &mut RandomSource,
-        first_octave: i32,
+        octaves: usize,
         smear_y_scale: f64,
         mut value_factor: f64,
     ) -> Self {
-        let octaves = (-first_octave + 1) as usize;
         value_factor /= 2.0_f64.powi(octaves as i32) - 1.0;
         let mut frequency = 1.0;
         let mut layers = Vec::with_capacity(octaves);
@@ -81,6 +101,44 @@ impl SmearedStack {
         }
         value
     }
+
+    fn prepare_y(&self, ys: Simd<f64, COLUMN_LANES>, prepared: &mut Vec<PreparedColumnY>) {
+        prepared.extend(self.layers.iter().map(|layer| {
+            layer
+                .noise
+                .prepare_smeared_noise_y(ys * Simd::splat(layer.frequency), layer.fudge_y_scale)
+        }));
+    }
+
+    fn prepare_xz<const OCTAVES: usize>(
+        &self,
+        x: f64,
+        z: f64,
+    ) -> [PreparedSmearedNoiseXz; OCTAVES] {
+        let mut prepared = [PreparedSmearedNoiseXz::default(); OCTAVES];
+        for (out, layer) in prepared.iter_mut().zip(&self.layers) {
+            *out = layer
+                .noise
+                .prepare_smeared_noise_xz(x * layer.frequency, z * layer.frequency);
+        }
+
+        prepared
+    }
+
+    #[inline]
+    fn sample_prepared(
+        &self,
+        xz: &[PreparedSmearedNoiseXz],
+        prepared: &[PreparedColumnY],
+    ) -> Simd<f32, COLUMN_LANES> {
+        let mut value = Simd::splat(0.0_f32);
+        for ((layer, xz), y) in self.layers.iter().zip(xz).zip(prepared) {
+            value +=
+                Simd::splat(layer.amplitude) * layer.noise.sample_prepared_smeared_noise(xz, y);
+        }
+
+        value
+    }
 }
 
 /// Runtime counterpart of vanilla's 26.3 `BlendedNoise` sampler.
@@ -96,6 +154,7 @@ pub struct BlendedNoise {
     y_multiplier: f64,
     main_xz_scale: f64,
     main_y_scale: f64,
+    column_y_grid: OnceLock<PreparedYGrid>,
 }
 
 impl BlendedNoise {
@@ -117,21 +176,22 @@ impl BlendedNoise {
         Self {
             min_limit_noise: SmearedStack::create(
                 random,
-                -15,
+                LIMIT_OCTAVES,
                 limit_smear_scale_y,
                 f64::from(0.999_984_74_f32),
             ),
             max_limit_noise: SmearedStack::create(
                 random,
-                -15,
+                LIMIT_OCTAVES,
                 limit_smear_scale_y,
                 f64::from(0.999_984_74_f32),
             ),
-            main_noise: SmearedStack::create(random, -7, main_smear_scale_y, 12.75),
+            main_noise: SmearedStack::create(random, MAIN_OCTAVES, main_smear_scale_y, 12.75),
             xz_multiplier,
             y_multiplier,
             main_xz_scale: xz_multiplier / xz_factor,
             main_y_scale: y_multiplier / y_factor,
+            column_y_grid: OnceLock::new(),
         }
     }
 
@@ -178,30 +238,116 @@ impl BlendedNoise {
             block_ys * Simd::splat(self.main_y_scale),
             block_z * self.main_xz_scale,
         );
+        Self::blend_y(
+            main,
+            || {
+                self.min_limit_noise
+                    .sample_y_simd(limit_x, limit_ys, limit_z)
+            },
+            || {
+                self.max_limit_noise
+                    .sample_y_simd(limit_x, limit_ys, limit_z)
+            },
+        )
+    }
+
+    #[inline]
+    fn blend_y<const N: usize>(
+        main: Simd<f32, N>,
+        minimum: impl FnOnce() -> Simd<f32, N>,
+        maximum: impl FnOnce() -> Simd<f32, N>,
+    ) -> Simd<f32, N> {
         let alpha = (main + Simd::splat(0.5_f32))
             .simd_max(Simd::splat(0.0))
             .simd_min(Simd::splat(1.0));
         if alpha.simd_eq(Simd::splat(0.0)).all() {
-            return self
-                .min_limit_noise
-                .sample_y_simd(limit_x, limit_ys, limit_z);
+            return minimum();
         }
+
         if alpha.simd_eq(Simd::splat(1.0)).all() {
-            return self
-                .max_limit_noise
-                .sample_y_simd(limit_x, limit_ys, limit_z);
+            return maximum();
         }
-        let minimum = self
-            .min_limit_noise
-            .sample_y_simd(limit_x, limit_ys, limit_z);
-        let maximum = self
-            .max_limit_noise
-            .sample_y_simd(limit_x, limit_ys, limit_z);
+
+        let minimum = minimum();
+        let maximum = maximum();
         let interpolated = minimum + alpha * (maximum - minimum);
         let result = alpha
             .simd_eq(Simd::splat(0.0))
             .select(minimum, interpolated);
         alpha.simd_eq(Simd::splat(1.0)).select(maximum, result)
+    }
+
+    fn prepare_y_grid<S: NoiseSettings>(&self) -> PreparedYGrid {
+        let cell_height = S::CELL_HEIGHT;
+        let first = S::MIN_Y.div_euclid(cell_height);
+        let block_ys: Box<[_]> = (first..=first + S::HEIGHT / cell_height)
+            .map(|cell_y| cell_y * cell_height)
+            .collect();
+        let (batches, _) = block_ys.as_chunks::<COLUMN_LANES>();
+        let mut layers = Vec::with_capacity(batches.len() * TOTAL_OCTAVES);
+        for batch in batches {
+            let ys = Simd::from_array(batch.map(f64::from));
+            let limit_ys = ys * Simd::splat(self.y_multiplier);
+            self.main_noise
+                .prepare_y(ys * Simd::splat(self.main_y_scale), &mut layers);
+            self.min_limit_noise.prepare_y(limit_ys, &mut layers);
+            self.max_limit_noise.prepare_y(limit_ys, &mut layers);
+        }
+
+        PreparedYGrid {
+            block_ys,
+            layers: layers.into_boxed_slice(),
+        }
+    }
+
+    /// Samples the dimension's corner grid with Y setup shared across columns
+    /// and X/Z setup shared across batches of a column.
+    /// Arbitrary coordinate slices use the general column sampler.
+    pub fn compute_grid_column<S: NoiseSettings>(
+        &self,
+        block_x: i32,
+        block_ys: &[i32],
+        block_z: i32,
+        out: &mut [f32],
+    ) {
+        let grid = self
+            .column_y_grid
+            .get_or_init(|| self.prepare_y_grid::<S>());
+        if block_ys != grid.block_ys.as_ref() || out.len() < block_ys.len() {
+            self.compute_column(block_x, block_ys, block_z, out);
+            return;
+        }
+
+        let (batches, tail) = out[..block_ys.len()].as_chunks_mut::<COLUMN_LANES>();
+        let limit_x = f64::from(block_x) * self.xz_multiplier;
+        let limit_z = f64::from(block_z) * self.xz_multiplier;
+        let main_x = f64::from(block_x) * self.main_xz_scale;
+        let main_z = f64::from(block_z) * self.main_xz_scale;
+        let main_axes = self.main_noise.prepare_xz::<MAIN_OCTAVES>(main_x, main_z);
+        let minimum_axes = self
+            .min_limit_noise
+            .prepare_xz::<LIMIT_OCTAVES>(limit_x, limit_z);
+        let maximum_axes = self
+            .max_limit_noise
+            .prepare_xz::<LIMIT_OCTAVES>(limit_x, limit_z);
+        let (layer_batches, _) = grid.layers.as_chunks::<TOTAL_OCTAVES>();
+        for (out, layers) in batches.iter_mut().zip(layer_batches) {
+            let (main, limit) = layers.split_at(MAIN_OCTAVES);
+            let (minimum, maximum) = limit.split_at(LIMIT_OCTAVES);
+            *out = Self::blend_y(
+                self.main_noise.sample_prepared(&main_axes, main),
+                || self.min_limit_noise.sample_prepared(&minimum_axes, minimum),
+                || self.max_limit_noise.sample_prepared(&maximum_axes, maximum),
+            )
+            .to_array();
+        }
+
+        self.compute_column(
+            block_x,
+            &block_ys[block_ys.len() - tail.len()..],
+            block_z,
+            tail,
+        );
     }
 
     /// Samples one X/Z column into the supplied float buffer.

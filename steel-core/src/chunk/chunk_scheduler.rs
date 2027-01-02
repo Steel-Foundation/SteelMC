@@ -7,9 +7,13 @@ use std::{
 };
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use steel_registry::steel_ticket_types::CHUNK_REQUEST;
-use steel_utils::{ChunkPos, locks::SyncMutex};
 use uuid::Uuid;
+
+use steel_registry::steel_ticket_types::CHUNK_REQUEST;
+use steel_utils::{
+    ChunkPos,
+    locks::{AsyncNotify, SyncMutex},
+};
 
 use crate::chunk::gameplay_chunk_lookup_cache::GameplayChunkLookupCacheStats;
 use crate::chunk::{
@@ -56,11 +60,9 @@ pub struct ChunkMapSchedulingTimings {
     pub rebuilt_ticking_chunk_count: usize,
     /// Scoped holder-cache activity during readiness reconciliation.
     pub lookup_cache: GameplayChunkLookupCacheStats,
-    /// Time spent creating or updating chunk-generation tasks.
-    pub schedule_generation: Duration,
     /// Number of holders scheduled for generation.
     pub scheduled_count: usize,
-    /// Time spent refilling generation worker slots.
+    /// Time spent waking DAG generation workers.
     pub run_generation: Duration,
     /// Time spent processing physical chunk unloads.
     pub process_unloads: Duration,
@@ -280,6 +282,7 @@ pub(crate) struct ChunkSchedulingCoordinator {
     ticket_ingress: SyncMutex<TicketOperationIngress>,
     trackers: SyncMutex<ChunkSchedulingTrackers>,
     committed_receipt: AtomicU64,
+    receipt_committed: AsyncNotify,
 }
 
 impl ChunkSchedulingCoordinator {
@@ -303,6 +306,7 @@ impl ChunkSchedulingCoordinator {
             )),
             trackers: SyncMutex::new(ChunkSchedulingTrackers { load, simulation }),
             committed_receipt: AtomicU64::new(ChunkTicketReceipt::INITIAL.0),
+            receipt_committed: AsyncNotify::new(),
         }
     }
 
@@ -413,14 +417,23 @@ impl ChunkSchedulingCoordinator {
     }
 
     pub fn publish_committed(&self, receipt: ChunkTicketReceipt) {
-        let _ = self
+        let previous = self
             .committed_receipt
             .fetch_max(receipt.0, Ordering::Release);
+        if previous < receipt.0 {
+            self.receipt_committed.notify_waiters();
+        }
     }
 
     #[must_use]
     pub fn is_receipt_committed(&self, receipt: ChunkTicketReceipt) -> bool {
         self.committed_receipt.load(Ordering::Acquire) >= receipt.0
+    }
+
+    pub(crate) async fn wait_for_receipt(&self, receipt: ChunkTicketReceipt) {
+        self.receipt_committed
+            .wait_for(|| self.is_receipt_committed(receipt))
+            .await;
     }
 }
 
@@ -428,9 +441,10 @@ impl ChunkSchedulingCoordinator {
 mod tests {
     use std::iter;
 
+    use uuid::Uuid;
+
     use super::*;
     use crate::chunk::chunk_ticket_manager::ChunkTicketLevel;
-    use uuid::Uuid;
 
     const TEST_VIEW_DISTANCE_CHUNKS: u8 = 4;
     const TEST_SIMULATION_DISTANCE_CHUNKS: u8 = 4;

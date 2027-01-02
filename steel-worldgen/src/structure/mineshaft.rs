@@ -2,6 +2,7 @@
 //! immediately after creation, before processing the next sibling.
 
 use glam::IVec3;
+
 use steel_registry::structure::{MineshaftTypeData, StructureConfigData, StructureData};
 use steel_utils::random::Random;
 use steel_utils::random::legacy_random::LegacyRandom;

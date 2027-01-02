@@ -1,10 +1,11 @@
 use std::borrow::Cow;
 
+use text_components::{TextComponent, content::Content, translation::TranslatedMessage};
+
 use steel_registry::{
     data_components::vanilla_components::{ITEM_NAME, POTION_CONTENTS},
     item_stack::ItemStack,
 };
-use text_components::{TextComponent, content::Content, translation::TranslatedMessage};
 
 pub(super) fn default_name(stack: &ItemStack) -> Cow<'_, TextComponent> {
     stack
@@ -49,22 +50,21 @@ pub(super) fn potion_name(stack: &ItemStack) -> Cow<'_, TextComponent> {
 
 #[cfg(test)]
 mod tests {
+    use text_components::{TextComponent, content::Content};
+
+    use steel_registry::data_components::components::{
+        GlobalPos, LodestoneTracker, PotionContents,
+    };
+    use steel_registry::data_components::vanilla_components::{
+        BASE_COLOR, ITEM_NAME, LODESTONE_TRACKER, POTION_CONTENTS, PROFILE,
+    };
+    use steel_registry::dye_color::DyeColor;
+    use steel_registry::item_stack::ItemStack;
+    use steel_registry::resolvable_profile::{PlayerSkinPatch, ResolvableProfile};
     use steel_registry::{
-        REGISTRY, RegistryExt, RegistryReference,
-        data_components::{
-            components::{GlobalPos, LodestoneTracker, PotionContents},
-            vanilla_components::{
-                BASE_COLOR, ITEM_NAME, LODESTONE_TRACKER, POTION_CONTENTS, PROFILE,
-            },
-        },
-        dye_color::DyeColor,
-        init_vanilla_registry,
-        item_stack::ItemStack,
-        resolvable_profile::{PlayerSkinPatch, ResolvableProfile},
-        vanilla_items,
+        REGISTRY, RegistryExt, RegistryReference, init_vanilla_registry, vanilla_items,
     };
     use steel_utils::{BlockPos, Identifier};
-    use text_components::{TextComponent, content::Content};
 
     use crate::behavior::{ITEM_BEHAVIORS, init_behaviors};
 

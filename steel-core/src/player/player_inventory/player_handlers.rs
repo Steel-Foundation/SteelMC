@@ -1,20 +1,8 @@
 use std::{f32::consts::TAU, mem, sync::Arc};
 
-use crate::{
-    entity::{ContainerUser, Entity, LivingEntity as _, RemovalReason, entities::ItemEntity},
-    inventory::{
-        click::Click,
-        container::{Container, CraftingContainer, clear_or_count_matching_stack},
-        lock::{ContainerId, ContainerLockGuard},
-        menu::{
-            Menu,
-            kinds::{INVENTORY_MENU_CONTAINER_ID, InventoryKind},
-        },
-        slots::CraftingHandler,
-    },
-    player::{Player, connection::NetworkConnection as _},
-};
 use glam::DVec3;
+use text_components::TextComponent;
+
 use steel_math::trig;
 use steel_protocol::packets::game::SSeenAdvancement::Opened;
 use steel_protocol::packets::game::{
@@ -35,13 +23,23 @@ use steel_utils::{
     translations,
     types::{GameType, InteractionHand},
 };
-use text_components::TextComponent;
 
 use super::{
     DeferredMenuAction, MenuItemDisposition, MenuOpenContext, MenuRemovalStatus, OpenMenuDispatch,
     OpenMenuUnavailable, PendingMenuOpen, PlayerInventory, Prediction, PreparedMenu,
     TerminalMenuRemoval,
 };
+use crate::entity::entities::ItemEntity;
+use crate::entity::prelude::*;
+use crate::entity::{ContainerUser, Entity, RemovalReason};
+use crate::inventory::click::Click;
+use crate::inventory::container::{Container, CraftingContainer, clear_or_count_matching_stack};
+use crate::inventory::lock::{ContainerId, ContainerLockGuard};
+use crate::inventory::menu::Menu;
+use crate::inventory::menu::kinds::{INVENTORY_MENU_CONTAINER_ID, InventoryKind};
+use crate::inventory::slots::CraftingHandler;
+use crate::player::Player;
+use crate::player::connection::NetworkConnection as _;
 
 impl Player {
     fn take_open_menu_for_callback(
@@ -289,7 +287,7 @@ impl Player {
     /// This is the common implementation shared between inventory menu and
     /// external menus (crafting table, chest, etc.).
     fn process_container_click(&self, menu: &mut Menu, packet: SContainerClick) {
-        if self.game_mode() == GameType::Spectator || self.get_health() <= 0.0 {
+        if self.game_mode() == GameType::Spectator || self.living().health() <= 0.0 {
             menu.behavior_mut()
                 .send_all_data_to_remote(&self.connection);
             return;
@@ -502,8 +500,8 @@ impl Player {
             return;
         };
 
-        if changed && self.active_item_use_hand() == Some(InteractionHand::MainHand) {
-            self.stop_using_item();
+        if changed && self.living().active_item_use_hand() == Some(InteractionHand::MainHand) {
+            self.living().stop_using_item();
         }
         self.reset_last_action_time();
     }
@@ -512,7 +510,10 @@ impl Player {
     pub fn handle_seen_advancement(&self, packet: SSeenAdvancement) {
         if let Opened(tab_id) = packet {
             REGISTRY.advancements.with_value_by_key(&tab_id, |adv| {
-                self.advancements.lock().set_selected_tab(self, Some(adv));
+                self.session
+                    .advancements
+                    .lock()
+                    .set_selected_tab(self, Some(adv));
             });
         }
     }
@@ -716,6 +717,40 @@ impl Player {
     /// reusable because Steel keeps one `Player` across world changes.
     pub fn remove_all_menus(&self) -> MenuRemovalStatus {
         self.remove_all_menus_with_disposition(self.default_menu_item_disposition())
+    }
+
+    /// Clones cursor and transient input items from the player's menus for crash-safe live saves.
+    #[must_use]
+    pub(in crate::player) fn snapshot_transient_menu_items(&self) -> Vec<ItemStack> {
+        let mut items = Vec::new();
+        self.inventory_menu
+            .lock()
+            .snapshot_transient_items(&mut items);
+        if let Some(menu) = self.open_menu.lock().menu.as_ref() {
+            menu.snapshot_transient_items(&mut items);
+        }
+        items
+    }
+
+    /// Returns saved menu items that have not been handed back yet.
+    pub(in crate::player) fn pending_menu_items(&self) -> Vec<ItemStack> {
+        self.residence.lock().pending_menu_items.clone()
+    }
+
+    /// Replaces the saved menu items for [`Self::give_pending_menu_items`] to hand back.
+    pub(in crate::player) fn set_pending_menu_items(&self, items: Vec<ItemStack>) {
+        self.residence.lock().pending_menu_items = items;
+    }
+
+    /// Hands back saved menu items, dropping what does not fit in the inventory.
+    ///
+    /// The player must already be in the world. Until then the items stay pending, and a save
+    /// includes them.
+    pub(crate) fn give_pending_menu_items(&self) {
+        let items = mem::take(&mut self.residence.lock().pending_menu_items);
+        for item in items {
+            self.add_item_or_drop(item, Prediction::ServerOnly);
+        }
     }
 
     pub(in crate::player) fn remove_all_menus_with_disposition(
@@ -1061,7 +1096,7 @@ impl Player {
         let pos = self.position();
         let (yaw, pitch) = self.rotation();
 
-        let spawn_y = self.get_eye_y() - 0.3;
+        let spawn_y = self.eye_y() - 0.3;
 
         let velocity = if throw_randomly {
             let power = rand::random_range(0.0..0.5);
@@ -1115,7 +1150,7 @@ impl Player {
     /// Returns false if the player is dead, removed, or has a flag preventing item drops.
     #[must_use]
     pub fn can_drop_items(&self) -> bool {
-        Entity::is_alive(self)
+        self.is_alive()
     }
 
     /// Returns whether items from a closing menu (crafting grid, anvil inputs,
@@ -1143,7 +1178,8 @@ impl Player {
     fn default_menu_item_disposition(&self) -> MenuItemDisposition {
         let removed_outside_world_change =
             self.is_removed() && self.removal_reason() != Some(RemovalReason::ChangedWorld);
-        if removed_outside_world_change || self.connection.closed() || self.get_health() <= 0.0 {
+        if removed_outside_world_change || self.connection.closed() || self.living().health() <= 0.0
+        {
             MenuItemDisposition::Drop
         } else {
             MenuItemDisposition::ReturnToInventory

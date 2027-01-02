@@ -1,12 +1,15 @@
 use reqwest::Url;
 use serde::Deserialize;
+
 use steel_core::{
     chunk::chunk_ticket_manager::MAX_SUPPORTED_VIEW_DISTANCE,
     config::{
         CompressionInfo, DEFAULT_MAX_CHAINED_NEIGHBOR_UPDATES, DEFAULT_SPAM_THRESHOLD_SECONDS,
-        RuntimeConfig, ServerLinks, validate_login_security,
+        DEFAULT_SPAWN_PROTECTION_RADIUS, RuntimeConfig, ServerLinks, validate_login_security,
     },
 };
+
+use super::proxy::ProxySettings;
 
 const fn default_spam_threshold_seconds() -> i32 {
     DEFAULT_SPAM_THRESHOLD_SECONDS
@@ -14,6 +17,10 @@ const fn default_spam_threshold_seconds() -> i32 {
 
 const fn default_max_chained_neighbor_updates() -> i32 {
     DEFAULT_MAX_CHAINED_NEIGHBOR_UPDATES
+}
+
+const fn default_spawn_protection_radius() -> i32 {
+    DEFAULT_SPAWN_PROTECTION_RADIUS
 }
 
 /// Steel config minimum for packet compression threshold, in bytes.
@@ -43,6 +50,9 @@ pub struct ServerConfig {
     pub view_distance: u8,
     /// The simulation distance of the server.
     pub simulation_distance: u8,
+    /// Horizontal spawn protection radius in blocks. Nonpositive values disable it.
+    #[serde(default = "default_spawn_protection_radius")]
+    pub spawn_protection_radius: i32,
     /// Maximum queued neighbor-update tasks in one chained run; negative means unlimited.
     #[serde(default = "default_max_chained_neighbor_updates")]
     pub max_chained_neighbor_updates: i32,
@@ -84,16 +94,22 @@ pub struct ServerConfig {
     /// If this is equal to 0, no kicking will happen.
     #[serde(default)]
     pub player_idle_timeout: i32,
+    /// Proxy player info forwarding (`[server.proxy]`).
+    #[serde(default)]
+    pub proxy: ProxySettings,
 }
 
 impl ServerConfig {
     /// Extracts the `RuntimeConfig` from this full config.
-    #[must_use]
-    pub fn into_runtime_config(self) -> RuntimeConfig {
-        RuntimeConfig {
+    ///
+    /// # Errors
+    /// Returns an error if the proxy settings are invalid or their secret file cannot be read.
+    pub fn into_runtime_config(self) -> Result<RuntimeConfig, String> {
+        Ok(RuntimeConfig {
             max_players: self.max_players,
             view_distance: self.view_distance,
             simulation_distance: self.simulation_distance,
+            spawn_protection_radius: self.spawn_protection_radius,
             max_chained_neighbor_updates: self.max_chained_neighbor_updates,
             online_mode: self.online_mode,
             auth_server: self.auth_server,
@@ -112,7 +128,8 @@ impl ServerConfig {
             packet_workers: self.threads.packet_workers,
             chunk_generation_threads: self.threads.chunk_generation,
             chunk_encoding_threads: self.threads.chunk_encoding,
-        }
+            proxy: self.proxy.into_runtime()?,
+        })
     }
 }
 
@@ -139,7 +156,12 @@ pub struct ThreadConfig {
 /// # Errors
 /// This function will return an error if the configuration is invalid.
 pub(super) fn validate(config: &ServerConfig) -> Result<(), &'static str> {
-    validate_login_security(config.online_mode, config.encryption)?;
+    validate_login_security(
+        config.online_mode,
+        config.encryption,
+        config.proxy.is_forwarding(),
+    )?;
+    config.proxy.validate()?;
     if !config.allow_extended_view_distance && !(1..=32).contains(&config.view_distance) {
         return Err("View distance must in range 1..32");
     }
@@ -183,13 +205,21 @@ pub(super) fn validate(config: &ServerConfig) -> Result<(), &'static str> {
             return Err("Compression level must be between 1 and 9");
         }
     }
-    if config.enforce_secure_chat {
-        if !config.online_mode {
-            return Err("online_mode must be true when enforce_secure_chat is enabled");
-        }
-        if !config.encryption {
-            return Err("encryption must be true when enforce_secure_chat is enabled");
-        }
+    if !config.enforce_secure_chat {
+        return Ok(());
+    }
+    if config.proxy.is_forwarding() {
+        return if config.proxy.online_mode {
+            Ok(())
+        } else {
+            Err("proxy.online_mode must be true when enforce_secure_chat is enabled")
+        };
+    }
+    if !config.online_mode {
+        return Err("online_mode must be true when enforce_secure_chat is enabled");
+    }
+    if !config.encryption {
+        return Err("encryption must be true when enforce_secure_chat is enabled");
     }
     Ok(())
 }

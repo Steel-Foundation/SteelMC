@@ -9,9 +9,8 @@ use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId, Direction};
 
 use crate::behavior::BLOCK_BEHAVIORS;
-use crate::world::{LevelReader, SignalQueryContext, World};
-
 use crate::behavior::blocks::redstone::java_hash::sort_small_map_positions;
+use crate::world::{LevelReader, SignalQueryContext, World};
 
 /// Persistent evaluator used by `RedStoneWireBlock` when redstone experiments are disabled.
 pub(super) struct DefaultRedstoneWireEvaluator {

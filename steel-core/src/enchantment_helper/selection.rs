@@ -48,8 +48,8 @@ pub(crate) fn get_enchantment_cost<R: Random>(
     }
 }
 
-/// Selects enchantments for an enchanting table offer
-pub(crate) fn select_enchantment<R: Random>(
+/// Selects enchantments for an enchanting table offer or a level-based loot roll.
+pub(crate) fn select_enchantment<R: Random + ?Sized>(
     random: &mut R,
     stack: &ItemStack,
     enchantment_cost: i32,
@@ -60,10 +60,10 @@ pub(crate) fn select_enchantment<R: Random>(
         return results;
     };
     let enchantability = enchantable.value();
-    let mut cost = enchantment_cost
-        + 1
+    let bonus = 1
         + random.next_i32_bounded(enchantability / ENCHANTABILITY_RANDOM_DIVISOR + 1)
         + random.next_i32_bounded(enchantability / ENCHANTABILITY_RANDOM_DIVISOR + 1);
+    let mut cost = enchantment_cost.wrapping_add(bonus);
     let random_span = (random.next_f32() + random.next_f32() - 1.0) * COST_VARIATION;
     cost = round_f32(cost as f32 + cost as f32 * random_span).max(1);
 

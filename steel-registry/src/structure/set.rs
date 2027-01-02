@@ -4,9 +4,11 @@
 //! the vanilla datapack JSONs. `steel-core` converts these into its
 //! placement types for actual worldgen logic.
 
-pub use crate::structure::{DimensionPadding, JigsawConfig, PoolAlias, StartHeight};
 use glam::IVec3;
+
 use steel_utils::Identifier;
+
+pub use crate::structure::{DimensionPadding, JigsawConfig, PoolAlias, StartHeight};
 
 /// A structure set entry from the vanilla datapack.
 #[derive(Debug, Clone)]

@@ -21,7 +21,7 @@ pub fn get_total_weight<T>(items: &[T], weight: impl Fn(&T) -> i32) -> i32 {
 ///
 /// # Panics
 /// Panics if the total weight is negative.
-pub fn get_random_item<'a, T, R: Random>(
+pub fn get_random_item<'a, T, R: Random + ?Sized>(
     random: &mut R,
     items: &'a [T],
     weight: impl Fn(&T) -> i32,
@@ -46,9 +46,8 @@ pub fn get_weighted_item<T>(items: &[T], mut index: i32, weight: impl Fn(&T) -> 
 
 #[cfg(test)]
 mod tests {
-    use crate::random::legacy_random::LegacyRandom;
-
     use super::{get_random_item, get_total_weight, get_weighted_item};
+    use crate::random::legacy_random::LegacyRandom;
 
     const ITEMS: [(&str, i32); 3] = [("common", 3), ("rare", 1), ("never", 0)];
 

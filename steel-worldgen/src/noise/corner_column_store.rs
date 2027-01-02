@@ -3,8 +3,10 @@
 //! quart-aligned corners agree on cached and raw paths, so reuse is exact
 //! entries leave once all sharing chunks have used them; a size cap handles stragglers
 
-use rustc_hash::{FxBuildHasher, FxHashMap};
 use std::hash::BuildHasher;
+
+use rustc_hash::{FxBuildHasher, FxHashMap};
+
 use steel_utils::locks::SyncMutex;
 
 const SHARD_COUNT: usize = 64;

@@ -11,24 +11,6 @@ pub mod sender;
 pub(crate) mod signing_context;
 pub(crate) mod storage;
 
-pub use api::{
-    CommandArgument, CommandArgumentParser, CommandContext, CommandError, CommandNode,
-    CommandParserSource, CommandReader, CommandReaderCursor, CommandRegistration,
-    CommandRegistrationError, CommandRegistry, CommandSource, CommandSuggestionContext,
-    CommandSuggestions, SuspendedCommand, SuspendedCommandPoll, argument, literal,
-};
-pub use execution::CommandSuspensionOrder;
-
-pub(crate) use builtins::{
-    create_registered_dispatcher, gamemode::handle_client_request, player_can_change_difficulty,
-};
-pub(crate) use protocol::{command_suggestions_packet, command_tree_packet};
-pub use queue::CommandQueueFull;
-pub(crate) use queue::{
-    COMMAND_REQUESTS_PER_TICK, COMMAND_RESUMPTIONS_PER_TICK, CommandRequest, CommandRequestQueue,
-    PendingCommandExecutionQueue,
-};
-
 use steel_utils::entity_events::EntityStatus;
 
 use self::{
@@ -37,6 +19,22 @@ use self::{
 };
 use crate::command::brigadier::CommandSyntaxError;
 use crate::{player::Player, world::World};
+pub use api::{
+    CommandArgument, CommandArgumentParser, CommandContext, CommandError, CommandNode,
+    CommandParserSource, CommandReader, CommandReaderCursor, CommandRegistration,
+    CommandRegistrationError, CommandRegistry, CommandSource, CommandSuggestionContext,
+    CommandSuggestions, SuspendedCommand, SuspendedCommandPoll, argument, literal,
+};
+pub(crate) use builtins::{
+    create_registered_dispatcher, gamemode::handle_client_request, player_can_change_difficulty,
+};
+pub use execution::CommandSuspensionOrder;
+pub(crate) use protocol::{command_suggestions_packet, command_tree_packet};
+pub use queue::CommandQueueFull;
+pub(crate) use queue::{
+    COMMAND_REQUESTS_PER_TICK, COMMAND_RESUMPTIONS_PER_TICK, CommandRequest, CommandRequestQueue,
+    PendingCommandExecutionQueue,
+};
 
 pub(crate) type CommandDispatcher =
     BrigadierCommandDispatcher<InternalCommandSource, SteelCommandRuntime>;
@@ -118,8 +116,9 @@ pub(crate) fn incorrectly_typed_argument(name: &str) -> CommandSyntaxError {
 
 #[cfg(test)]
 mod tests {
-    use super::client_permission_event_for_capabilities;
     use steel_utils::entity_events::EntityStatus;
+
+    use super::client_permission_event_for_capabilities;
 
     #[test]
     fn gamemaster_projection_enables_either_supported_client_capability() {

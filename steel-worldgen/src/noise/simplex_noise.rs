@@ -3,8 +3,9 @@
 //! Used by the End islands density function for terrain generation in The End dimension.
 //! Supports 2D and 3D sampling with the same gradient vectors as Perlin noise.
 
-use crate::random::Random;
 use steel_math::{corner_noise_3d, fast_floor};
+
+use crate::random::Random;
 
 #[expect(
     clippy::unreadable_literal,

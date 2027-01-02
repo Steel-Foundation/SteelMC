@@ -12,16 +12,15 @@ use steel_utils::BlockStateId;
 use steel_utils::random::legacy_random::LegacyRandom;
 use steel_utils::types::{InteractionHand, UpdateFlags};
 
+use super::copper_chest_events::emit_connected_chest_block_change;
 use crate::behavior::block::drop_from_block_interact_loot_table;
 use crate::behavior::{InteractionResult, UseOnContext};
 use crate::block_state_provider::BlockStateProviderEvaluator;
-use crate::entity::{Entity as _, LivingEntity as _};
+use crate::entity::prelude::*;
 use crate::inventory::equipment::EquipmentSlot;
 use crate::loot::LOOT_TABLES;
 use crate::player::Player;
 use crate::world::game_event::GameEventContext;
-
-use super::copper_chest_events::emit_connected_chest_block_change;
 
 pub(crate) fn use_on(context: &mut UseOnContext) -> InteractionResult {
     let transformer = context.inv.with_item(|item| {
@@ -76,21 +75,23 @@ pub(crate) fn use_on(context: &mut UseOnContext) -> InteractionResult {
                 InteractionHand::MainHand => EquipmentSlot::MainHand,
                 InteractionHand::OffHand => EquipmentSlot::OffHand,
             };
-            context.player.on_equipped_item_broken(item, slot);
+            context.player.living().on_equipped_item_broken(item, slot);
         }
 
         context
             .world
             .set_block(pos, new_state, UpdateFlags::UPDATE_ALL_IMMEDIATE);
 
-        context.world.play_sound_holder_at(
-            &transform.sound,
-            SoundSource::Blocks,
-            pos.get_center(),
-            1.0,
-            1.0,
-            Some(context.player.id()),
-        );
+        if let Some(sound) = &transform.sound {
+            context.world.play_sound_holder_at(
+                sound,
+                SoundSource::Blocks,
+                pos.get_center(),
+                1.0,
+                1.0,
+                Some(context.player.id()),
+            );
+        }
 
         let particle_event = particle_event(transform.particle);
         if let Some(event) = particle_event {

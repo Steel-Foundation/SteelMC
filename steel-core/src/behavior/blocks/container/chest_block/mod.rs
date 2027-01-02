@@ -1,9 +1,12 @@
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
-use smallvec::{SmallVec, smallvec};
+use smallvec::SmallVec;
+use text_components::TextComponent;
+
 use steel_macros::block_behavior;
 use steel_protocol::packets::game::SoundSource;
+use steel_registry::vanilla_blocks::CHEST;
 use steel_registry::{
     blocks::{
         BlockRef,
@@ -14,8 +17,8 @@ use steel_registry::{
     sound_events, vanilla_block_entity_types, vanilla_custom_stats,
 };
 use steel_utils::{BlockPos, BlockStateId, Direction, Downcast as _, translations};
-use text_components::TextComponent;
 
+use crate::loot::OperationResult;
 use crate::{
     behavior::{
         BlockBehavior, BlockHitResult, BlockPlaceContext, InteractionResult, InventoryAccess,
@@ -23,18 +26,19 @@ use crate::{
     },
     block_entity::{
         BLOCK_ENTITIES, SharedBlockEntity,
-        entities::{CHEST_SLOTS, ChestBlockEntity},
+        entities::{CHEST_SLOTS, ChestBlockEntity, JukeboxBlockEntity},
     },
-    entity::{Entity as _, ai::path::PathComputationType},
+    entity::{EntityMethods as _, ai::path::PathComputationType},
     inventory::{
         container::calculate_redstone_signal_from_containers,
         lock::{ContainerLockGuard, ContainerRef},
-        menu::kinds::block_chest,
+        menu::kinds::{block_chest, jukebox_chest},
     },
     nameable::Nameable,
     player::Player,
     world::{LevelReader, ScheduledTickAccess, World, is_redstone_conductor},
 };
+// TODO: Check sitting cats above the chest when combining halves
 
 /// Normal single/double chest behavior. Sitting-cat blocking and piglin anger
 /// are explicitly deferred until their entity foundations exist.
@@ -47,11 +51,19 @@ pub struct ChestBlock {
     pub(crate) close_sound: SoundEventRef,
 }
 
+pub(crate) const DOUBLE_CHEST_HALVES: usize = 2;
+
 /// A chest's inventories in vanilla slot order, retaining their real owners.
 pub struct ChestContainer {
-    pub(crate) owners: SmallVec<[SharedBlockEntity; 2]>,
+    pub(crate) owners: SmallVec<SharedBlockEntity, DOUBLE_CHEST_HALVES>,
     /// Right half first for doubles; each half remains independently lockable.
-    pub containers: SmallVec<[ContainerRef; 2]>,
+    pub containers: SmallVec<ContainerRef, DOUBLE_CHEST_HALVES>,
+}
+
+impl ChestContainer {
+    const fn is_double(&self) -> bool {
+        self.owners.len() == DOUBLE_CHEST_HALVES
+    }
 }
 
 const FACING: &EnumProperty<Direction> = &BlockStateProperties::HORIZONTAL_FACING;
@@ -84,17 +96,6 @@ impl ChestBlock {
         }
     }
 
-    fn candidate_partner_facing(
-        &self,
-        world: &dyn LevelReader,
-        pos: BlockPos,
-        direction: Direction,
-    ) -> Option<Direction> {
-        let state = world.get_block_state(pos.relative(direction));
-        (state.get_block() == self.block && state.get_value(TYPE) == ChestType::Single)
-            .then(|| state.get_value(FACING))
-    }
-
     fn is_blocked(world: &dyn LevelReader, pos: BlockPos) -> bool {
         let above = pos.above();
         is_redstone_conductor(world, world.get_block_state(above), above)
@@ -114,8 +115,10 @@ impl ChestBlock {
         {
             return None;
         }
+
         let chest_type = state.get_value(TYPE);
-        let mut owners: SmallVec<[SharedBlockEntity; 2]> = smallvec![first];
+        let mut owners: SmallVec<SharedBlockEntity, DOUBLE_CHEST_HALVES> = SmallVec::from([first]);
+
         if chest_type != ChestType::Single {
             let neighbor_pos = pos.relative(Self::connected_direction(state));
             let neighbor = world.get_block_state(neighbor_pos);
@@ -151,59 +154,26 @@ impl ChestBlock {
                 return name;
             }
         }
-        if chest.owners.len() == 2 {
+
+        if chest.is_double() {
             translations::CONTAINER_CHEST_DOUBLE.msg().component()
         } else {
             translations::CONTAINER_CHEST.msg().component()
         }
     }
+
+    fn candidate_partner_facing(
+        world: &dyn LevelReader,
+        pos: BlockPos,
+        direction: Direction,
+    ) -> Option<Direction> {
+        let state = world.get_block_state(pos.relative(direction));
+        (state.get_block() == &CHEST && state.get_value(TYPE) == ChestType::Single)
+            .then(|| state.get_value(FACING))
+    }
 }
 
 impl BlockBehavior for ChestBlock {
-    fn chest_sounds(&self) -> Option<(SoundEventRef, SoundEventRef)> {
-        Some((self.open_sound, self.close_sound))
-    }
-
-    fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
-        let pos = context.place_pos();
-        let world = context.world.as_ref();
-        let mut facing = context.horizontal_direction().opposite();
-        let mut chest_type = ChestType::Single;
-        let clicked = context.clicked_face();
-        let secondary = context.is_secondary_use_active();
-        if clicked.get_axis().is_horizontal()
-            && secondary
-            && let Some(neighbor_facing) =
-                self.candidate_partner_facing(world, pos, clicked.opposite())
-            && neighbor_facing.get_axis() != clicked.get_axis()
-        {
-            facing = neighbor_facing;
-            chest_type = if facing.rotate_y_counter_clockwise() == clicked.opposite() {
-                ChestType::Right
-            } else {
-                ChestType::Left
-            };
-        }
-        if chest_type == ChestType::Single && !secondary {
-            if self.candidate_partner_facing(world, pos, facing.rotate_y_clockwise())
-                == Some(facing)
-            {
-                chest_type = ChestType::Left;
-            } else if self.candidate_partner_facing(world, pos, facing.rotate_y_counter_clockwise())
-                == Some(facing)
-            {
-                chest_type = ChestType::Right;
-            }
-        }
-        Some(
-            self.block
-                .default_state()
-                .set_value(FACING, facing)
-                .set_value(TYPE, chest_type)
-                .set_value(WATERLOGGED, context.is_water_source()),
-        )
-    }
-
     fn update_shape(
         &self,
         state: BlockStateId,
@@ -236,6 +206,59 @@ impl BlockBehavior for ChestBlock {
         state
     }
 
+    fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
+        let pos = context.place_pos();
+        let world = context.world.as_ref();
+        let mut facing = context.horizontal_direction().opposite();
+        let mut chest_type = ChestType::Single;
+        let clicked = context.clicked_face();
+        let secondary = context.is_secondary_use_active();
+        if clicked.get_axis().is_horizontal()
+            && secondary
+            && let Some(neighbor_facing) =
+                Self::candidate_partner_facing(world, pos, clicked.opposite())
+            && neighbor_facing.get_axis() != clicked.get_axis()
+        {
+            facing = neighbor_facing;
+            chest_type = if facing.rotate_y_counter_clockwise() == clicked.opposite() {
+                ChestType::Right
+            } else {
+                ChestType::Left
+            };
+        }
+        if chest_type == ChestType::Single && !secondary {
+            if Self::candidate_partner_facing(world, pos, facing.rotate_y_clockwise())
+                == Some(facing)
+            {
+                chest_type = ChestType::Left;
+            } else if Self::candidate_partner_facing(
+                world,
+                pos,
+                facing.rotate_y_counter_clockwise(),
+            ) == Some(facing)
+            {
+                chest_type = ChestType::Right;
+            }
+        }
+        Some(
+            self.block
+                .default_state()
+                .set_value(FACING, facing)
+                .set_value(TYPE, chest_type)
+                .set_value(WATERLOGGED, context.is_water_source()),
+        )
+    }
+
+    fn affect_neighbors_after_removal(
+        &self,
+        state: BlockStateId,
+        world: &Arc<World>,
+        pos: BlockPos,
+        _moved: bool,
+    ) {
+        world.update_neighbor_for_output_signal(pos, state.get_block());
+    }
+
     fn use_without_item(
         &self,
         state: BlockStateId,
@@ -245,59 +268,36 @@ impl BlockBehavior for ChestBlock {
         _hit: &BlockHitResult,
         _inv: &mut InventoryAccess,
     ) -> InteractionResult {
-        let Some(chest) = Self::get_container(state, world.as_ref(), pos, false) else {
-            return InteractionResult::Success;
-        };
-        let title = Self::display_name(&chest);
-        player.award_custom_stat(&vanilla_custom_stats::OPEN_CHEST);
-        if !chest.owners.iter().all(|owner| {
-            owner
-                .downcast_ref::<ChestBlockEntity>()
-                .is_some_and(|chest| chest.can_open(player))
-        }) {
-            if !player.is_spectator() {
-                player.send_overlay_message(
-                    &translations::CONTAINER_IS_LOCKED
-                        .message([title])
-                        .component(),
-                );
-                let mut center = pos.get_center();
-                if chest.owners.len() == 2 {
-                    center += DVec3::from(Self::connected_direction(state).offset_vec()) * 0.5;
-                }
-                world.play_sound_at(
-                    &sound_events::BLOCK_CHEST_LOCKED,
-                    SoundSource::Blocks,
-                    center,
-                    1.0,
-                    1.0,
-                    None,
-                );
-            }
-            return InteractionResult::Success;
+        use_without_item(state, world, pos, player)
+    }
+
+    fn chest_sounds(&self) -> Option<(SoundEventRef, SoundEventRef)> {
+        Some((self.open_sound, self.close_sound))
+    }
+
+    fn trigger_event(
+        &self,
+        _state: BlockStateId,
+        world: &Arc<World>,
+        pos: BlockPos,
+        a: i32,
+        b: i32,
+    ) -> bool {
+        world
+            .get_block_entity(pos)
+            .is_some_and(|entity| entity.trigger_event(a, b))
+    }
+
+    fn is_pathfindable(&self, _state: BlockStateId, _kind: PathComputationType) -> bool {
+        false
+    }
+
+    fn tick(&self, _state: BlockStateId, world: &Arc<World>, pos: BlockPos) {
+        if let Some(entity) = world.get_block_entity(pos)
+            && let Some(chest) = entity.downcast_ref::<ChestBlockEntity>()
+        {
+            chest.recheck_open();
         }
-        for owner in &chest.owners {
-            if let Some(randomizable) = owner.as_randomizable_container()
-                && let Err(error) = randomizable.unpack_loot_table(Some(player))
-            {
-                log::error!(
-                    "Could not unpack chest loot at {:?}: {error}",
-                    owner.get_block_pos()
-                );
-                return InteractionResult::Success;
-            }
-        }
-        let inventory = Arc::clone(&player.inventory);
-        player.open_menu(title, move |context| {
-            block_chest(
-                inventory,
-                context.container_id,
-                chest.owners,
-                chest.containers,
-                CHEST_SLOTS,
-            )
-        });
-        InteractionResult::Success
     }
 
     fn new_block_entity(
@@ -324,58 +324,106 @@ impl BlockBehavior for ChestBlock {
         world: &World,
         pos: BlockPos,
         _direction: Direction,
-    ) -> i32 {
-        let Some(chest) = Self::get_container(state, world, pos, false) else {
-            return 0;
-        };
-        let Ok(guard) = ContainerLockGuard::lock_all(&chest.containers) else {
-            // TODO: Preserve vanilla access ordering so loot-generation contention
-            // cannot become a false zero comparator signal. Returning zero here
-            // also hides generation failures; distinguish them from empty contents.
-            return 0;
-        };
-        calculate_redstone_signal_from_containers(
-            chest
-                .containers
-                .iter()
-                .filter_map(|container| guard.get(container.container_id())),
-        )
+    ) -> OperationResult<i32> {
+        get_comparator_output(state, world, pos)
     }
+}
 
-    fn affect_neighbors_after_removal(
-        &self,
-        state: BlockStateId,
-        world: &Arc<World>,
-        pos: BlockPos,
-        _moved: bool,
-    ) {
-        world.update_neighbor_for_output_signal(pos, state.get_block());
-    }
+/// Opens the single or double chest menu at `pos` for `player`, shared by all chest blocks.
+///
+/// A locked chest shows the locked message and sound instead. Always returns
+/// [`InteractionResult::Success`], even when the chest is blocked or locked.
+pub(crate) fn use_without_item(
+    state: BlockStateId,
+    world: &Arc<World>,
+    pos: BlockPos,
+    player: &Player,
+) -> InteractionResult {
+    let Some(chest) = ChestBlock::get_container(state, world.as_ref(), pos, false) else {
+        return InteractionResult::Success;
+    };
+    let title = ChestBlock::display_name(&chest);
+    player.award_custom_stat(&vanilla_custom_stats::OPEN_CHEST);
+    if !chest.owners.iter().all(|owner| {
+        owner
+            .downcast_ref::<ChestBlockEntity>()
+            .is_some_and(|chest| chest.can_open(player))
+    }) {
+        if !player.is_spectator() {
+            player.send_overlay_message(
+                &translations::CONTAINER_IS_LOCKED
+                    .message([title])
+                    .component(),
+            );
 
-    fn tick(&self, _state: BlockStateId, world: &Arc<World>, pos: BlockPos) {
-        if let Some(entity) = world.get_block_entity(pos)
-            && let Some(chest) = entity.downcast_ref::<ChestBlockEntity>()
-        {
-            chest.recheck_open();
+            let mut center = pos.get_center();
+            if chest.is_double() {
+                center += DVec3::from(ChestBlock::connected_direction(state).offset_vec()) * 0.5;
+            }
+
+            world.play_sound_at(
+                &sound_events::BLOCK_CHEST_LOCKED,
+                SoundSource::Blocks,
+                center,
+                1.0,
+                1.0,
+                None,
+            );
         }
+        return InteractionResult::Success;
     }
+    let inventory = Arc::clone(&player.inventory);
+    let open_world = Arc::clone(world);
+    if !player.unpack_container_loot(&chest.owners) {
+        return InteractionResult::Success;
+    }
+    player.open_menu(title, move |context| {
+        if chest.owners.len() == 1
+            && let Some(jukebox) = open_world.get_block_entity(pos.below())
+            && jukebox.is::<JukeboxBlockEntity>()
+        {
+            return jukebox_chest(
+                inventory,
+                context.container_id,
+                chest.owners,
+                chest.containers,
+                jukebox,
+            );
+        }
 
-    fn trigger_event(
-        &self,
-        _state: BlockStateId,
-        world: &Arc<World>,
-        pos: BlockPos,
-        a: i32,
-        b: i32,
-    ) -> bool {
-        world
-            .get_block_entity(pos)
-            .is_some_and(|entity| entity.trigger_event(a, b))
-    }
+        block_chest(
+            inventory,
+            context.container_id,
+            chest.owners,
+            chest.containers,
+            CHEST_SLOTS,
+        )
+    });
+    InteractionResult::Success
+}
 
-    fn is_pathfindable(&self, _state: BlockStateId, _kind: PathComputationType) -> bool {
-        false
-    }
+/// Returns the comparator signal for the chest at `pos`, counting both halves of a double chest.
+///
+/// Returns `0` when the chest is blocked or has no container.
+///
+/// # Errors
+///
+/// Returns a loot preparation error if generating a container's pending loot fails.
+pub fn get_comparator_output(
+    state: BlockStateId,
+    world: &World,
+    pos: BlockPos,
+) -> OperationResult<i32> {
+    let Some(chest) = ChestBlock::get_container(state, world, pos, false) else {
+        return Ok(0);
+    };
+    let guard = ContainerLockGuard::lock_all(&chest.containers)?;
+    Ok(calculate_redstone_signal_from_containers(
+        chest
+            .containers
+            .iter()
+            .filter_map(|container| guard.get(container.container_id())),
+    ))
 }
 
 #[cfg(test)]

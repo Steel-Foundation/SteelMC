@@ -3,12 +3,11 @@ use steel_registry::blocks::shapes::SupportType;
 use steel_registry::{blocks::properties::Direction, vanilla_blocks};
 use steel_utils::{BlockPos, BlockStateId};
 
+use super::{BlockRef, default_surviving_state};
 use crate::behavior::block::BlockBehavior;
 use crate::behavior::context::BlockPlaceContext;
 use crate::fluid::get_fluid_state_from_block;
 use crate::world::{LevelReader, ScheduledTickAccess};
-
-use super::{BlockRef, default_surviving_state};
 
 /// Vanilla `SporeBlossomBlock` survival.
 #[block_behavior]

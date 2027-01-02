@@ -4,14 +4,14 @@
 //! allowing generic chunk generation code to work with any dimension's transpiled
 //! density functions.
 
+use rustc_hash::FxHashMap;
+
+use super::NoiseParameters;
 use crate::BlockStateId;
 use crate::noise::OreVeinifier;
 use crate::random::RandomSplitter;
 use crate::surface::SurfaceRuleContext;
 use crate::surface_partial::PartialSurfaceRule;
-use rustc_hash::FxHashMap;
-
-use super::NoiseParameters;
 
 /// Noise settings for a dimension, parsed from the datapack.
 ///
@@ -37,9 +37,6 @@ pub trait NoiseSettings: Send + Sync {
     const LEGACY_RANDOM_SOURCE: bool;
     /// whether the generator skips original mob spawning
     const DISABLE_MOB_GENERATION: bool;
-
-    /// Get the default block state ID for this dimension.
-    fn default_block_id() -> BlockStateId;
 
     /// Get the default fluid state ID for this dimension.
     fn default_fluid_id() -> BlockStateId;

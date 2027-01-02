@@ -2,7 +2,7 @@ use steel_registry::{RegistryEntry, RegistryExt, item_stack::ItemStack};
 use steel_utils::Identifier;
 
 use super::behavior_registry::VANILLA_TABLES;
-use super::{GeneratedLoot, LOOT_TABLES, LootContext, LootError, LootOutput, LootResult};
+use super::{GeneratedLoot, LOOT_TABLES, LootContext, LootOutput, OperationError, OperationResult};
 
 /// A registered loot table's identity and execution metadata.
 #[derive(Debug)]
@@ -37,29 +37,29 @@ impl LootTable {
         &self,
         context: &mut LootContext<'_>,
         output: &mut LootOutput<'_>,
-    ) -> LootResult<()> {
-        if context.visited.contains(&self.key) {
-            log::warn!("Detected infinite loop in loot table {}", self.key);
-            return Ok(());
-        }
+    ) -> OperationResult<()> {
         let registry = context.tables.unwrap_or(&VANILLA_TABLES);
         let Some(function) = registry.functions.get(&self.key).copied() else {
-            return Err(LootError::MissingTable(self.key.clone()));
+            return Err(OperationError::MissingTable(self.key.clone()));
         };
-        context.visited.push(self.key.clone());
-        let result = function(context, output);
-        context.visited.pop();
-        result
+        let Some(_visit) = context.visited.enter(&self.key) else {
+            log::warn!("Detected infinite loop in loot table {}", self.key);
+            return Ok(());
+        };
+        function(context, output)
     }
 
     /// Collects and splits output into legal item stack sizes.
-    pub fn get_random_items(&self, context: &mut LootContext<'_>) -> LootResult<Vec<ItemStack>> {
+    pub fn get_random_items(
+        &self,
+        context: &mut LootContext<'_>,
+    ) -> OperationResult<Vec<ItemStack>> {
         // TODO: Filter items against the world's enabled feature flags before
         // stack splitting, as vanilla's createStackSplitter does.
         let mut items = Vec::new();
         self.emit_raw(context, &mut |_, mut item| {
             // Vanilla forwards sub-maximal stacks, including empty ones. Fill
-            // removes empties later, after collecting and shuffling available slots.
+            // removes empties after collecting and shuffling available slots.
             let max = item.max_stack_size();
             if item.count() < max {
                 items.push(item);
@@ -77,7 +77,7 @@ impl LootTable {
     pub fn generate_for_container<'a>(
         &self,
         context: &'a mut LootContext<'_>,
-    ) -> LootResult<GeneratedLoot<'a>> {
+    ) -> OperationResult<GeneratedLoot<'a>> {
         let items = self.get_random_items(context)?;
         Ok(GeneratedLoot::new(items, context.rng))
     }

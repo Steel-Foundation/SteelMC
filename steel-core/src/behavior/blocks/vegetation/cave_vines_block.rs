@@ -1,7 +1,7 @@
-use crate::loot::LootContext;
-use crate::loot::vanilla_loot_tables;
-use rand::{Rng, RngExt};
 use std::sync::Arc;
+
+use rand::{Rng, RngExt};
+
 use steel_macros::block_behavior;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
@@ -12,6 +12,7 @@ use steel_registry::{sound_events, vanilla_blocks, vanilla_game_events, vanilla_
 use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId, Direction};
 
+use super::BlockRef;
 use crate::behavior::blocks::vegetation::bonemealable::BonemealAction;
 use crate::behavior::blocks::vegetation::growing_plant_head_block::{
     GrowingPlantHeadBehavior, GrowingPlantHeadBlock,
@@ -21,11 +22,11 @@ use crate::behavior::{InteractionResult, InventoryAccess};
 use crate::behavior::{block::BlockBehavior, blocks::vegetation::bonemealable::Bonemealable};
 use crate::block_entity::SharedBlockEntity;
 use crate::entity::{Entity, entity_loot_ref, loot_equipment};
+use crate::loot::LootContext;
+use crate::loot::vanilla_loot_tables;
 use crate::player::Player;
 use crate::world::game_event::GameEventContext;
 use crate::world::{LevelReader, ScheduledTickAccess, World};
-
-use super::BlockRef;
 
 /// Vanilla `CaveVinesBlock` (head) survival.
 #[block_behavior]
@@ -211,6 +212,7 @@ impl Bonemealable for CaveVinesBlock {
 #[cfg(test)]
 mod tests {
     use rand::{SeedableRng as _, rngs::StdRng};
+
     use steel_registry::init_vanilla_registry;
 
     use super::*;

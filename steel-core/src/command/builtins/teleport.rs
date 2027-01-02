@@ -3,11 +3,13 @@
 use std::{slice, sync::Arc};
 
 use glam::DVec3;
-use steel_protocol::packets::game::RelativeMovement;
-use steel_utils::{Identifier, translations};
 use text_components::TextComponent;
 
-use super::super::{
+use steel_protocol::packets::game::RelativeMovement;
+use steel_utils::{Identifier, translations};
+
+use super::position::{ensure_spawnable_position, finite_rotation, wrap_rotation};
+use crate::command::{
     brigadier::{CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandSource, Coordinates, SteelArgumentType, SteelCommandContext, SteelCommandRuntime,
@@ -15,9 +17,10 @@ use super::super::{
     },
     registration::CommandRegistration,
 };
-use super::position::{ensure_spawnable_position, finite_rotation, wrap_rotation};
+use crate::entity::prelude::*;
+use crate::player::Player;
 use crate::{
-    entity::{Entity, EntityAnchor, LivingEntity as _, SharedEntity, change_entity_world},
+    entity::{Entity, EntityAnchor, SharedEntity, change_entity_world},
     portal::{TeleportPostTransition, TeleportTransition},
     world::World,
 };
@@ -271,17 +274,15 @@ fn perform_teleport(
     transition: TeleportTransition,
     facing: Option<&TeleportFacing>,
 ) {
-    if let Some(player) = target.as_player() {
-        if player.is_sleeping() {
-            player.stop_sleeping();
+    if let Some(player) = target.cast::<Player>() {
+        if player.living().is_sleeping() {
+            player.living().stop_sleeping();
         }
         player.set_camera(player.id());
     }
     if change_entity_world(Arc::clone(target), &transition).is_none() {
         return;
     }
-
-    // Vanilla applies command post-effects through the original target reference.
     if let Some(facing) = facing {
         match facing {
             TeleportFacing::Position(position) => target.look_at(source.anchor(), *position),
@@ -293,7 +294,7 @@ fn perform_teleport(
     }
 
     target.land_after_teleport();
-    if let Some(pathfinder) = target.as_pathfinder_mob() {
+    if let Some(pathfinder) = target.cast::<PathfinderLayer>() {
         pathfinder.mob_base().navigation().lock().stop();
     }
 }
@@ -449,15 +450,17 @@ fn target_count(targets: &[SharedEntity]) -> Result<i32, CommandSyntaxError> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::create_dispatcher;
+    use glam::DVec3;
+
+    use steel_protocol::packets::game::RelativeMovement;
+    use steel_registry::init_vanilla_registry;
+
     use super::{ensure_same_domain, packet_position, packet_rotation, teleport_relatives};
+    use crate::command::builtins::create_dispatcher;
     use crate::command::{
         brigadier::{CommandDispatcher, NodeId},
         execution::{CommandSource, SteelArgumentType, SteelCommandRuntime},
     };
-    use glam::DVec3;
-    use steel_protocol::packets::game::RelativeMovement;
-    use steel_registry::init_vanilla_registry;
 
     type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
 

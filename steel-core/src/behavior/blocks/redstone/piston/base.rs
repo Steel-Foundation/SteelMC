@@ -600,6 +600,7 @@ mod tests {
     use std::sync::Arc;
 
     use glam::DVec3;
+
     use steel_registry::blocks::properties::AttachFace;
     use steel_registry::init_vanilla_registry;
     use steel_registry::item_stack::ItemStack;

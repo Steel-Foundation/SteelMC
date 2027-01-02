@@ -6,8 +6,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::density::{CubicSpline, DensityFunction, MarkerType, SplineValue};
-
 use super::TranspilerInput;
 use super::context::TranspileContext;
 use super::fingerprint::collect_inline_flat_noises;
@@ -15,6 +13,7 @@ use super::graph::{
     collect_references, has_blended_noise, has_interpolated_markers, is_flat_cached,
     unwrap_markers, uses_y,
 };
+use crate::density::{CubicSpline, DensityFunction, MarkerType, SplineValue};
 
 impl TranspileContext {
     /// Conservatively retain cache preparation unless all remaining inputs
@@ -26,7 +25,7 @@ impl TranspileContext {
     ) -> bool {
         match df {
             DensityFunction::Constant(_) | DensityFunction::YClampedGradient(_) => false,
-            DensityFunction::Marker(marker) if marker.kind == MarkerType::Interpolated => false,
+            DensityFunction::Marker(marker) if marker.kind == MarkerType::Upscale => false,
             DensityFunction::Marker(marker) => {
                 self.combine_needs_column_cache(&marker.wrapped, input)
             }
@@ -234,7 +233,7 @@ impl TranspileContext {
             }
             DensityFunction::BlendDensity(bd) => self.walk_df(&bd.input, input),
             DensityFunction::Marker(m) => {
-                if m.kind == MarkerType::Interpolated {
+                if m.kind == MarkerType::Upscale {
                     assert!(
                         m.cell_size_xz == input.cell_width && m.cell_size_y == input.cell_height,
                         "minecraft:interpolated with cell_size_xz {} cell_size_y {} is not yet supported (only the router's default {}/{} grid is wired up)",

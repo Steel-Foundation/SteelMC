@@ -12,6 +12,8 @@ use steel_utils::{BlockPos, BlockStateId};
 use super::base::BasePressurePlateBlock;
 use crate::behavior::blocks::redstone::{MAX_REDSTONE_SIGNAL, MIN_REDSTONE_SIGNAL};
 use crate::behavior::{BlockBehavior, BlockPlaceContext};
+use crate::entity::EntityCast as _;
+use crate::entity::Living;
 use crate::entity::{Entity, InsideBlockEffectCollector};
 use crate::world::{LevelReader, ScheduledTickAccess, SignalQueryContext, World};
 
@@ -78,7 +80,7 @@ impl PressurePlateBlock {
                 PressurePlateSensitivity::Everything => true,
                 // Class-hierarchy checks stay capability-based: raw fallback
                 // entities become eligible when they gain `LivingEntity` behavior.
-                PressurePlateSensitivity::Mobs => entity.is_living_entity(),
+                PressurePlateSensitivity::Mobs => entity.is_type::<Living<'_>>(),
             });
         if count > 0 {
             MAX_REDSTONE_SIGNAL

@@ -1,11 +1,13 @@
-use crate::biome::BiomeRef;
-use crate::shared_structs::pick_spawn_conditioned_entry;
-use crate::shared_structs::{SpawnConditionEntry, insert_spawn_conditions};
 use rustc_hash::FxHashMap;
 use simdnbt::ToNbtTag;
 use simdnbt::owned::NbtTag;
+
 use steel_utils::Identifier;
 use steel_utils::random::Random;
+
+use crate::biome::BiomeRef;
+use crate::shared_structs::pick_spawn_conditioned_entry;
+use crate::shared_structs::{SpawnConditionEntry, insert_spawn_conditions};
 
 /// Represents a full chicken variant definition from a data pack JSON file.
 #[derive(Debug)]
@@ -60,13 +62,14 @@ impl ChickenVariantRegistry {
             allows_registering: true,
         }
     }
+}
 
-    #[must_use]
-    pub fn select_spawn_variant(
+impl crate::SpawnVariantRegistry for ChickenVariantRegistry {
+    fn select_spawn_variant(
         &self,
         biome: BiomeRef,
         random: &mut impl Random,
-    ) -> Option<ChickenVariantRef> {
+    ) -> Option<&'static Self::Entry> {
         // Mirrors vanilla conditioned variant selection against the spawn biome.
         pick_spawn_conditioned_entry(
             self.iter().map(|(_, variant)| variant),

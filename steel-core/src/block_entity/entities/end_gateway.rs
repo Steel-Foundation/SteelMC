@@ -4,6 +4,7 @@ use std::sync::{Arc, Weak};
 
 use simdnbt::borrow::{BaseNbtCompound as BorrowedNbtCompound, NbtCompound as NbtCompoundView};
 use simdnbt::owned::{NbtCompound, NbtTag};
+
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::{vanilla_block_entity_types, vanilla_blocks};
 use steel_utils::nbt::NbtValueInput as _;
@@ -99,10 +100,6 @@ impl EndGatewayBlockEntity {
         self.set_changed();
     }
 
-    const fn nbt_bool(value: bool) -> i8 {
-        value as i8
-    }
-
     fn load_exit_portal(nbt: &NbtCompoundView<'_, '_>) -> Option<BlockPos> {
         let exit = nbt.int_array("exit_portal")?;
         if exit.len() != 3 {
@@ -146,7 +143,7 @@ impl BlockEntity for EndGatewayBlockEntity {
             );
         }
         if gateway.exact_teleport {
-            nbt.insert("ExactTeleport", Self::nbt_bool(true));
+            nbt.insert("ExactTeleport", true);
         }
     }
 
@@ -200,6 +197,7 @@ mod tests {
     use std::sync::Weak;
 
     use simdnbt::borrow::read_compound as read_borrowed_compound;
+
     use steel_registry::{init_vanilla_registry, vanilla_blocks};
 
     use super::*;

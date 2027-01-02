@@ -1,14 +1,14 @@
 use std::sync::LazyLock;
 
 use rustc_hash::FxHashMap;
+
 use steel_utils::Identifier;
 
-use super::{LootContext, LootOutput, LootResult, LootTableRef, vanilla};
+use super::{LootContext, LootOutput, LootTableRef, OperationResult, vanilla};
 
-/// A compiled table function, also implementable by handwritten Rust code.
-pub type LootTableFunction = fn(&mut LootContext<'_>, &mut LootOutput<'_>) -> LootResult<()>;
-
-/// Maps table identities to compiled implementations. Build before sharing with contexts.
+/// Rust implementation of one loot table.
+pub type LootTableFunction = fn(&mut LootContext<'_>, &mut LootOutput<'_>) -> OperationResult<()>;
+/// Compiled implementations, built before the registry is shared with evaluators.
 pub struct LootTableBehaviorRegistry {
     pub(super) functions: FxHashMap<Identifier, LootTableFunction>,
 }
@@ -20,7 +20,7 @@ impl Default for LootTableBehaviorRegistry {
 }
 
 impl LootTableBehaviorRegistry {
-    /// Creates a registry with the generated vanilla implementations.
+    /// Creates a registry with the vanilla implementations.
     #[must_use]
     pub fn new() -> Self {
         let mut registry = Self {
@@ -30,7 +30,7 @@ impl LootTableBehaviorRegistry {
         registry
     }
 
-    /// Registers or replaces the Rust implementation of a table identity.
+    /// Registers a table's implementation, replacing any earlier one.
     pub fn register(&mut self, table: LootTableRef, function: LootTableFunction) {
         self.functions.insert(table.key.clone(), function);
     }

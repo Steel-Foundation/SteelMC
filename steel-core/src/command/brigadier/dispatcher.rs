@@ -1,5 +1,10 @@
 //! Dispatcher-owned command node arena.
 
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
+
 #[cfg(test)]
 use super::CommandContext;
 use super::{
@@ -10,10 +15,6 @@ use super::{
     node::{CommandNode, CommandNodeData, UnregisteredCommandNode},
 };
 use crate::command::brigadier::node::ArgumentData;
-use std::sync::{
-    Arc,
-    atomic::{AtomicU64, Ordering},
-};
 
 static NEXT_DISPATCHER_ID: AtomicU64 = AtomicU64::new(1);
 

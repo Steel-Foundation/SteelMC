@@ -1,20 +1,20 @@
 //! Vanilla game-profile command arguments.
 
+use text_components::TextComponent;
+use uuid::Uuid;
+
 use steel_protocol::packets::game::{
     ArgumentType as ProtocolArgumentType, SuggestionType as ProtocolSuggestionType,
 };
 use steel_utils::{DowncastType, DowncastTypeKey, translations};
-use text_components::TextComponent;
-use uuid::Uuid;
-
-use crate::command::brigadier::{
-    CommandSyntaxError, CommandSyntaxErrorKind, StringReader, SuggestionsBuilder,
-};
 
 use super::{
     CommandArgumentSource, CommandSource,
     argument::{SteelArgumentParser, SteelArgumentSuggestionContext},
     selector::{EntitySelector, parse_entity_selector, suggest_entity_selector},
+};
+use crate::command::brigadier::{
+    CommandSyntaxError, CommandSyntaxErrorKind, StringReader, SuggestionsBuilder,
 };
 
 /// Resolved game profile used by permission administration commands.

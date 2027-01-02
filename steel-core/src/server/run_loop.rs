@@ -1,3 +1,8 @@
+use steel_protocol::packets::game::ChatTypeBound;
+use steel_registry::{RegistryEntry, vanilla_chat_types, vanilla_custom_stats};
+use steel_utils::threading::{available_worker_threads, worker_threads_for_available};
+use steel_utils::translations;
+
 use super::tick_overload::TickOverloadGuard;
 use super::world_tick_workers::{WorldTickWorkerError, WorldTickWorkers};
 use super::{
@@ -5,19 +10,15 @@ use super::{
     COMMAND_REQUESTS_PER_TICK, COMMAND_RESUMPTIONS_PER_TICK, CancellationToken, ChunkPos,
     ChunkSender, CommandExecutionContext, CommandExecutionOwner, CommandRequest,
     CommandResultCallback, CommandSender, CommandSource, Duration, EncodedChunk,
-    ExecutionCommandSource, ExecutionStop, GameTickTaskGuard, GlobalPlayerData, Instant, JoinSet,
-    MenuRemovalStatus, NetworkConnection, PendingCommandExecutionQueue, PersistentPlayerData,
-    Player, SEND_PLAYER_INFO_INTERVAL, SLOW_CHUNK_TICK_THRESHOLD, Server, StringReader,
-    SuggestionError, Suggestions, TAB_LIST_UPDATE_INTERVAL, TabListTickStats, ThreadPool, World,
-    command_suggestions_packet, sleep, spawn_blocking,
+    ExecutionCommandSource, ExecutionStop, GameTickTaskGuard, Instant, JoinSet, MenuRemovalStatus,
+    NetworkConnection, PendingCommandExecutionQueue, Player, SEND_PLAYER_INFO_INTERVAL,
+    SLOW_CHUNK_TICK_THRESHOLD, Server, StringReader, SuggestionError, Suggestions,
+    TAB_LIST_UPDATE_INTERVAL, TabListTickStats, ThreadPool, World, command_suggestions_packet,
+    sleep, spawn_blocking,
 };
 use crate::command::signing_context::CommandSigningContext;
-use crate::entity::Entity;
-use steel_protocol::packets::game::ChatTypeBound;
-use steel_registry::{RegistryEntry, vanilla_chat_types, vanilla_custom_stats};
-use steel_utils::threading::{available_worker_threads, worker_threads_for_available};
-use steel_utils::translations;
-
+use crate::entity::{EntityMethods as _, layer::living_entity::Parts as _};
+use crate::save::SaveDurability;
 use crate::world::WorldGameTickTimings;
 
 impl Server {
@@ -97,89 +98,61 @@ impl Server {
             log::error!("Failed to flush known player cache during shutdown: {error}");
         }
 
-        let players = self.get_players();
-        for player in &players {
-            // Claim the removal first so a later tick cannot run the ordinary disconnect
-            // path for the same player and award the leave-game stat twice.
-            let _ = self.reserve_player_disconnect(player);
-            player.disconnect(translations::MULTIPLAYER_DISCONNECT_SERVER_SHUTDOWN.msg());
-            assert_eq!(
-                player.remove_all_menus(),
-                MenuRemovalStatus::Complete,
-                "shutdown menu removal must run after packet processing stops"
-            );
-        }
+        let players: Vec<_> = self
+            .get_players()
+            .into_iter()
+            .filter(|player| {
+                // Claim the removal first so a later tick cannot run the ordinary disconnect
+                // path for the same player and award the leave-game stat twice.
+                let claimed = self.reserve_player_disconnect(player);
+                player.disconnect(translations::MULTIPLAYER_DISCONNECT_SERVER_SHUTDOWN.msg());
+                assert_eq!(
+                    player.remove_all_menus(),
+                    MenuRemovalStatus::Complete,
+                    "shutdown menu removal must run after packet processing stops"
+                );
+                claimed
+            })
+            .collect();
 
         for world in self.worlds.values() {
-            world.chunk_map.stop_generation_refill_loop();
+            world.chunk_map.stop_generation_scheduler();
             world.chunk_map.task_tracker.close();
             world.chunk_map.task_tracker.wait().await;
         }
 
-        let mut players_to_save = Vec::new();
-        for player in players {
-            let domain = player.get_world().domain().to_owned();
-            player.award_custom_stat(&vanilla_custom_stats::LEAVE_GAME);
-            let data = PersistentPlayerData::from_player(&player);
-            player.store_ender_pearls_with_player();
-            players_to_save.push((player, domain, data));
-        }
+        // Waits for an in-flight `/save-all` and keeps later saves out while storage closes.
+        let mut storage_closed = self.save_lock.lock().await;
 
+        let players = players
+            .iter()
+            .map(|player| {
+                player.award_custom_stat(&vanilla_custom_stats::LEAVE_GAME);
+                if player.living().is_sleeping() {
+                    player.stop_sleep_in_bed(true, false);
+                }
+                let save = self.prepare_player_save(player);
+                World::unride_player_for_removal(player, true);
+                player.store_ender_pearls_with_player();
+                save
+            })
+            .collect();
         self.damage_history.clear();
-        log::info!("Saving world data...");
-        let command_data = self.save_command_data().await;
-        match command_data.scoreboards {
-            Ok(saved) => log::info!("Saved {saved} domain scoreboards"),
-            Err(error) => log::error!("Failed to save domain scoreboards: {error}"),
-        }
-        match command_data.storage {
-            Ok(saved) => log::info!("Saved {saved} domain command storages"),
-            Err(error) => log::error!("Failed to save domain command storage: {error}"),
-        }
-        match command_data.random_sequences {
-            Ok(saved) => log::info!("Saved {saved} domain random-sequence collections"),
-            Err(error) => log::error!("Failed to save domain random sequences: {error}"),
-        }
-        match command_data.maps {
-            Ok(saved) => log::info!("Saved {saved} maps"),
-            Err(error) => log::error!("Failed to save maps: {error}"),
-        }
-        let mut total_saved = 0;
-        for world in self.worlds.values() {
-            world.cleanup(&mut total_saved).await;
-        }
-        log::info!("Saved {total_saved} chunks");
 
-        log::info!("Saving player data...");
-        let mut saved = 0;
-        for (player, domain, data) in players_to_save {
-            let uuid = player.gameprofile.id();
-            match self
-                .player_data_storage
-                .save_domain_data(&domain, uuid, &data)
-                .await
-            {
-                Ok(()) => {
-                    saved += 1;
-                }
-                Err(e) => {
-                    log::error!("Failed to save player {uuid} domain data during shutdown: {e}");
-                }
-            }
-            if let Err(e) = self
-                .player_data_storage
-                .save_global(
-                    uuid,
-                    &GlobalPlayerData {
-                        last_active_domain: domain,
-                    },
-                )
-                .await
-            {
-                log::error!("Failed to save player {uuid} global data during shutdown: {e}");
-            }
+        log::info!("Saving everything before shutdown...");
+        let mut outcome = self
+            .save_everything_locked(&storage_closed, players, SaveDurability::Synced)
+            .await;
+        for world in self.worlds.values() {
+            outcome.merge(world.close_storage().await);
         }
-        log::info!("Saved {saved} players");
+        *storage_closed = true;
+        drop(storage_closed);
+        if outcome.succeeded() {
+            log::info!("Saved everything");
+        } else {
+            log::error!("Shutdown save finished with errors; see the failures above");
+        }
     }
 
     /// The main game tick loop (20 TPS, governed by tick rate manager).
@@ -368,24 +341,16 @@ impl Server {
     }
 
     async fn autosave_command_data(&self) {
+        let Ok(storage_closed) = self.save_lock.try_lock() else {
+            tracing::debug!("Skipping command data autosave while a full save is running");
+            return;
+        };
+        if *storage_closed {
+            return;
+        }
         tracing::debug!("Command data autosave started");
-        let results = self.save_command_data().await;
-        match results.scoreboards {
-            Ok(saved) => tracing::debug!(saved, "Domain scoreboard autosave completed"),
-            Err(error) => tracing::error!(%error, "Domain scoreboard autosave failed"),
-        }
-        match results.storage {
-            Ok(saved) => tracing::debug!(saved, "Domain command-storage autosave completed"),
-            Err(error) => tracing::error!(%error, "Domain command-storage autosave failed"),
-        }
-        match results.random_sequences {
-            Ok(saved) => tracing::debug!(saved, "Domain random-sequence autosave completed"),
-            Err(error) => tracing::error!(%error, "Domain random-sequence autosave failed"),
-        }
-        match results.maps {
-            Ok(saved) => tracing::debug!(saved, "Domain map autosave completed"),
-            Err(error) => tracing::error!(%error, "Domain map autosave failed"),
-        }
+        // Failures are logged; the next autosave retries the still-dirty data.
+        let _ = self.save_command_data().await;
     }
 
     fn tick_command_data_autosave(
@@ -412,7 +377,7 @@ impl Server {
         *next_autosave = Instant::now() + COMMAND_DATA_AUTOSAVE_INTERVAL;
     }
 
-    fn tick_pending_command_executions(
+    pub(super) fn tick_pending_command_executions(
         &self,
         pending: &mut PendingCommandExecutionQueue<CommandSource>,
     ) {
@@ -704,7 +669,6 @@ impl Server {
                 readiness_candidate_count = scheduling.readiness_candidate_count,
                 ticking_snapshot_rebuild = ?scheduling.ticking_snapshot_rebuild,
                 rebuilt_ticking_chunk_count = scheduling.rebuilt_ticking_chunk_count,
-                schedule_generation = ?scheduling.schedule_generation,
                 scheduled_count = scheduling.scheduled_count,
                 run_generation = ?scheduling.run_generation,
                 process_unloads = ?scheduling.process_unloads,
@@ -744,14 +708,15 @@ impl Server {
 mod tests {
     use std::sync::Arc;
 
-    use super::Server;
+    use rustc_hash::FxHashMap;
 
+    use steel_utils::ChunkPos;
+
+    use super::Server;
     use crate::{
         player::ResetReason,
         test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk},
     };
-    use rustc_hash::FxHashMap;
-    use steel_utils::ChunkPos;
 
     #[test]
     fn chunk_send_commit_rechecks_live_world_membership() {

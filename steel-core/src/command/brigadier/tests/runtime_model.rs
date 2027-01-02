@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use super::super::{
+use crate::command::brigadier::{
     ArgumentSuggestionContext, CommandArgumentParser, CommandDispatcher, CommandNodeBuilder,
     CommandRuntime, CommandSyntaxError, ContextChainStage, StringReader, SuggestionsBuilder,
 };

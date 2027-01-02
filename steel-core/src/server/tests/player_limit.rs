@@ -1,23 +1,23 @@
 use std::sync::Arc;
 
-use steel_utils::{Identifier, translations};
 use text_components::TextComponent;
 use tokio::runtime::Builder;
 use uuid::Uuid;
 
-use crate::entity::Entity;
-use crate::permission::{
-    OP_GROUP, PermissionGroupConfig, PermissionGroupsConfig, PermissionMetadataEntry,
-    PermissionMetadataRuleConfig, PermissionMetadataSet, PermissionMetadataValue, PermissionSet,
-    PermissionSubjectIndex, PermissionSubjectState,
-};
+use steel_utils::{Identifier, translations};
 
-use super::super::player_admission::PlayerJoinError;
 use super::{
     DomainPlayerData, DomainPlayerState, PendingPlayerJoin, PreparedSpawn, fresh_test_world,
     test_connection, test_player_with_connection, test_player_with_packets,
     test_player_with_uuid_and_packets, test_server, test_server_with_max_players,
 };
+use crate::entity::Entity;
+use crate::permission::{
+    PermissionGroupConfig, PermissionGroupsConfig, PermissionMetadataEntry,
+    PermissionMetadataRuleConfig, PermissionMetadataSet, PermissionMetadataValue, PermissionSet,
+    PermissionSubjectIndex, PermissionSubjectState,
+};
+use crate::server::player_admission::PlayerJoinError;
 
 #[test]
 fn max_players_counts_admitted_players_not_pending_preparation() -> Result<(), String> {
@@ -182,7 +182,10 @@ fn max_players_bypass_requires_explicit_boolean_metadata() -> Result<(), String>
         let mut subjects = PermissionSubjectIndex::new();
         subjects.set(
             Uuid::from_u128(1),
-            PermissionSubjectState::new(vec![OP_GROUP.to_owned()], PermissionSet::new()),
+            PermissionSubjectState::new(
+                vec![PermissionGroupsConfig::default().op_group],
+                PermissionSet::new(),
+            ),
         );
         let mut candidates = vec![(1, false)];
         for (id, value, bypasses) in [

@@ -1,5 +1,6 @@
 use glam::DVec3;
 use rustc_hash::FxHashMap;
+
 use steel_math::trig;
 use steel_utils::{DowncastType, DowncastTypeKey, Identifier};
 
@@ -310,6 +311,8 @@ pub struct EntityType {
 
     /// Default entity dimensions.
     pub dimensions: EntityDimensions,
+    /// Standing dimensions as a baby, for types that can be one.
+    pub baby_dimensions: Option<EntityDimensions>,
     /// If true, dimensions cannot be scaled.
     pub fixed: bool,
 
@@ -415,9 +418,8 @@ crate::impl_tagged_registry!(EntityTypeRegistry, "entity type");
 
 #[cfg(test)]
 mod tests {
-    use crate::vanilla_entities;
-
     use super::{EntityAttachment, EntityAttachmentPoint, EntityAttachments, EntityDimensions};
+    use crate::vanilla_entities;
 
     fn assert_vec3_close(left: glam::DVec3, right: glam::DVec3) {
         let diff = left - right;

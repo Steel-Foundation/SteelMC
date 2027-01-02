@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use std::mem;
 
 use rustc_hash::FxHashSet;
+
 use steel_protocol::packets::game::{LastSeenMessagesUpdate, MessageSignature, PreviousMessage};
 
 /// Maximum number of cached signatures (Vanilla: 128)

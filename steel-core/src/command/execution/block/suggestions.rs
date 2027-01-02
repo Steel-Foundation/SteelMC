@@ -6,8 +6,8 @@ use steel_registry::{
 };
 use steel_utils::Identifier;
 
-use super::super::argument::parse_identifier;
 use crate::command::brigadier::{StringReader, SuggestionsBuilder};
+use crate::command::execution::argument::parse_identifier;
 use crate::command::execution::suggestions::identifier_matches;
 
 pub(in crate::command::execution) fn suggest_blocks(builder: &mut SuggestionsBuilder<'_>) {

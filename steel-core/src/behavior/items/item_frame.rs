@@ -9,8 +9,8 @@ use steel_registry::{
 use crate::{
     behavior::{InteractionResult, ItemBehavior, UseOnContext},
     entity::{
-        BlockAttachedEntity, Entity, SharedEntity, apply_item_stack_components,
-        entities::ItemFrameEntity, next_entity_id,
+        HangingEntity as _, SharedEntity, apply_item_stack_components, entities::ItemFrameEntity,
+        next_entity_id, prelude::*,
     },
     world::game_event::GameEventContext,
 };
@@ -40,13 +40,13 @@ impl ItemBehavior for ItemFrameItem {
         {
             return InteractionResult::Fail;
         }
-        let frame = Arc::new(ItemFrameEntity::new_attached(
+        let frame = ItemFrameEntity::new_attached(
             self.entity_type,
             next_entity_id(),
             pos,
             direction,
             Arc::downgrade(context.world),
-        ));
+        );
         let entity: SharedEntity = Arc::<ItemFrameEntity>::clone(&frame);
         if let Err(error) =
             apply_item_stack_components(&entity, &stack, context.player.is_operator())
@@ -54,7 +54,7 @@ impl ItemBehavior for ItemFrameItem {
             log::warn!("Could not apply frame item data at {pos:?}: {error:?}");
             return InteractionResult::Fail;
         }
-        if !frame.survives() {
+        if frame.crosses_world_border() || !frame.survives() {
             return InteractionResult::Consume;
         }
         frame.play_sound(

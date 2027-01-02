@@ -1,16 +1,25 @@
+use std::io::Cursor;
 use std::sync::{
     Arc, Weak,
     atomic::{AtomicUsize, Ordering},
 };
 
 use glam::DVec3;
+use text_components::TextComponent;
+
+use steel_protocol::packet_traits::{CompressionInfo, EncodedPacket};
+use steel_protocol::packets::game::CAddEntityMotion;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::{AttachFace, BlockStateProperties, PistonType};
 use steel_registry::item_stack::ItemStack;
+use steel_registry::packets::play::C_ADD_ENTITY_MOTION;
 use steel_registry::{
     entity_type::EntityTypeRef, fluid::FluidState, init_vanilla_registry, vanilla_blocks,
     vanilla_entities, vanilla_game_rules::MOB_GRIEFING, vanilla_items,
 };
+use steel_utils::codec::VarInt;
+use steel_utils::locks::SyncMutex;
+use steel_utils::serial::{ReadFrom as _, WriteTo as _};
 use steel_utils::types::{GameType, UpdateFlags};
 use steel_utils::{
     BlockPos, BlockStateId, ChunkPos, Direction, Downcast as _, DowncastType, DowncastTypeKey,
@@ -24,12 +33,17 @@ use crate::behavior::{BlockCollisionContext, init_behaviors};
 use crate::block_entity::{
     SharedBlockEntity, entities::PistonMovingBlockEntity, init_block_entities,
 };
+use crate::entity::EntityTable;
+use crate::entity::WeakSelf;
 use crate::entity::entities::{
     ChestMinecartEntity, ItemEntity, ItemFrameEntity, LeashFenceKnotEntity, PigEntity,
     PrimedTntEntity,
 };
+use crate::entity::prelude::*;
 use crate::entity::{EntityBase, EntityFluidContact, next_entity_id};
-use crate::player::ResetReason;
+use crate::entity::{EntityMethods, EntityProps};
+use crate::player::connection::NetworkConnection;
+use crate::player::{PlayerConnection, ResetReason};
 use crate::test_support::{
     TestPlayerBuilder, TestWorld, fresh_test_world, insert_ready_full_chunk,
 };
@@ -55,16 +69,17 @@ unsafe impl DowncastType for VetoExplosionSource {
     const TYPE_KEY: DowncastTypeKey = DowncastTypeKey::new("steel:test/explosion_veto_source");
 }
 
-impl Entity for VetoExplosionSource {
-    fn base(&self) -> &EntityBase {
-        &self.base
-    }
+impl EntityTable for VetoExplosionSource {
+    type Layer = EntityLayer;
+    const ENTITY: EntityProps<Self> = EntityProps {
+        block_explosion_resistance: Self::entity_block_explosion_resistance,
+        should_block_explode: Self::entity_should_block_explode,
+        ..EntityProps::new()
+    };
+}
 
-    fn entity_type(&self) -> EntityTypeRef {
-        &vanilla_entities::ITEM
-    }
-
-    fn block_explosion_resistance(
+impl VetoExplosionSource {
+    fn entity_block_explosion_resistance(
         &self,
         _explosion: &dyn Explosion,
         _world: &World,
@@ -77,7 +92,7 @@ impl Entity for VetoExplosionSource {
         resistance
     }
 
-    fn should_block_explode(
+    fn entity_should_block_explode(
         &self,
         _explosion: &dyn Explosion,
         _world: &World,
@@ -87,6 +102,16 @@ impl Entity for VetoExplosionSource {
     ) -> bool {
         self.decision_calls.fetch_add(1, Ordering::Relaxed);
         false
+    }
+}
+
+impl Entity for VetoExplosionSource {
+    fn base(&self) -> &EntityBase {
+        &self.base
+    }
+
+    fn entity_type(&self) -> EntityTypeRef {
+        &vanilla_entities::ITEM
     }
 }
 
@@ -133,16 +158,16 @@ unsafe impl DowncastType for BlockMutatingExposureEntity {
         DowncastTypeKey::new("steel:test/block_mutating_exposure_entity");
 }
 
-impl Entity for BlockMutatingExposureEntity {
-    fn base(&self) -> &EntityBase {
-        &self.base
-    }
+impl EntityTable for BlockMutatingExposureEntity {
+    type Layer = EntityLayer;
+    const ENTITY: EntityProps<Self> = EntityProps {
+        on_explosion_hit: Self::entity_on_explosion_hit,
+        ..EntityProps::new()
+    };
+}
 
-    fn entity_type(&self) -> EntityTypeRef {
-        &vanilla_entities::ITEM
-    }
-
-    fn on_explosion_hit(&self, _explosion_source: Option<&dyn Entity>) {
+impl BlockMutatingExposureEntity {
+    fn entity_on_explosion_hit(&self, _explosion_source: Option<&dyn Entity>) {
         if self.place_wall_on_hit
             && let Some(world) = self.level()
         {
@@ -155,6 +180,16 @@ impl Entity for BlockMutatingExposureEntity {
     }
 }
 
+impl Entity for BlockMutatingExposureEntity {
+    fn base(&self) -> &EntityBase {
+        &self.base
+    }
+
+    fn entity_type(&self) -> EntityTypeRef {
+        &vanilla_entities::ITEM
+    }
+}
+
 fn ready_world(key: &'static str) -> TestWorld {
     init_vanilla_registry();
     init_behaviors();
@@ -163,7 +198,7 @@ fn ready_world(key: &'static str) -> TestWorld {
     fixture
 }
 
-fn item_entity(world: &Arc<World>, position: DVec3) -> ItemEntity {
+fn item_entity(world: &Arc<World>, position: DVec3) -> Arc<ItemEntity> {
     ItemEntity::new(
         &vanilla_entities::ITEM,
         next_entity_id(),
@@ -172,8 +207,7 @@ fn item_entity(world: &Arc<World>, position: DVec3) -> ItemEntity {
     )
 }
 
-fn add_entity<E: Entity>(world: &Arc<World>, entity: E) -> Arc<E> {
-    let entity = Arc::new(entity);
+fn add_entity<E: Entity>(world: &Arc<World>, entity: Arc<E>) -> Arc<E> {
     let Ok(()) = world.try_add_entity(Arc::<E>::clone(&entity)) else {
         panic!("test entity must be added to its loaded chunk");
     };
@@ -213,12 +247,64 @@ fn assert_exposure_matches_seen_percent(world: &World, center: DVec3, entity: &d
     );
 }
 
+struct RecordingConnection {
+    packets: Arc<SyncMutex<Vec<EncodedPacket>>>,
+}
+
+impl NetworkConnection for RecordingConnection {
+    fn compression(&self) -> Option<CompressionInfo> {
+        None
+    }
+
+    fn send_encoded(&self, packet: EncodedPacket) {
+        self.packets.lock().push(packet);
+    }
+
+    fn send_encoded_bundle(&self, packets: Vec<EncodedPacket>) {
+        self.packets.lock().extend(packets);
+    }
+
+    fn disconnect_with_reason(&self, _reason: TextComponent) {}
+
+    fn tick(&self) {}
+
+    fn latency(&self) -> i32 {
+        0
+    }
+
+    fn close(&self) {}
+
+    fn closed(&self) -> bool {
+        false
+    }
+}
+
+fn added_motions(packets: &SyncMutex<Vec<EncodedPacket>>) -> Vec<Vec<u8>> {
+    packets
+        .lock()
+        .iter()
+        .filter_map(|packet| {
+            let mut cursor = Cursor::new(packet.encoded_data.as_slice());
+            VarInt::read(&mut cursor).expect("packet length");
+            let id = VarInt::read(&mut cursor).expect("packet id").0;
+            let payload = &packet.encoded_data.as_slice()[cursor.position() as usize..];
+            (id == C_ADD_ENTITY_MOTION).then(|| payload.to_vec())
+        })
+        .collect()
+}
+
 #[test]
-fn player_knockback_map_excludes_creative_flying_and_spectator_players() {
+fn explosions_send_knockback_only_to_players_they_push() {
     let fixture = ready_world("explosion_player_knockback_rules");
     let world = &fixture.world;
     let player = |name, offset, game_mode| {
-        let player = TestPlayerBuilder::new(Arc::clone(world), name, next_entity_id()).build();
+        let packets = Arc::new(SyncMutex::new(Vec::new()));
+        let connection = RecordingConnection {
+            packets: Arc::clone(&packets),
+        };
+        let player = TestPlayerBuilder::new(Arc::clone(world), name, next_entity_id())
+            .connection(Arc::new(PlayerConnection::Other(Box::new(connection))))
+            .build();
         player
             .base()
             .set_position_local(TEST_BLOCK_BOTTOM_CENTER + offset);
@@ -226,12 +312,12 @@ fn player_knockback_map_excludes_creative_flying_and_spectator_players() {
         player.abilities.lock().update_for_game_mode(game_mode);
         player.set_client_loaded(true);
         assert!(world.add_player(Arc::clone(&player), ResetReason::InitialJoin));
-        player
+        (player, packets)
     };
-    let survival = player("Survival", DVec3::X, GameType::Survival);
-    let creative = player("Creative", DVec3::Z, GameType::Creative);
+    let (survival, survival_packets) = player("Survival", DVec3::X, GameType::Survival);
+    let (creative, creative_packets) = player("Creative", DVec3::Z, GameType::Creative);
     creative.abilities.lock().flying = true;
-    let spectator = player("Spectator", -DVec3::X, GameType::Spectator);
+    let (spectator, spectator_packets) = player("Spectator", -DVec3::X, GameType::Spectator);
     let mut explosion = ServerExplosion::new(
         world,
         None,
@@ -250,16 +336,16 @@ fn player_knockback_map_excludes_creative_flying_and_spectator_players() {
     let normalized_distance = survival.position().distance(explosion.center)
         / (f64::from(ENTITY_EFFECT_TEST_RADIUS) * 2.0);
     let expected_knockback = delta / delta.length() * (1.0 - normalized_distance);
+    let mut expected_motion = Vec::new();
+    CAddEntityMotion::new(survival.id(), expected_knockback)
+        .write(&mut expected_motion)
+        .expect("motion packet should encode");
+    assert_eq!(added_motions(&survival_packets), [expected_motion]);
+    assert!(added_motions(&creative_packets).is_empty());
+    assert!(added_motions(&spectator_packets).is_empty());
     assert_eq!(survival.velocity(), expected_knockback);
-    assert_eq!(
-        explosion.hit_players.get(&survival.id()),
-        Some(&expected_knockback)
-    );
-    // Creative flyers are still pushed, but Vanilla omits their client knockback.
-    assert_ne!(creative.velocity(), DVec3::ZERO);
-    assert!(!explosion.hit_players.contains_key(&creative.id()));
+    assert_eq!(creative.velocity(), DVec3::ZERO);
     assert_eq!(spectator.velocity(), DVec3::ZERO);
-    assert!(!explosion.hit_players.contains_key(&spectator.id()));
 }
 
 #[test]
@@ -278,6 +364,7 @@ fn source_and_custom_calculator_hooks_run_on_the_sequential_lane() {
             center,
             vanilla_entities::ITEM.dimensions,
             Arc::downgrade(world),
+            WeakSelf::detached(),
         ),
         resistance_calls: AtomicUsize::new(0),
         decision_calls: AtomicUsize::new(0),
@@ -361,7 +448,7 @@ fn stable_air_certificate_skips_rays_and_observes_later_block_writes() {
         world,
         TEST_BLOCK_BOTTOM_CENTER + DVec3::X * FAR_EXPOSURE_TARGET_DISTANCE,
     );
-    let exposure = EntityExplosionExposure::capture(&entity);
+    let exposure = EntityExplosionExposure::capture(&*entity);
     let mut raycast = ExplosionExposureRaycast::new(world, exposure.collision_context);
 
     assert_eq!(
@@ -401,7 +488,7 @@ fn resting_tnt_certificate_includes_vanilla_adjusted_source_block() {
     );
     let center = explosion_position
         + DVec3::Y * (f64::from(vanilla_entities::TNT.dimensions.height) * 0.0625);
-    let exposure = EntityExplosionExposure::capture(&target);
+    let exposure = EntityExplosionExposure::capture(&*target);
     let Some(bounds) = exposure.stable_air_certificate_bounds(center) else {
         panic!("resting TNT exposure must have finite certificate bounds");
     };
@@ -425,7 +512,7 @@ fn cached_exposure_matches_across_chunk_and_section_boundaries() {
     ));
     let entity = item_entity(world, DVec3::new(16.5, 80.0, 0.5));
 
-    assert_exposure_matches_seen_percent(world, DVec3::new(14.5, 78.5, 0.5), &entity);
+    assert_exposure_matches_seen_percent(world, DVec3::new(14.5, 78.5, 0.5), &*entity);
 }
 
 #[test]
@@ -463,7 +550,7 @@ fn exposure_clipping_uses_the_entity_collision_context() {
         TEST_BLOCK_BOTTOM_CENTER + DVec3::X * NEAR_EXPOSURE_TARGET_DISTANCE,
     );
     let center = TEST_LOW_EXPLOSION_CENTER;
-    let walking_exposure = EntityExplosionExposure::capture(&entity);
+    let walking_exposure = EntityExplosionExposure::capture(&*entity);
     let mut shared_raycast =
         ExplosionExposureRaycast::new(world, walking_exposure.collision_context);
     shared_raycast.configure_clear_grid(BlockPos::new(0, 63, 0), BlockPos::new(3, 66, 1));
@@ -474,7 +561,7 @@ fn exposure_clipping_uses_the_entity_collision_context() {
     // Powder snow only collides with entities that are not descending.
     entity.set_fall_distance(3.0);
     entity.set_shared_shift_key_down(true);
-    let falling_exposure = EntityExplosionExposure::capture(&entity);
+    let falling_exposure = EntityExplosionExposure::capture(&*entity);
     assert!(falling_exposure.collision_context.is_descending());
     let falling = falling_exposure.calculate_cached_with(&mut shared_raycast, center);
     assert_eq!(falling.to_bits(), 0.0_f32.to_bits());
@@ -495,11 +582,12 @@ fn exposure_cache_is_cleared_before_block_mutating_entity_callbacks() {
             position,
             vanilla_entities::ITEM.dimensions,
             Arc::downgrade(world),
+            WeakSelf::detached(),
         ),
         place_wall_on_hit,
     };
-    let mutator = add_entity(world, entity(true));
-    let observer = add_entity(world, entity(false));
+    let mutator = add_entity(world, Arc::new(entity(true)));
+    let observer = add_entity(world, Arc::new(entity(false)));
 
     world.explode(ExplosionOptions::new(
         TEST_LOW_EXPLOSION_CENTER,
@@ -544,7 +632,7 @@ fn moving_piston_exposure_uses_live_block_entities() {
         world,
         TEST_BLOCK_BOTTOM_CENTER + DVec3::X * NEAR_EXPOSURE_TARGET_DISTANCE,
     );
-    let exposure = EntityExplosionExposure::capture(&entity);
+    let exposure = EntityExplosionExposure::capture(&*entity);
     let live = exposure.calculate_uncached(world, center);
     assert!(live < 1.0, "the moving piston should occlude a sample");
     let mut raycast = ExplosionExposureRaycast::new(world, exposure.collision_context);
@@ -594,12 +682,12 @@ fn mob_explosion_does_not_push_vehicles_when_mob_griefing_is_disabled() {
             Arc::downgrade(world),
         ),
     );
-    let pig: SharedEntity = Arc::new(PigEntity::new(
+    let pig: SharedEntity = PigEntity::new(
         &vanilla_entities::PIG,
         next_entity_id(),
         TEST_BLOCK_BOTTOM_CENTER,
         Arc::downgrade(world),
-    ));
+    );
     let mut options = ExplosionOptions::new(
         TEST_BLOCK_BOTTOM_CENTER,
         ENTITY_EFFECT_TEST_RADIUS,
@@ -627,7 +715,7 @@ fn submerged_source_explosion_does_not_push_block_attached_entities() {
         ENTITY_EFFECT_TEST_RADIUS,
         ExplosionInteraction::Block,
     );
-    options.source = Some(Arc::new(source) as SharedEntity);
+    options.source = Some(source as SharedEntity);
 
     world.explode(options);
 
@@ -668,7 +756,7 @@ fn destructive_explosion_removes_stone_and_spawns_its_loot() {
         entity
             .as_ref()
             .downcast_ref::<ItemEntity>()
-            .is_some_and(|item| item.get_item().is(&vanilla_items::COBBLESTONE))
+            .is_some_and(|item| item.item().is(&vanilla_items::COBBLESTONE))
     }));
 }
 

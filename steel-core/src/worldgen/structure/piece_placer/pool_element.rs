@@ -4,15 +4,14 @@ use steel_registry::template_pool::{PoolElement, ProcessorList, Projection};
 use steel_registry::{Registry, RegistryExt};
 use steel_utils::random::worldgen_random::WorldgenRandom;
 use steel_utils::{BlockPos, BoundingBox, Identifier, Rotation};
+use steel_worldgen::structure::{StructureBlockIgnore, StructureMirror};
 
+use super::StructurePiecePlacer;
 use crate::worldgen::feature::FeatureDecorationRunner;
 use crate::worldgen::region::WorldGenRegion;
 use crate::worldgen::template::{
     StructurePlaceSettings, StructureProcessorRandom, StructureTemplate,
 };
-use steel_worldgen::structure::{StructureBlockIgnore, StructureMirror};
-
-use super::StructurePiecePlacer;
 
 impl StructurePiecePlacer {
     #[expect(
@@ -29,7 +28,6 @@ impl StructurePiecePlacer {
         clip: BoundingBox,
         random: &mut WorldgenRandom,
         liquid_settings: LiquidSettingsData,
-        biome_zoom_seed: i64,
     ) -> bool {
         match element {
             PoolElement::Single {
@@ -73,12 +71,7 @@ impl StructurePiecePlacer {
             PoolElement::Empty => true,
             PoolElement::Feature { feature, .. } => {
                 FeatureDecorationRunner::place_structure_pool_feature(
-                    region,
-                    registry,
-                    random,
-                    position,
-                    feature,
-                    biome_zoom_seed,
+                    region, registry, random, position, feature,
                 )
             }
             PoolElement::List { elements, .. } => {
@@ -93,7 +86,6 @@ impl StructurePiecePlacer {
                         clip,
                         random,
                         liquid_settings,
-                        biome_zoom_seed,
                     ) {
                         return false;
                     }

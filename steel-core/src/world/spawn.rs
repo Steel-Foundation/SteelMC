@@ -222,8 +222,9 @@ impl World {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::fresh_test_world;
     use tokio::runtime::Builder;
+
+    use crate::test_support::fresh_test_world;
 
     #[test]
     fn spawn_rejects_unbound_random_sequences_before_requesting_chunks() {
@@ -241,6 +242,6 @@ mod tests {
 
         assert!(!world.level_data.read().data().initialized);
         assert!(world.chunk_map.chunks.is_empty());
-        world.chunk_map.stop_generation_refill_loop();
+        world.chunk_map.stop_generation_scheduler();
     }
 }

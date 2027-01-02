@@ -1,22 +1,25 @@
-use crate::config::{LogConfig, LogTimeFormat};
-use chrono::Utc;
-use crossterm::{
-    style::{Color::DarkGrey, ResetColor, SetForegroundColor},
-    terminal::{self, Clear, ClearType, disable_raw_mode},
-};
 use std::{
     env,
     io::{IsTerminal, Write, stdin, stdout},
     sync::Arc,
     time::{self, Instant},
 };
-use steel_utils::locks::AsyncRwLock;
-use steel_utils::logger::{Level, LogData, STEEL_LOGGER, SteelLogger};
+
+use crossterm::{
+    style::{Color::DarkGrey, ResetColor, SetForegroundColor},
+    terminal::{self, Clear, ClearType, disable_raw_mode},
+};
+use jiff::Timestamp;
 use tokio::{sync::mpsc, task, time::timeout};
 use tokio_util::sync::CancellationToken;
 use tracing::Subscriber;
 use tracing_subscriber::Layer;
 use tracing_subscriber::layer::Context;
+
+use steel_utils::locks::AsyncRwLock;
+use steel_utils::logger::{Level, LogData, STEEL_LOGGER, SteelLogger};
+
+use crate::config::{LogConfig, LogTimeFormat};
 
 mod file;
 mod history;
@@ -183,6 +186,12 @@ impl CommandLogger {
             return (lvl, data);
         }
 
+        // The input line is gone once the logger stops, so don't draw it again
+        if self.cancel_token.is_cancelled() {
+            let _ = input.out.flush();
+            return (lvl, data);
+        }
+
         input.completion.consume_reserved_rows(consumed_rows);
 
         let pos = input.out.pos;
@@ -221,10 +230,7 @@ impl CommandLogger {
 
     fn format_time(&self) -> String {
         match self.log_config.as_ref().map(|l| &l.time) {
-            Some(LogTimeFormat::Date) => {
-                let time: chrono::DateTime<Utc> = time::SystemTime::now().into();
-                format!("{} ", time.format("%T:%3f"))
-            }
+            Some(LogTimeFormat::Date) => Timestamp::now().strftime("%T:%3f ").to_string(),
             Some(LogTimeFormat::Uptime) => {
                 let elapsed = self.start_time.elapsed();
                 format!("{:>6.2}s ", elapsed.as_secs_f64())

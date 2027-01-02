@@ -1,8 +1,3 @@
-use crate::{
-    behavior::{BlockBehavior, BlockPlaceContext, block::schedule_water_tick_if_waterlogged},
-    entity::ai::path::PathComputationType,
-    world::ScheduledTickAccess,
-};
 use steel_macros::block_behavior;
 use steel_registry::blocks::{
     BlockRef,
@@ -10,6 +5,12 @@ use steel_registry::blocks::{
     properties::{BlockStateProperties, BoolProperty},
 };
 use steel_utils::{BlockPos, BlockStateId, Direction};
+
+use crate::{
+    behavior::{BlockBehavior, BlockPlaceContext, block::schedule_water_tick_if_waterlogged},
+    entity::ai::path::PathComputationType,
+    world::ScheduledTickAccess,
+};
 
 /// Behavior for vanilla heavy core block.
 #[block_behavior]

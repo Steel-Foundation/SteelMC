@@ -1,8 +1,9 @@
 use serde::{Deserialize, Serialize};
+use text_components::TextComponent;
+
 use steel_macros::{ClientPacket, WriteTo};
 use steel_registry::packets::config::C_SERVER_LINKS;
 use steel_utils::codec::Or;
-use text_components::TextComponent;
 
 #[derive(ClientPacket, WriteTo, Clone, Debug)]
 #[packet_id(Config = C_SERVER_LINKS)]

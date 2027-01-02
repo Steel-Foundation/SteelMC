@@ -4,18 +4,18 @@ mod condition;
 mod source;
 mod store;
 
-pub(super) use condition::{ensure_region_chunks_block_ticking, loaded_block_position};
-
-use steel_utils::{Identifier, translations};
 use text_components::TextComponent;
 
-use super::super::{
+use steel_utils::{Identifier, translations};
+
+use crate::command::storage::CommandStorage;
+use crate::command::{
     brigadier::{CommandNodeBuilder, CommandSyntaxError, NodeId},
     execution::{CommandSource, SteelCommandContext, SteelCommandRuntime, literal},
     registration::CommandRegistration,
 };
-use crate::command::storage::CommandStorage;
 use crate::scoreboard::{Scoreboard, ScoreboardObjective};
+pub(super) use condition::{ensure_region_chunks_block_ticking, loaded_block_position};
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("execute"), command)

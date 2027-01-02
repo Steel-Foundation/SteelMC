@@ -1,9 +1,10 @@
 use std::sync::Arc;
 
+use text_components::TextComponent;
+
 use steel_macros::block_behavior;
 use steel_registry::{blocks::BlockRef, items::item::BlockHitResult};
 use steel_utils::{BlockPos, BlockStateId, Direction, translations};
-use text_components::TextComponent;
 
 use crate::{
     behavior::{

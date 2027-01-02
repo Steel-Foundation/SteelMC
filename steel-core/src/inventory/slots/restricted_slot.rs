@@ -147,14 +147,15 @@ mod tests {
     use std::slice;
     use std::sync::Arc;
 
-    use super::RestrictedSlot;
-    use crate::inventory::container::{Container, SimpleContainer};
-    use crate::inventory::lock::{ContainerLockGuard, ContainerRef};
-    use crate::inventory::slots::Slot as _;
     use steel_registry::data_components::vanilla_components::MAX_STACK_SIZE;
     use steel_registry::{init_vanilla_registry, item_stack::ItemStack, vanilla_items};
     use steel_utils::locks::{IntoShared as _, SyncMutex};
     use steel_utils::{DowncastType, DowncastTypeKey};
+
+    use super::RestrictedSlot;
+    use crate::inventory::container::{Container, SimpleContainer};
+    use crate::inventory::lock::{ContainerLockGuard, ContainerRef};
+    use crate::inventory::slots::Slot as _;
 
     struct SingleItemContainer {
         item: ItemStack,

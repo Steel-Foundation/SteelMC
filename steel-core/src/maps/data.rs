@@ -4,17 +4,26 @@ use std::{
     sync::{Arc, Weak},
 };
 
+use text_components::TextComponent;
+
 use steel_math::{DEGREE_180, DEGREE_360};
 use steel_protocol::packets::game::{CMapItemData, MapDecoration, MapPatch};
 use steel_registry::{
-    DyeColor, RegistryReference, data_components::vanilla_components::MapId,
-    map_decoration_type::MapDecorationTypeRef, vanilla_map_decoration_types,
+    DyeColor, RegistryReference,
+    data_components::vanilla_components::{
+        MAP_DECORATIONS, MapDecorationEntry, MapDecorations, MapId,
+    },
+    item_stack::ItemStack,
+    map_decoration_type::MapDecorationTypeRef,
+    vanilla_map_decoration_types,
 };
 use steel_utils::{BlockPos, Identifier};
-use text_components::TextComponent;
 
-use super::{DECORATION_EDGE, HALF_MAP_SIZE, MAP_SIZE};
-use crate::player::{DomainResidenceToken, Player};
+use super::{DECORATION_EDGE, HALF_MAP_SIZE, MAP_SIZE, exploration::Exploration};
+use crate::player::{DomainResidenceToken, Player, PlayerSession};
+
+pub(super) type MapColors = [u8; MAP_SIZE * MAP_SIZE];
+static BLANK_MAP_COLORS: MapColors = [0; MAP_SIZE * MAP_SIZE];
 
 const PLAYER_OFF_MAP_RANGE: f32 = 320.0;
 const DECORATION_UNITS_PER_PIXEL: f32 = 2.0;
@@ -93,12 +102,15 @@ pub struct MapItemSavedData {
     pub locked: bool,
     pub(super) tracking_position: bool,
     pub(super) unlimited_tracking: bool,
-    pub(super) colors: Box<[u8; MAP_SIZE * MAP_SIZE]>,
+    /// a implicit blank image until pixels are written or after an exploration failure
+    pub(super) colors: Option<Box<MapColors>>,
     pub(super) banners: BTreeMap<[i32; 3], MapBanner>,
     pub(super) frames: BTreeMap<[i32; 3], MapFrame>,
     pub(super) decorations: Vec<(String, MapDecoration)>,
     pub(super) carried_by: Vec<HoldingPlayer>,
     pub(super) tracked_decoration_count: usize,
+    pub(super) exploration: Option<Exploration>,
+    pub(super) exploration_viewers: Vec<Weak<PlayerSession>>,
     pub(super) revision: u64,
     pub(super) saved_revision: u64,
 }
@@ -132,12 +144,33 @@ impl MapItemSavedData {
     pub const fn is_tracked_count_over_limit(&self, limit: usize) -> bool {
         self.tracked_decoration_count > limit
     }
+    /// Stores an exploration target on the stack, ready to become a live marker
+    /// when the map is carried or displayed in a frame.
+    pub fn add_target_decoration(
+        stack: &mut ItemStack,
+        pos: BlockPos,
+        key: String,
+        decoration_type: MapDecorationTypeRef,
+    ) {
+        let entry = MapDecorationEntry::new(
+            RegistryReference::new(decoration_type),
+            f64::from(pos.0.x),
+            f64::from(pos.0.z),
+            DEGREE_180,
+        );
+        let decorations = stack
+            .get(MAP_DECORATIONS)
+            .unwrap_or(&MapDecorations::EMPTY)
+            .with_decoration(key, entry);
+        stack.set(MAP_DECORATIONS, decorations);
+    }
+
     pub(super) fn register_holder(&mut self, player: &Arc<Player>) -> usize {
-        if let Some(index) = self
+        let existing_index = self
             .carried_by
             .iter()
-            .position(|holder| holder.player.ptr_eq(&Arc::downgrade(player)))
-        {
+            .position(|holder| holder.player.ptr_eq(&Arc::downgrade(player)));
+        if let Some(index) = existing_index {
             return index;
         }
         self.carried_by.push(HoldingPlayer {
@@ -184,12 +217,14 @@ impl MapItemSavedData {
             locked: false,
             tracking_position,
             unlimited_tracking,
-            colors: Box::new([0; MAP_SIZE * MAP_SIZE]),
+            colors: None,
             banners: BTreeMap::new(),
             frames: BTreeMap::new(),
             decorations: Vec::new(),
             carried_by: Vec::new(),
             tracked_decoration_count: 0,
+            exploration: None,
+            exploration_viewers: Vec::new(),
             revision: 1,
             saved_revision: 0,
         }
@@ -198,15 +233,16 @@ impl MapItemSavedData {
     /// Reads packed colors in row-major order.
     #[must_use]
     pub fn colors(&self) -> &[u8; MAP_SIZE * MAP_SIZE] {
-        &self.colors
+        self.colors.as_deref().unwrap_or(&BLANK_MAP_COLORS)
     }
 
     /// Updates one pixel and expands every holder's pending rectangle.
     pub fn update_color(&mut self, x: u8, y: u8, color: u8) -> bool {
         let index = usize::from(x) + usize::from(y) * MAP_SIZE;
-        if self.colors[index] == color {
+        if self.colors()[index] == color {
             return false;
         }
+
         self.set_color(x, y, color);
         true
     }
@@ -220,8 +256,14 @@ impl MapItemSavedData {
             usize::from(x) < MAP_SIZE && usize::from(y) < MAP_SIZE,
             "map pixel is outside the image"
         );
-        self.colors[usize::from(x) + usize::from(y) * MAP_SIZE] = color;
+
+        let colors = self
+            .colors
+            .get_or_insert_with(|| Box::new(BLANK_MAP_COLORS));
+        colors[usize::from(x) + usize::from(y) * MAP_SIZE] = color;
+
         self.mark_dirty();
+
         for holder in &mut self.carried_by {
             match &mut holder.dirty {
                 Some(rect) => {
@@ -356,6 +398,7 @@ impl MapItemSavedData {
 
     /// Produces a full update for a registered carrier's first packet in each domain stay.
     pub fn update_packet(&mut self, id: MapId, player: &Player) -> Option<CMapItemData> {
+        let pixels = self.colors.as_deref().unwrap_or(&BLANK_MAP_COLORS);
         let holder = self.carried_by.iter_mut().find(|holder| {
             holder
                 .player
@@ -381,8 +424,9 @@ impl MapItemSavedData {
             let mut colors = Vec::with_capacity(usize::from(width) * usize::from(height));
             for row in rect.min_y..=rect.max_y {
                 let start = usize::from(row) * MAP_SIZE + usize::from(rect.min_x);
-                colors.extend_from_slice(&self.colors[start..start + usize::from(width)]);
+                colors.extend_from_slice(&pixels[start..start + usize::from(width)]);
             }
+
             MapPatch {
                 start_x: rect.min_x,
                 start_y: rect.min_y,

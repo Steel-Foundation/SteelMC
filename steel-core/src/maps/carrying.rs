@@ -1,6 +1,7 @@
 use std::{slice, sync::Arc};
 
 use rustc_hash::FxHashMap;
+
 use steel_math::DEGREE_90;
 use steel_registry::{
     REGISTRY, TaggedRegistryExt,
@@ -93,6 +94,7 @@ impl MapItemSavedData {
         carriers: &CarrierSnapshot,
     ) {
         self.register_holder(player);
+        let tracking_position = self.tracking_position && !self.awaits_target();
         if carriers
             .get(&Arc::as_ptr(player))
             .is_some_and(|carrier| !carrier.has_map)
@@ -115,7 +117,7 @@ impl MapItemSavedData {
             if carrier.player.is_removed() || (frame.is_none() && !carrier.has_map) {
                 self.carried_by.remove(index);
                 self.remove_decoration(name);
-            } else if frame.is_none() && self.tracking_position {
+            } else if frame.is_none() && tracking_position {
                 let world = carrier.player.get_world();
                 if world.key == self.dimension {
                     let position = carrier.player.position();
@@ -137,7 +139,7 @@ impl MapItemSavedData {
             }
             index += 1;
         }
-        if let Some(frame) = frame.filter(|_| self.tracking_position) {
+        if let Some(frame) = frame.filter(|_| tracking_position) {
             if let Some(previous) = self.frames.get(&frame.pos.0.to_array())
                 && previous.entity_id != frame.entity_id
             {
@@ -190,7 +192,7 @@ impl MapItemSavedData {
     }
 
     pub(crate) fn synchronize_frame(frame: &dyn ItemFrame) {
-        let stack = frame.item();
+        let mut stack = frame.item();
         if !ITEM_BEHAVIORS.get_behavior(stack.item()).is_map_item() {
             return;
         }
@@ -203,6 +205,12 @@ impl MapItemSavedData {
         let Some(data) = world.get_map_data(id) else {
             return;
         };
+        if data.lock().apply_exploration_result(&mut stack) {
+            frame.replace_map(stack.clone());
+            if !stack.has(MAP_ID) {
+                return;
+            }
+        }
         let marker = MapFrame {
             pos: frame.block_position(),
             rotation: frame.direction().get_2d_data_value() * DEGREE_90 as i32,

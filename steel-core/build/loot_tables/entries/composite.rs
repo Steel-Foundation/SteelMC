@@ -1,11 +1,12 @@
-use super::super::{
-    Compiler,
-    model::{CompileEntry, Condition, Holder, LootPoolEntry, Modifier},
-};
-use super::EntryExpansion;
 use proc_macro2::TokenStream;
 use quote::quote;
 use serde::Deserialize;
+
+use super::EntryExpansion;
+use crate::loot_tables::{
+    Compiler,
+    model::{CompileEntry, Condition, Holder, LootPoolEntry, Modifier},
+};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

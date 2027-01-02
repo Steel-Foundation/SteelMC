@@ -1,7 +1,9 @@
 use std::ptr;
+
 use steel_utils::{Direction, WorldAabb};
 
 use super::{Entity, physics_state_for_move};
+use crate::entity::EntityCast as _;
 use crate::physics::{CollisionWorld, WorldCollisionProvider};
 
 /// Attachment geometry shared by item frames and paintings.
@@ -12,17 +14,25 @@ pub trait HangingEntity: Entity {
     /// Bounds used for support and coexistence, independently of map hit bounds.
     fn pop_box(&self) -> WorldAabb;
 
-    /// Checks blocks and the world border using this entity's collision context.
-    fn has_level_collision(&self) -> bool {
+    /// Checks the world border, which only matters while placing: an attachment
+    /// the border moves across stays up.
+    fn crosses_world_border(&self) -> bool {
+        self.level().is_some_and(|world| {
+            WorldCollisionProvider::for_entity(&world, self.as_entity())
+                .has_world_border_collision(&self.pop_box())
+        })
+    }
+
+    /// Checks blocks using this entity's collision context.
+    fn collides_with_blocks(&self) -> bool {
         let Some(world) = self.level() else {
             return false;
         };
-        let collisions = WorldCollisionProvider::for_entity(&world, self.as_entity_event_source());
-        let bounds = self.pop_box();
+        let collisions = WorldCollisionProvider::for_entity(&world, self.as_entity());
         collisions.has_block_collision_with_context(
-            &bounds,
-            physics_state_for_move(self.as_entity_event_source()).block_collision_context(),
-        ) || collisions.has_world_border_collision(&bounds)
+            &self.pop_box(),
+            physics_state_for_move(self.as_entity()).block_collision_context(),
+        )
     }
 
     /// Allows perpendicular frames to share attachment space, as in vanilla.
@@ -31,8 +41,8 @@ pub trait HangingEntity: Entity {
             return true;
         };
         !world.has_entity_in_aabb_matching(&self.pop_box(), |entity| {
-            entity.as_hanging_entity().is_some_and(|other| {
-                !ptr::eq(entity, self.as_entity_event_source())
+            entity.cast::<dyn HangingEntity>().is_some_and(|other| {
+                !ptr::eq(entity, self.as_entity())
                     && ((!allow_intersecting_same_type
                         && entity.entity_type() == self.entity_type())
                         || other.direction() == self.direction())

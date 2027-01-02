@@ -1,3 +1,13 @@
+use std::cell::RefCell;
+use std::sync::Arc;
+
+use rustc_hash::FxHashMap;
+
+use steel_registry::biome::BiomeRef;
+use steel_registry::template_pool::{TemplateData, TemplatePoolData};
+use steel_utils::Identifier;
+use steel_utils::random::RandomSplitter;
+
 use crate::biomes::ChunkBiomeSampler;
 use crate::density::traits::{ColumnCache, NoiseSettings};
 use crate::noise::AquiferResult;
@@ -9,13 +19,6 @@ use crate::utils::column_interpolated_density;
 use crate::utils::find_solid_block_below_air;
 use crate::utils::iterate_noise_column_with_aquifer;
 use crate::{density::DimensionNoises, noise::Aquifer};
-use rustc_hash::FxHashMap;
-use std::cell::RefCell;
-use std::sync::Arc;
-use steel_registry::biome::BiomeRef;
-use steel_registry::template_pool::{TemplateData, TemplatePoolData};
-use steel_utils::Identifier;
-use steel_utils::random::RandomSplitter;
 
 /// Block classification in the base-noise column (no surface rules).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

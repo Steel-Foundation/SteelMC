@@ -8,6 +8,7 @@ mod item;
 use heck::{ToShoutySnakeCase, ToUpperCamelCase};
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
+
 use steel_utils::Identifier;
 
 pub(crate) use block::build as block;
@@ -55,6 +56,12 @@ simple_tag_builder!(
     "BannerPatternRegistry"
 );
 simple_tag_builder!(biome, "worldgen/biome", "biome", "BiomeRegistry");
+simple_tag_builder!(
+    block_sound_set,
+    "block_sound_set",
+    "block_sound_set",
+    "BlockSoundSetRegistry"
+);
 simple_tag_builder!(
     damage_type,
     "damage_type",

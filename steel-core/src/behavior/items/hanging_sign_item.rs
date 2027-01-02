@@ -2,6 +2,7 @@
 //! Wall and standing signs are handled by `StandingAndWallBlockItem`, not here.
 
 use std::sync::Arc;
+
 use steel_macros::item_behavior;
 use steel_registry::REGISTRY;
 use steel_registry::blocks::BlockRef;
@@ -113,7 +114,11 @@ impl ItemBehavior for HangingSignItem {
             Some,
             SurvivalCheck::Skipped,
             BlockItem::place_block,
-            self.ceiling_block.config.sound_type.place_sound,
+            self.ceiling_block
+                .config
+                .block_sound_set
+                .place_sound
+                .as_ref(),
             |context| {
                 self.base
                     .get_placement_state(context, can_place_hanging_sign)

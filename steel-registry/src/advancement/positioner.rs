@@ -330,10 +330,11 @@ impl TreeNodePosition {
 
 #[cfg(test)]
 mod tests {
+    use steel_utils::Identifier;
+
     use super::*;
     use crate::advancement::registry::{AdvancementHolder, AdvancementNode};
     use crate::vanilla_advancements::*;
-    use steel_utils::Identifier;
 
     fn get_location(registry: &FrozenAdvancementRegistry, key: &Identifier) -> (f32, f32) {
         let loc: Option<(f32, f32)> = registry.get_by_key(key).map(AdvancementNode::get_location);
