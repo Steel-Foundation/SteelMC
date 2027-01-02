@@ -52,8 +52,6 @@ pub use component::ArrowBase;
 pub(crate) use component::ArrowPickup;
 use component::DEFAULT_BASE_DAMAGE;
 
-pub(crate) const ARROW_AIR_DRAG: f64 = 0.99;
-
 pub(crate) const ARROW_GRAVITY: f64 = 0.05;
 
 /// Spawn offset below the shooter's eye, widened from the vanilla float.
@@ -332,7 +330,7 @@ pub fn tick<E: AbstractArrow>(arrow: &E) {
     }
 
     if !arrow.is_in_water() {
-        apply_inertia(arrow, ARROW_AIR_DRAG as f32);
+        apply_inertia(arrow, projectile::PROJECTILE_AIR_DRAG);
     }
 
     if physics_enabled && !arrow.in_ground() {
