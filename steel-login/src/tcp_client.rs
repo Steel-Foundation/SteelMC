@@ -18,7 +18,7 @@ use text_components::{
     TextComponent, content::Resolvable, custom::CustomData, resolving::TextResolutor,
 };
 use tokio::{
-    io::{BufReader, BufWriter},
+    io::BufReader,
     net::TcpStream,
     select,
     sync::{
@@ -34,8 +34,8 @@ use uuid::Uuid;
 use steel_core::player::{
     ClientInformation, PlayerConnection,
     connection::{
-        JavaNetworkReader, JavaNetworkWriter, JavaTransportRead, JavaTransportWrite,
-        OUTBOUND_BATCH_SIZE, OutboundPacket, write_outbound_batch,
+        JavaConnection, JavaNetworkReader, JavaNetworkWriter, JavaTransportRead,
+        JavaTransportWrite, OUTBOUND_BATCH_SIZE, OutboundPacket, write_outbound_batch,
     },
 };
 use steel_core::{config::ProxyConfig, server::Server};
@@ -45,7 +45,6 @@ use steel_protocol::{
     packet_traits::{
         ClientPacket, CompressionInfo, EncodedPacket, ServerPacket, ensure_fully_read,
     },
-    packet_writer::TCPNetworkEncoder,
     packets::{
         common::{CDisconnect, SClientInformation, SCustomPayload, SPingRequest},
         config::{SFinishConfiguration, SSelectKnownPacks},
@@ -324,9 +323,7 @@ impl JavaTcpClient {
             cancel_token,
 
             outgoing_queue,
-            network_writer: Arc::new(AsyncMutex::new(Some(TCPNetworkEncoder::new(
-                BufWriter::new(write),
-            )))),
+            network_writer: JavaConnection::new_network_writer(write),
             compression: Arc::new(AtomicCell::new(None)),
             server,
             connection_session,

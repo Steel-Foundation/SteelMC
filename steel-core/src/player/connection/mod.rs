@@ -4,6 +4,7 @@
 //! connections (`JavaConnection`) and test connections (`FlintConnection`).
 
 mod java;
+mod write_timeout;
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
@@ -11,7 +12,6 @@ use std::time::Duration;
 use enum_dispatch::enum_dispatch;
 use text_components::TextComponent;
 use tokio::io::AsyncWrite;
-use tokio::time::timeout;
 
 use steel_protocol::packet_traits::{ClientPacket, CompressionInfo, EncodedPacket};
 use steel_protocol::packet_writer::TCPNetworkEncoder;
@@ -28,11 +28,12 @@ pub use java::{
     JavaTransportWrite, OutboundPacket,
 };
 pub(crate) use java::{ScheduledPacketExecution, ScheduledPlayPacket};
+pub use write_timeout::WriteTimeout;
 
 /// Packet limit per batch. Tokio's `recv_many` takes a reusable `Vec`.
 pub const OUTBOUND_BATCH_SIZE: usize = 128;
 
-/// Bound the time a stalled client can hold the writer lock.
+/// max time a pending outbound transport operation may go without progress
 pub const OUTBOUND_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Writes bundles contiguously and returns true if a disconnect ended the batch.
@@ -43,49 +44,33 @@ pub async fn write_outbound_batch<W: AsyncWrite + Unpin>(
     network_writer: &AsyncMutex<Option<TCPNetworkEncoder<W>>>,
     batch: &mut Vec<OutboundPacket>,
 ) -> Result<bool, PacketError> {
-    write_outbound_batch_within(network_writer, batch, OUTBOUND_WRITE_TIMEOUT).await
-}
+    let mut writer_guard = network_writer.lock().await;
 
-/// [`write_outbound_batch`] with an explicit stall deadline; tests use a small one.
-async fn write_outbound_batch_within<W: AsyncWrite + Unpin>(
-    network_writer: &AsyncMutex<Option<TCPNetworkEncoder<W>>>,
-    batch: &mut Vec<OutboundPacket>,
-    write_timeout: Duration,
-) -> Result<bool, PacketError> {
-    let write = async {
-        let mut writer_guard = network_writer.lock().await;
-        let Some(mut writer) = writer_guard.take() else {
-            return Err(PacketError::ConnectionClosed);
-        };
-
-        let mut close_after_write = false;
-        for outbound in batch.drain(..) {
-            match outbound {
-                OutboundPacket::Packet(packet) => writer.write_packet_buffered(&packet).await?,
-                OutboundPacket::Bundle(bundle) => {
-                    for packet in bundle {
-                        writer.write_packet_buffered(&packet).await?;
-                    }
-                }
-                OutboundPacket::Disconnect(packet) => {
-                    writer.write_packet_buffered(&packet).await?;
-                    close_after_write = true;
-                    break;
-                }
-            }
-        }
-
-        writer.flush().await?;
-        *writer_guard = Some(writer);
-        Ok(close_after_write)
+    let Some(mut writer) = writer_guard.take() else {
+        return Err(PacketError::ConnectionClosed);
     };
 
-    // Timing out drops the in-flight write together with the taken encoder and the
-    // lock guard, poisoning the writer slot by absence.
-    match timeout(write_timeout, write).await {
-        Ok(result) => result,
-        Err(_) => Err(PacketError::WriteTimeout),
+    let mut close_after_write = false;
+    for outbound in batch.drain(..) {
+        match outbound {
+            OutboundPacket::Packet(packet) => writer.write_packet_buffered(&packet).await?,
+            OutboundPacket::Bundle(bundle) => {
+                for packet in bundle {
+                    writer.write_packet_buffered(&packet).await?;
+                }
+            }
+            OutboundPacket::Disconnect(packet) => {
+                writer.write_packet_buffered(&packet).await?;
+                close_after_write = true;
+                break;
+            }
+        }
     }
+
+    writer.flush().await?;
+    *writer_guard = Some(writer);
+
+    Ok(close_after_write)
 }
 
 /// Client-side settings sent via `SClientInformation` packet.
@@ -349,7 +334,7 @@ mod tests {
     use std::pin::Pin;
     use std::task::{Context, Poll};
 
-    use tokio::io::AsyncWrite;
+    use tokio::io::{AsyncWrite, BufWriter};
 
     use steel_protocol::packets::common::CKeepAlive;
 
@@ -455,7 +440,9 @@ mod tests {
 
     #[tokio::test]
     async fn stalled_batch_write_times_out_and_discards_the_encoder() {
-        let network_writer = AsyncMutex::new(Some(TCPNetworkEncoder::new(StalledWriter)));
+        let transport = WriteTimeout::new(StalledWriter, Duration::from_millis(10));
+        let network_writer =
+            AsyncMutex::new(Some(TCPNetworkEncoder::new(BufWriter::new(transport))));
         network_writer
             .lock()
             .await
@@ -464,9 +451,7 @@ mod tests {
             .set_encryption(&TEST_SHARED_SECRET, &TEST_SHARED_SECRET);
 
         let mut batch = vec![OutboundPacket::Packet(encoded_keep_alive(1))];
-        let result =
-            write_outbound_batch_within(&network_writer, &mut batch, Duration::from_millis(10))
-                .await;
+        let result = write_outbound_batch(&network_writer, &mut batch).await;
 
         assert!(matches!(result, Err(PacketError::WriteTimeout)));
         // A stalled write leaves mid-packet cipher state; the encoder must be gone.

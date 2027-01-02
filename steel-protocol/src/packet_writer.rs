@@ -136,7 +136,7 @@ impl<W: AsyncWrite + Unpin> TCPNetworkEncoder<W> {
         self.writer
             .write_all(&packet.encoded_data)
             .await
-            .map_err(|e| PacketError::EncryptionFailed(e.to_string()))
+            .map_err(|e| Self::write_error(&e))
     }
 
     /// Flushes the stream.
@@ -144,10 +144,7 @@ impl<W: AsyncWrite + Unpin> TCPNetworkEncoder<W> {
     /// # Errors
     /// - If the stream fails to flush.
     pub async fn flush(&mut self) -> Result<(), PacketError> {
-        self.writer
-            .flush()
-            .await
-            .map_err(|e| PacketError::EncryptionFailed(e.to_string()))
+        self.writer.flush().await.map_err(|e| Self::write_error(&e))
     }
 
     /// Writes multiple packets to the stream with a single flush.
@@ -160,16 +157,18 @@ impl<W: AsyncWrite + Unpin> TCPNetworkEncoder<W> {
         I: IntoIterator<Item = &'a EncodedPacket>,
     {
         for packet in packets {
-            self.writer
-                .write_all(&packet.encoded_data)
-                .await
-                .map_err(|e| PacketError::EncryptionFailed(e.to_string()))?;
+            self.write_packet_buffered(packet).await?;
         }
 
-        self.writer
-            .flush()
-            .await
-            .map_err(|e| PacketError::EncryptionFailed(e.to_string()))
+        self.flush().await
+    }
+
+    fn write_error(error: &io::Error) -> PacketError {
+        if error.kind() == io::ErrorKind::TimedOut {
+            PacketError::WriteTimeout
+        } else {
+            PacketError::EncryptionFailed(error.to_string())
+        }
     }
 }
 
