@@ -9,8 +9,6 @@ use steel_registry::vanilla_fluids;
 
 use super::*;
 
-const HORIZONTAL_AIR_DRAG: f32 = 0.91;
-
 impl Living<'_> {
     /// Returns whether this entity is suppressing sliding down a ladder (sneaking on one).
     #[must_use]
@@ -152,8 +150,9 @@ impl Living<'_> {
                 self.attributes()
                     .lock()
                     .required_value(vanilla_attributes::AIR_DRAG_MODIFIER) as f32;
+            let base_horizontal_air_drag = 0.91_f32;
             let horizontal_friction =
-                block_friction * compute_modified_friction(HORIZONTAL_AIR_DRAG, modifier);
+                block_friction * compute_modified_friction(base_horizontal_air_drag, modifier);
             let vertical_friction = compute_modified_friction(self.base_air_drag(), modifier);
 
             self.set_velocity(DVec3::new(
@@ -386,10 +385,11 @@ impl Living<'_> {
             );
         }
 
+        let horizontal_drag = f64::from(0.99_f32);
         DVec3::new(
-            movement.x * f64::from(0.99_f32),
-            movement.y * f64::from(0.98_f32),
-            movement.z * f64::from(0.99_f32),
+            movement.x * horizontal_drag,
+            movement.y * f64::from(DEFAULT_AIR_DRAG),
+            movement.z * horizontal_drag,
         )
     }
 
