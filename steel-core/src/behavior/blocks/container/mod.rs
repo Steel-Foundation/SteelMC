@@ -17,6 +17,7 @@ pub use barrel_block::*;
 pub use beacon_block::*;
 pub use beehive_block::*;
 pub use brewing_stand_block::*;
+pub(crate) use chest::DOUBLE_CHEST_HALVES;
 pub use chest::chest_block::*;
 pub use chest::copper_chest_block::*;
 pub use chest::trapped_chest_block::*;

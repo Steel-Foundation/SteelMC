@@ -49,7 +49,8 @@ pub(super) const FACING: &EnumProperty<Direction> = &BlockStateProperties::HORIZ
 pub(super) const TYPE: &EnumProperty<ChestType> = &BlockStateProperties::CHEST_TYPE;
 const WATERLOGGED: &BoolProperty = &BlockStateProperties::WATERLOGGED;
 
-const DOUBLE_CHEST_HALVES: usize = 2;
+/// Number of block halves making up a double chest.
+pub(crate) const DOUBLE_CHEST_HALVES: usize = 2;
 
 /// A chest's inventories in vanilla slot order, retaining their real owners.
 pub(super) struct ChestContainer {
