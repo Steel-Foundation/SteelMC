@@ -12,6 +12,8 @@ use super::prelude::*;
 use super::sorter::{FeatureSorter, FeatureStepData};
 use crate::worldgen::structure::piece_placer::StructurePiecePlacer;
 
+const INLINE_PLACED_FEATURE_INDICES: usize = 64;
+
 /// Runs the structure-piece and placed-feature decoration pass for a generator.
 #[derive(Debug)]
 pub(crate) struct FeatureDecorationRunner {
@@ -353,11 +355,11 @@ impl FeatureDecorationRunner {
         step_features: &FeatureStepData,
         possible_biomes: &[usize],
     ) {
-        let mut feature_indices = SmallVec::<[usize; 64]>::new();
+        let mut feature_indices = SmallVec::<usize, INLINE_PLACED_FEATURE_INDICES>::new();
 
         for &biome_id in possible_biomes {
             if let Some(indices) = step_features.feature_indices_for_biome(biome_id) {
-                feature_indices.extend_from_slice(indices);
+                feature_indices.extend_from_slice_copy(indices);
             }
         }
 

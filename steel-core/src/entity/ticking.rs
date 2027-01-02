@@ -6,7 +6,9 @@ use super::{Entity, SharedEntity};
 use crate::entity::prelude::*;
 
 /// Cycle-detection stack sized for the shallow passenger chains vanilla produces.
-pub(crate) type VehicleChain = SmallVec<[i32; 8]>;
+const INLINE_VEHICLE_CHAIN_LENGTH: usize = 8;
+
+pub(crate) type VehicleChain = SmallVec<i32, INLINE_VEHICLE_CHAIN_LENGTH>;
 
 /// Snapshots vanilla old position and rotation before an entity tick.
 pub(crate) fn snapshot_old_pos_and_rot_for_tick(entity: &dyn Entity) {

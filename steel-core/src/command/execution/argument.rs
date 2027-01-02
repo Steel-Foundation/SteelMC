@@ -1,7 +1,7 @@
 use std::{fmt, sync::Arc};
 
-use chrono::{DateTime, Utc};
 use glam::DVec3;
+use jiff::Timestamp;
 use simdnbt::owned::NbtCompound;
 use text_components::TextComponent;
 
@@ -624,7 +624,7 @@ macro_rules! argument_value_wrapper {
 }
 
 argument_value_wrapper!(TimeValue(i32), "steel:command/value/time");
-argument_value_wrapper!(DurationValue(DateTime<Utc>), "steel:command/value/duration");
+argument_value_wrapper!(DurationValue(Timestamp), "steel:command/value/duration");
 argument_value_wrapper!(ObjectiveValue(Box<str>), "steel:command/value/objective");
 argument_value_wrapper!(GameModeValue(GameType), "steel:command/value/game_mode");
 argument_value_wrapper!(DomainValue(Box<str>), "steel:command/value/domain");
