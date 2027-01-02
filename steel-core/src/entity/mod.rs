@@ -734,6 +734,7 @@ mod part;
 pub mod persistence;
 mod potion_contents;
 pub(crate) mod pushing;
+mod ranged_attack_mob;
 mod reference;
 mod registry;
 pub(crate) mod selector;
@@ -778,13 +779,19 @@ pub use cast::{EntityCast, EntityCastTarget};
 pub use conversion::{
     AfterConversion, ConversionId, ConversionParams, ConversionTracker, ConversionType,
 };
-pub(crate) use layer::{ageable, animal, block_attached, living_entity, mob, monster};
+pub(crate) use layer::abstract_skeleton::{
+    SkeletonBase, SkeletonMethods, SkeletonProps, SkeletonTable,
+};
+pub(crate) use layer::{
+    abstract_skeleton, ageable, animal, block_attached, living_entity, mob, monster,
+};
 pub use layer::{entity, projectile};
 
 /// [`Entity`] and the traits that extend it, for `use crate::entity::prelude::*`.
 pub mod prelude {
     // The layers' `Parts` traits give `.living()`, `.mob()`, `.animal()`,
     // `.projectile()`, ... on concrete entity types.
+    pub use super::abstract_skeleton::Parts as _;
     pub use super::ageable::Parts as _;
     pub use super::animal::Parts as _;
     pub use super::block_attached::BlockAttached as _;
@@ -850,6 +857,7 @@ pub use neutral_mob::{NeutralMob, NeutralMobBase};
 pub use part::{PartEntity, PartEntityBase};
 pub(crate) use potion_contents::apply_potion_contents;
 pub use pushing::EntityPushSnapshot;
+pub(crate) use ranged_attack_mob::{RangedAttackMob, ranged_attack_uncertainty};
 pub use reference::EntityReference;
 pub use registry::{ENTITIES, EntityLoadRequest, EntityRegistry, init_entities};
 pub(crate) use registry::{EntityFactory, SpawnRule};

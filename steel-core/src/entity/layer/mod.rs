@@ -12,5 +12,6 @@ pub(crate) mod monster;
 pub mod projectile;
 pub(crate) mod props;
 
+pub(crate) use crate::entity::entities::mobs::hostile::skeleton::abstract_skeleton;
 pub use crate::entity::entities::objects::vehicles::{abstract_minecart, vehicle_entity};
 pub use hierarchy::*;

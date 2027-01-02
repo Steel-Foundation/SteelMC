@@ -11,7 +11,7 @@ use crate::entity::{
     AbstractMinecartMethods, AbstractWindCharge, Ageable, AgeableMethods, Animal, AnimalMethods,
     ContainerUser, Enemy, Entity, HangingEntity, ItemFrame, ItemSteerable, Leashable, Living,
     LivingMethods, Mob, MobMethods, NeutralMob, PartEntity, Projectile, ProjectileMethods,
-    Shearable,
+    RangedAttackMob, Shearable, SkeletonMethods,
 };
 
 /// Type and capability queries for any entity, including `dyn Entity`.
@@ -96,7 +96,9 @@ capabilities! {
     NeutralMob,
     PartEntity,
     ProjectileMethods,
+    RangedAttackMob,
     Shearable,
+    SkeletonMethods,
     ThrownPotionMethods,
 }
 
