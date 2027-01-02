@@ -4,6 +4,10 @@ use serde_json::{Value, json};
 
 use super::nbt::test_literal as nbt;
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "The fixture list keeps each complete loot table together"
+)]
 pub(super) fn inputs() -> impl IntoIterator<Item = (&'static str, Value)> {
     [
         (

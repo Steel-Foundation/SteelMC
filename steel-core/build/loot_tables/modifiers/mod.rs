@@ -74,8 +74,8 @@ impl Compiler {
         let body = self.modifier_body(modifier);
         self.definitions.extend(quote! {
             fn #name(ctx: &mut LootContext<'_>, item: &mut ItemStack) -> OperationResult<()> {
-                let _ = (&ctx, &item);
                 #body
+                let _ = (&ctx, &item);
                 Ok(())
             }
         });

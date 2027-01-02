@@ -126,7 +126,7 @@ impl<'a> EntityRef<'a> {
     pub fn custom_name(self) -> Option<TextComponent> {
         self.custom_name
             .cloned()
-            .or_else(|| self.entity.and_then(|entity| entity.custom_name()))
+            .or_else(|| self.entity.and_then(Entity::custom_name))
     }
 
     /// The profile of a player in this loot context.

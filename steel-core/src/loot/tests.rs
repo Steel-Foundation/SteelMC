@@ -13,6 +13,7 @@ use steel_utils::{
 };
 
 use super::{vanilla::fixtures, *};
+use crate::bootstrap::init_globals;
 use crate::inventory::container::{Container, SimpleContainer};
 
 mod enchanting;
@@ -96,7 +97,7 @@ fn list_modifiers_update_components_and_preserve_unmodified_values() {
     use steel_registry::{
         DyeColor,
         data_components::vanilla_components::{
-            BANNER_PATTERNS, CUSTOM_MODEL_DATA, FIREWORK_EXPLOSION, FIREWORKS,
+            BANNER_PATTERNS, BannerPatternLayer, CUSTOM_MODEL_DATA, FIREWORK_EXPLOSION, FIREWORKS,
             FireworkExplosionShape, LORE, WRITABLE_BOOK_CONTENT, WRITTEN_BOOK_CONTENT,
         },
     };
@@ -127,7 +128,7 @@ fn list_modifiers_update_components_and_preserve_unmodified_values() {
         .get(FIREWORK_EXPLOSION)
         .expect("firework explosion");
     assert_eq!(explosion.shape(), FireworkExplosionShape::Star);
-    assert_eq!(explosion.colors(), &[0xff0000]);
+    assert_eq!(explosion.colors(), &[0xff_00_00]);
     assert!(explosion.has_twinkle());
     let fireworks = items[4].get(FIREWORKS).expect("fireworks");
     assert_eq!(fireworks.flight_duration(), 3);
@@ -146,7 +147,7 @@ fn list_modifiers_update_components_and_preserve_unmodified_values() {
         patterns
             .layers()
             .iter()
-            .map(|layer| layer.color())
+            .map(BannerPatternLayer::color)
             .collect::<Vec<_>>(),
         [DyeColor::Red, DyeColor::Blue]
     );
@@ -154,7 +155,7 @@ fn list_modifiers_update_components_and_preserve_unmodified_values() {
     assert_eq!(data.floats(), &[1.0, 3.0, 2.0]);
     assert_eq!(data.flags(), &[false]);
     assert_eq!(data.strings(), &["variant"]);
-    assert_eq!(data.colors(), &[0xffff0000_u32 as i32]);
+    assert_eq!(data.colors(), &[0xffff_0000_u32 as i32]);
     assert_eq!(rng.next_i64(), random(42).next_i64());
 }
 
@@ -220,7 +221,7 @@ fn name_and_head_modifiers_use_live_entity_data() {
         test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk},
     };
 
-    crate::bootstrap::init_globals();
+    init_globals();
     let fixture = fresh_test_world("loot_name_and_head");
     let world = &fixture.world;
     let _holder = insert_ready_full_chunk(world, ChunkPos::new(0, 0));
@@ -383,7 +384,7 @@ fn stew_modifiers_select_one_effect_and_only_consume_the_selected_duration_rng()
     };
     use steel_utils::TICKS_PER_SECOND;
 
-    crate::bootstrap::init_globals();
+    init_globals();
     for seed in 0..100 {
         let mut expected = random(seed);
         let (effect, duration) = if expected.next_i32_bounded(2) == 0 {

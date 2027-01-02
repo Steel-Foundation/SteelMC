@@ -1,3 +1,5 @@
+use std::slice;
+
 use enum_dispatch::enum_dispatch;
 
 use super::{
@@ -118,7 +120,7 @@ impl Compiler {
             }
             (Some(modifier), EntryDestination::Contents(outer)) => {
                 let modifiers = self.modifier(modifier);
-                let modifiers = [std::slice::from_ref(&modifiers), outer].concat();
+                let modifiers = [slice::from_ref(&modifiers), outer].concat();
                 entry.compile_expansion(self, EntryDestination::Contents(&modifiers))
             }
         };

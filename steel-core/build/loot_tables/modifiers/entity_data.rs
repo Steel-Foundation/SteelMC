@@ -19,10 +19,10 @@ impl CompileModifier for CopyName {
         let name = match &self.source {
             ContextSource::Entity(target) => {
                 let target = target.compile();
-                quote! { ctx.get_entity(#target).map(|entity| entity.custom_name()) }
+                quote! { ctx.get_entity(#target).map(crate::loot::EntityRef::custom_name) }
             }
             ContextSource::BlockEntity(_) => {
-                quote! { ctx.block_entity.and_then(|entity| entity.as_nameable()).map(|entity| entity.custom_name()) }
+                quote! { ctx.block_entity.and_then(crate::block_entity::BlockEntity::as_nameable).map(crate::nameable::Nameable::custom_name) }
             }
         };
         quote! {
@@ -46,7 +46,7 @@ impl CompileModifier for FillPlayerHead {
         let target = self.entity.compile();
         quote! {
             if item.is(&vanilla_items::PLAYER_HEAD)
-                && let Some(profile) = ctx.get_entity(#target).and_then(|entity| entity.player_profile())
+                && let Some(profile) = ctx.get_entity(#target).and_then(crate::loot::EntityRef::player_profile)
             {
                 item.set(steel_registry::data_components::vanilla_components::PROFILE,
                     steel_registry::data_components::vanilla_components::ResolvableProfile::from(profile.clone()));

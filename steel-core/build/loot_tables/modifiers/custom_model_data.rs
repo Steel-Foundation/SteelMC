@@ -43,22 +43,22 @@ impl ColorProvider {
 impl CompileModifier for SetCustomModelData {
     fn compile(&self, compiler: &mut Compiler) -> TokenStream {
         let floats = compile_list(
-            &self.floats,
+            self.floats.as_ref(),
             quote! { original.floats().to_vec() },
             |value| compiler.float_provider(value),
         );
         let flags = compile_list(
-            &self.flags,
+            self.flags.as_ref(),
             quote! { original.flags().to_vec() },
             |value| quote! { #value },
         );
         let strings = compile_list(
-            &self.strings,
+            self.strings.as_ref(),
             quote! { original.strings().to_vec() },
             |value| quote! { #value.to_owned() },
         );
         let colors = compile_list(
-            &self.colors,
+            self.colors.as_ref(),
             quote! { original.colors().to_vec() },
             |value| value.compile(compiler),
         );
@@ -72,7 +72,7 @@ impl CompileModifier for SetCustomModelData {
 }
 
 fn compile_list<T>(
-    list: &Option<StandaloneList<T>>,
+    list: Option<&StandaloneList<T>>,
     original: TokenStream,
     compile: impl FnMut(&T) -> TokenStream,
 ) -> TokenStream {

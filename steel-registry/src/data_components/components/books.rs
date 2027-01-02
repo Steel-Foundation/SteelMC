@@ -180,6 +180,7 @@ impl WrittenBookContent {
     pub const PAGE_LENGTH: usize = 32_767;
 
     /// Decodes a page with the same serialized size limit as the persistent book codec.
+    #[must_use]
     pub fn decode_page(tag: &NbtTag) -> Option<TextComponent> {
         let component = TextComponent::from_nbt(tag)?;
         let encoded = serde_json::to_string(&component).ok()?;

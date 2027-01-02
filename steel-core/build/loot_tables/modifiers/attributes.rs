@@ -1,3 +1,5 @@
+use std::slice;
+
 use heck::ToUpperCamelCase;
 use serde::Deserialize;
 
@@ -65,7 +67,7 @@ impl AttributeModifier {
         let attribute = ident(&self.attribute);
         let operation = quote::format_ident!("{}", self.operation.to_upper_camel_case());
         let slots = match &self.slot {
-            Slots::Single(slot) => std::slice::from_ref(slot),
+            Slots::Single(slot) => slice::from_ref(slot),
             Slots::List(slots) => slots.as_slice(),
         };
         assert!(!slots.is_empty(), "Empty loot attribute modifier slot list");

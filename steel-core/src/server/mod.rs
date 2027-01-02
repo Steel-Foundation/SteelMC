@@ -24,7 +24,7 @@ use std::sync::atomic::AtomicI32;
 use std::{
     collections::BTreeSet,
     io, mem,
-    sync::{Arc, mpsc},
+    sync::{Arc, Weak, mpsc},
     time::{Duration, Instant},
 };
 
@@ -619,7 +619,7 @@ impl Server {
     fn bind_worlds(self: &Arc<Self>) {
         let server = Arc::downgrade(self);
         for world in self.worlds.values() {
-            *world.server.write() = std::sync::Weak::clone(&server);
+            *world.server.write() = Weak::clone(&server);
         }
     }
 

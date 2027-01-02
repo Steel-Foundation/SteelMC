@@ -4,6 +4,10 @@ use serde_json::json;
 
 use super::{Compiler, TokenStream, identifier, nbt::test_literal as nbt, quote};
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "The fixture list keeps each complete loot table together"
+)]
 fn inputs() -> impl IntoIterator<Item = (&'static str, serde_json::Value)> {
     [
         (
@@ -142,11 +146,11 @@ fn inputs() -> impl IntoIterator<Item = (&'static str, serde_json::Value)> {
                     {"type":"minecraft:set_written_book_pages","pages":nbt(r#"["first"]"#),"mode":"append"}
                 ]}]},
                 {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:firework_star","modifier":[
-                    {"type":"minecraft:set_firework_explosion","shape":"star","colors":[16711680]},
+                    {"type":"minecraft:set_firework_explosion","shape":"star","colors":[0xff_00_00]},
                     {"type":"minecraft:set_firework_explosion","twinkle":true}
                 ]}]},
                 {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:firework_rocket","modifier":[
-                    {"type":"minecraft:set_fireworks","flight_duration":3,"explosions":{"mode":"replace_all","values":[{"shape":"star","colors":[16711680]}]}},
+                    {"type":"minecraft:set_fireworks","flight_duration":3,"explosions":{"mode":"replace_all","values":[{"shape":"star","colors":[0xff_00_00]}]}},
                     {"type":"minecraft:set_fireworks","explosions":{"mode":"append","values":[{"shape":"burst","has_trail":true}]}}
                 ]}]},
                 {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:white_banner","modifier":[

@@ -2,9 +2,10 @@ use steel_registry::vanilla_items;
 use steel_utils::random::{Random, legacy_random::LegacyRandom};
 
 use super::{vanilla::fixtures, *};
+use crate::bootstrap::init_globals;
 
 fn tables() -> LootTableBehaviorRegistry {
-    crate::bootstrap::init_globals();
+    init_globals();
     let mut registry = LootTableBehaviorRegistry::new();
     fixtures::register(&mut registry);
     registry
@@ -17,7 +18,7 @@ fn all_vanilla_chest_tables_generate_with_a_container_context() {
 
     use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
 
-    crate::bootstrap::init_globals();
+    init_globals();
     let fixture = fresh_test_world("all_chest_loot_tables");
     let world = &fixture.world;
     let _holder = insert_ready_full_chunk(world, ChunkPos::new(0, 0));
@@ -382,6 +383,10 @@ fn copy_components_respects_entity_inclusion_and_exclusion() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The same two-domain setup checks text resolution and its error path"
+)]
 fn loot_resolves_text_using_the_actor_and_the_loot_domain() {
     use std::sync::Arc;
 
@@ -391,24 +396,26 @@ fn loot_resolves_text_using_the_actor_and_the_loot_domain() {
 
     use steel_registry::{
         data_components::vanilla_components::{CUSTOM_NAME, LORE},
+        item_stack::ItemStack,
         vanilla_blocks, vanilla_entities,
     };
     use steel_utils::{BlockPos, ChunkPos, types::UpdateFlags};
 
     use crate::{
         config::{ResolvedDomainConfig, RuntimeConfig},
-        entity::{Entity, entities::ChickenEntity, entity_loot_ref, prelude::*},
+        entity::{Entity, entities::ChickenEntity, entity_loot_ref, next_entity_id, prelude::*},
         permission::PermissionSubjectIndex,
         scoreboard::ScoreHolder,
         server::test_server_with_worlds_and_config,
         test_support::{TestPlayerBuilder, fresh_test_world_in_domain, insert_ready_full_chunk},
+        world::World,
     };
 
     let tables = tables();
     let fixture = fresh_test_world_in_domain("loot_text_local", "overworld");
     let other = fresh_test_world_in_domain("loot_text_remote", "overworld");
     let world = &fixture.world;
-    let domain = |world: &Arc<crate::world::World>| ResolvedDomainConfig {
+    let domain = |world: &Arc<World>| ResolvedDomainConfig {
         name: world.domain().to_owned(),
         default_world: world.key.clone(),
         worlds: vec![world.key.clone()],
@@ -441,10 +448,10 @@ fn loot_resolves_text_using_the_actor_and_the_loot_domain() {
         UpdateFlags::UPDATE_NONE
     ));
 
-    let spawn_chicken = |world: &Arc<crate::world::World>, name| {
+    let spawn_chicken = |world: &Arc<World>, name| {
         let entity = ChickenEntity::new(
             &vanilla_entities::CHICKEN,
-            crate::entity::next_entity_id(),
+            next_entity_id(),
             pos.get_center(),
             Arc::downgrade(world),
         );
@@ -481,7 +488,7 @@ fn loot_resolves_text_using_the_actor_and_the_loot_domain() {
             .set(Identifier::from_steel("test_loot_text"), storage);
     }
 
-    let read = |items: &[steel_registry::item_stack::ItemStack]| {
+    let read = |items: &[ItemStack]| {
         let [item] = items else {
             panic!("expected one item");
         };

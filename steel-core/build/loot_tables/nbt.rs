@@ -4,7 +4,7 @@ use serde::{Deserialize, Deserializer, de::Error as _};
 use serde_json::value::RawValue;
 use simdnbt::owned::{NbtCompound, NbtTag, read_tag};
 
-use steel_utils::nbt::nbt_list_values;
+use steel_utils::nbt::{nbt_list_values, parse_snbt};
 
 use super::{TokenStream, quote};
 use crate::DATAPACK_ROOT;
@@ -58,8 +58,7 @@ pub(super) fn read_list<'de, D: Deserializer<'de>>(
 
 /// Serializes an explicitly typed test fixture in the extractor's input format.
 pub(super) fn test_literal(snbt: &str) -> Vec<u8> {
-    let tag = steel_utils::nbt::parse_snbt(snbt)
-        .unwrap_or_else(|error| panic!("Invalid SNBT loot fixture: {error}"));
+    let tag = parse_snbt(snbt).unwrap_or_else(|error| panic!("Invalid SNBT loot fixture: {error}"));
     let mut bytes = Vec::new();
     tag.write(&mut bytes);
     bytes

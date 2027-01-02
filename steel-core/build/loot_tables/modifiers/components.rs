@@ -180,7 +180,9 @@ impl CompileModifier for CopyComponents {
                     item.apply_components(components, |_| true);
                 }
             },
-            _ => Compiler::unsupported_modifier("minecraft:copy_components"),
+            CopyComponentsSource::Other(_) => {
+                Compiler::unsupported_modifier("minecraft:copy_components")
+            }
         }
     }
 }

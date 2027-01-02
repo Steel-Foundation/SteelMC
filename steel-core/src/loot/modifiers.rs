@@ -16,9 +16,16 @@ use steel_registry::potion::PotionRef;
 use steel_registry::recipe::{SingleItemRecipeInput, vanilla_recipe_types};
 use steel_utils::{Identifier, TICKS_PER_SECOND, random::Random};
 
-use super::{LootContext, LootContextEntity};
+use super::{EntityRef, LootContext, LootContextEntity};
 use crate::behavior::MOB_EFFECT_BEHAVIORS;
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "The target's built-in tables do not copy entity components"
+    )
+)]
 pub(super) fn copy_entity_components(
     context: &LootContext<'_>,
     item: &mut ItemStack,
@@ -28,7 +35,7 @@ pub(super) fn copy_entity_components(
 ) {
     if let Some(components) = context
         .get_entity(target)
-        .and_then(|entity| entity.item_components())
+        .and_then(EntityRef::item_components)
     {
         item.apply_components(components, |key| {
             !exclude.contains(key) && include.is_none_or(|include| include.contains(key))

@@ -7,8 +7,22 @@
 mod behavior_registry;
 mod block_data;
 mod container;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "The target's built-in tables do not use container content modifiers"
+    )
+)]
 mod contents;
 mod context;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "The target's built-in tables do not use custom data modifiers"
+    )
+)]
 mod custom_data;
 mod dynamic_drops;
 mod enchanting;
@@ -27,6 +41,13 @@ pub(crate) mod random_sequences;
 mod random_stream;
 mod table;
 mod table_registry;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "The target's built-in tables do not resolve loot text against entities"
+    )
+)]
 mod text;
 mod visitation;
 mod world_random;

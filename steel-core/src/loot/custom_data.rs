@@ -10,6 +10,7 @@ use steel_utils::{
 };
 
 use super::{EntityRef, LootContext, LootContextEntity, OperationError, OperationResult};
+use crate::block_entity::BlockEntity;
 
 pub(super) enum NbtProvider {
     Entity(LootContextEntity),
@@ -23,9 +24,7 @@ impl NbtProvider {
             Self::Entity(target) => ctx
                 .get_entity(*target)
                 .and_then(EntityRef::nbt_for_data_compare),
-            Self::BlockEntity => ctx
-                .block_entity
-                .map(|entity| entity.save_with_full_metadata()),
+            Self::BlockEntity => ctx.block_entity.map(BlockEntity::save_with_full_metadata),
             Self::Storage(id) => {
                 let Some(storage) = ctx
                     .world
