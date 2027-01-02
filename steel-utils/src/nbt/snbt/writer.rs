@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 
-use simdnbt::owned::NbtTag;
+use simdnbt::owned::{NbtCompound, NbtTag};
 
 use crate::{
     java::{double_to_string, float_to_string},
@@ -15,6 +15,14 @@ use crate::{
 pub fn to_canonical_snbt(tag: &NbtTag) -> Option<String> {
     let mut output = String::new();
     write_canonical_snbt(tag, &mut output)?;
+    Some(output)
+}
+
+/// Renders a borrowed compound with Vanilla `CompoundTag::toString` semantics.
+#[must_use]
+pub fn to_canonical_snbt_compound(compound: &NbtCompound) -> Option<String> {
+    let mut output = String::new();
+    write_canonical_compound(compound, &mut output)?;
     Some(output)
 }
 
@@ -49,23 +57,7 @@ fn write_canonical_snbt(tag: &NbtTag, output: &mut String) -> Option<()> {
             }
             output.push(']');
         }
-        NbtTag::Compound(compound) => {
-            let mut entries = compound
-                .iter()
-                .map(|(key, value)| Some((key.to_owned().try_into_string().ok()?, value)))
-                .collect::<Option<Vec<_>>>()?;
-            entries.sort_by(|(left, _), (right, _)| left.encode_utf16().cmp(right.encode_utf16()));
-            output.push('{');
-            for (index, (key, value)) in entries.into_iter().enumerate() {
-                if index != 0 {
-                    output.push(',');
-                }
-                write_key(&key, output);
-                output.push(':');
-                write_canonical_snbt(value, output)?;
-            }
-            output.push('}');
-        }
+        NbtTag::Compound(compound) => write_canonical_compound(compound, output)?,
         NbtTag::IntArray(values) => {
             output.push_str("[I;");
             for (index, value) in values.iter().enumerate() {
@@ -87,6 +79,25 @@ fn write_canonical_snbt(tag: &NbtTag, output: &mut String) -> Option<()> {
             output.push(']');
         }
     }
+    Some(())
+}
+
+fn write_canonical_compound(compound: &NbtCompound, output: &mut String) -> Option<()> {
+    let mut entries = compound
+        .iter()
+        .map(|(key, value)| Some((key.to_owned().try_into_string().ok()?, value)))
+        .collect::<Option<Vec<_>>>()?;
+    entries.sort_by(|(left, _), (right, _)| left.encode_utf16().cmp(right.encode_utf16()));
+    output.push('{');
+    for (index, (key, value)) in entries.into_iter().enumerate() {
+        if index != 0 {
+            output.push(',');
+        }
+        write_key(&key, output);
+        output.push(':');
+        write_canonical_snbt(value, output)?;
+    }
+    output.push('}');
     Some(())
 }
 

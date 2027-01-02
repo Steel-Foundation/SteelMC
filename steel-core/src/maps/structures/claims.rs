@@ -1,5 +1,6 @@
 use std::{future::Future, io, sync::Arc};
 
+use rustc_hash::{FxHashMap, FxHashSet};
 use tokio::{
     runtime::Runtime,
     sync::{mpsc, oneshot},
@@ -8,7 +9,7 @@ use tokio_util::task::AbortOnDropHandle;
 
 use steel_registry::structure::StructureRef;
 use steel_utils::{BlockPos, ChunkPos, Identifier};
-use steel_worldgen::structure::StructureStart;
+use steel_worldgen::structure::{StructureStart, start::ExplorationClaimId};
 
 use crate::{
     chunk::{chunk_holder::ChunkHolder, status::ChunkStatus},
@@ -18,14 +19,16 @@ use crate::{
 
 #[derive(Clone, Copy)]
 pub(super) enum ClaimTarget {
-    Destination,
+    Destination(Option<ExplorationClaimId>),
     Origin(BlockPos),
 }
 
 impl ClaimTarget {
     fn matches(self, start: &StructureStart) -> bool {
         match self {
-            Self::Destination => !start.pieces.is_empty() && start.can_be_referenced(),
+            Self::Destination(claim) => {
+                !start.pieces.is_empty() && start.reference_state().can_claim(claim)
+            }
             Self::Origin(pos) => start
                 .bounding_box
                 .is_some_and(|bounds| bounds.contains_blockpos(pos)),
@@ -66,14 +69,21 @@ impl ClaimRequest {
         // An origin scan stops at its first containing start even when it was already claimed.
         if start.can_be_referenced() {
             start.add_reference();
+
+            if let ClaimTarget::Destination(claim) = self.target {
+                start.exploration_claim = claim;
+            }
+
             chunk.mark_dirty();
         }
+
         Ok(true)
     }
 }
 
 pub(super) struct StructureClaims {
     requests: mpsc::Sender<ClaimRequest>,
+    accepted: FxHashMap<ChunkPos, FxHashSet<Identifier>>,
 }
 
 impl StructureClaims {
@@ -88,7 +98,11 @@ impl StructureClaims {
     {
         // Each search waits for the current claim before advancing to the next candidate.
         let (requests, mut pending) = mpsc::channel::<ClaimRequest>(1);
-        let search = AbortOnDropHandle::new(runtime.spawn(search(Self { requests })));
+        let search = AbortOnDropHandle::new(runtime.spawn(search(Self {
+            requests,
+            accepted: FxHashMap::default(),
+        })));
+
         while let Some(request) = pending.recv().await {
             request.apply();
         }
@@ -98,7 +112,7 @@ impl StructureClaims {
     }
 
     pub(super) async fn try_claim(
-        &self,
+        &mut self,
         loaded: &MapChunk,
         key: &Identifier,
         target: ClaimTarget,
@@ -107,6 +121,19 @@ impl StructureClaims {
             .holder
             .try_chunk(ChunkStatus::StructureStarts)
             .ok_or_else(|| io::Error::other("map claim candidate lost structure starts"))?;
+
+        let pos = loaded.holder.get_pos();
+        let owned_destination = matches!(target, ClaimTarget::Destination(Some(_)));
+
+        if owned_destination
+            && self
+                .accepted
+                .get(&pos)
+                .is_some_and(|keys| keys.contains(key))
+        {
+            return Ok(false);
+        }
+
         if !chunk
             .structure_starts()
             .get(key)
@@ -127,13 +154,20 @@ impl StructureClaims {
             .map_err(|_| {
                 io::Error::new(io::ErrorKind::Interrupted, "map claim job was cancelled")
             })?;
-        claimed.await.map_err(|_| {
+
+        let accepted = claimed.await.map_err(|_| {
             io::Error::new(io::ErrorKind::Interrupted, "map claim job was cancelled")
-        })?
+        })??;
+
+        if accepted && owned_destination {
+            self.accepted.entry(pos).or_default().insert(key.clone());
+        }
+
+        Ok(accepted)
     }
 
     pub(super) async fn claim_at_origin(
-        &self,
+        &mut self,
         world: &Arc<World>,
         structures: &[StructureRef],
         origin: BlockPos,

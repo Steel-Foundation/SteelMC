@@ -768,13 +768,46 @@ impl Player {
         self.remove_all_menus_with_disposition(self.default_menu_item_disposition())
     }
 
+    /// Clones cursor and transient input items from the player's menus for crash-safe live saves.
+    #[must_use]
+    pub(in crate::player) fn snapshot_transient_menu_items(&self) -> Vec<ItemStack> {
+        let mut items = Vec::new();
+        self.inventory_menu
+            .lock()
+            .snapshot_transient_items(&mut items);
+        if let Some(menu) = self.open_menu.lock().menu.as_ref() {
+            menu.snapshot_transient_items(&mut items);
+        }
+        items
+    }
+
+    /// Returns saved menu items that have not been handed back yet.
+    pub(in crate::player) fn pending_menu_items(&self) -> Vec<ItemStack> {
+        self.residence.lock().pending_menu_items.clone()
+    }
+
+    /// Replaces the saved menu items for [`Self::give_pending_menu_items`] to hand back.
+    pub(in crate::player) fn set_pending_menu_items(&self, items: Vec<ItemStack>) {
+        self.residence.lock().pending_menu_items = items;
+    }
+
+    /// Hands back saved menu items, dropping what does not fit in the inventory.
+    ///
+    /// The player must already be in the world. Until then the items stay pending, and a save
+    /// includes them.
+    pub(crate) fn give_pending_menu_items(&self) {
+        let items = mem::take(&mut self.residence.lock().pending_menu_items);
+        for item in items {
+            self.add_item_or_drop(item, Prediction::ServerOnly);
+        }
+    }
+
     pub(in crate::player) fn remove_all_menus_with_disposition(
         &self,
         disposition: MenuItemDisposition,
     ) -> MenuRemovalStatus {
         let menu = {
             let mut open_menu = self.open_menu.lock();
-            open_menu.pending_open = None;
             if let Some(terminal_removal) = open_menu.terminal_removal.as_mut() {
                 terminal_removal.disposition = terminal_removal.disposition.combine(disposition);
                 return MenuRemovalStatus::Pending;
@@ -862,7 +895,6 @@ impl Player {
     fn close_open_menu(&self, send_packet: bool) {
         let menu = {
             let mut open_menu = self.open_menu.lock();
-            open_menu.pending_open = None;
             if open_menu.terminal_removal.is_some() {
                 return;
             }

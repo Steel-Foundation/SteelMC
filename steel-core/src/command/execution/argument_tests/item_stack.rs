@@ -308,7 +308,7 @@ fn item_stack_argument_rejects_unsupported_transient_and_invalid_components() {
         "resource stone[max_stack_size=16,max_stack_size=8]",
         "resource stone[max_stack_size=0]",
         "resource stone[max_damage=10]",
-        "resource stone[potion_duration_scale=-0.0f]",
+        "resource stone[potion_duration_scale=-1e-300d]",
         "resource stone[enchantable={value:0}]",
         "resource stone[custom_model_data={strings:[1]}]",
         "resource stone[dye='not_a_color']",

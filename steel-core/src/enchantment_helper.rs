@@ -941,10 +941,10 @@ fn explode_at(effect: &EnchantmentExplodeEffect, level: i32, entity: &dyn Entity
     options.damage_calculator = Some(&calculator);
     options.immutable_block_calculator = Some(&calculator);
     options.fire = effect.create_fire;
-    options.small_explosion_particle = ParticleData::simple(effect.small_particle);
-    options.large_explosion_particle = ParticleData::simple(effect.large_particle);
+    options.small_explosion_particle = Some(ParticleData::simple(effect.small_particle));
+    options.large_explosion_particle = Some(ParticleData::simple(effect.large_particle));
     options.block_particles = ExplosionParticlePalette::empty();
-    options.explosion_sound = SoundEventHolder::registry(effect.sound);
+    options.explosion_sound = Some(SoundEventHolder::registry(effect.sound));
     world.explode(options);
 }
 

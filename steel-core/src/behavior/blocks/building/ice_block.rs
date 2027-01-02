@@ -4,8 +4,11 @@ use steel_macros::block_behavior;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::item_stack::ItemStack;
+use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_enchantment_tags::EnchantmentTag;
-use steel_registry::{REGISTRY, RegistryExt, TaggedRegistryExt, vanilla_blocks};
+use steel_registry::{
+    REGISTRY, RegistryExt, TaggedRegistryExt, vanilla_blocks, vanilla_game_events,
+};
 use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId};
 
@@ -14,6 +17,7 @@ use crate::block_entity::SharedBlockEntity;
 use crate::chunk::light::LightLayer;
 use crate::player::Player;
 use crate::world::World;
+use crate::world::game_event::GameEventContext;
 
 /// Ice block behavior.
 #[block_behavior]
@@ -37,7 +41,12 @@ impl IceBlock {
     }
 
     /// Melts the ice block at the given position.
-    pub fn melt(_state: BlockStateId, world: &Arc<World>, pos: BlockPos) {
+    pub fn melt(state: BlockStateId, world: &Arc<World>, pos: BlockPos) {
+        world.game_event(
+            &vanilla_game_events::BLOCK_DESTROY,
+            pos,
+            &GameEventContext::new(None, Some(state)),
+        );
         if world.dimension_type.water_evaporates {
             world.set_block(
                 pos,
@@ -64,6 +73,36 @@ impl IceBlock {
             })
         })
     }
+
+    pub(super) fn replace_after_player_destroy(
+        world: &Arc<World>,
+        pos: BlockPos,
+        tool: &ItemStack,
+        melted_state: BlockStateId,
+    ) {
+        if Self::prevents_ice_melting(tool) {
+            return;
+        }
+
+        if world.dimension_type.water_evaporates {
+            world.remove_block(pos, false);
+            return;
+        }
+
+        let below = world.get_block_state(pos.below()).get_block();
+        if below.has_tag(BlockTag::ICE_MELTS_WHEN_DESTROYED_ABOVE) || below.config.liquid {
+            world.set_block(pos, melted_state, UpdateFlags::UPDATE_ALL);
+        }
+    }
+
+    pub(super) fn should_melt_from_block_light(
+        state: BlockStateId,
+        world: &World,
+        pos: BlockPos,
+    ) -> bool {
+        i32::from(world.light_value_at(LightLayer::Block, pos))
+            > i32::from(BASE_MELT_LIGHT_LEVEL) - i32::from(state.get_light_dampening())
+    }
 }
 
 impl BlockBehavior for IceBlock {
@@ -80,29 +119,11 @@ impl BlockBehavior for IceBlock {
         _block_entity: Option<&SharedBlockEntity>,
         tool: &ItemStack,
     ) {
-        if !Self::prevents_ice_melting(tool) {
-            if world.dimension_type.water_evaporates {
-                world.set_block(
-                    pos,
-                    vanilla_blocks::AIR.default_state(),
-                    UpdateFlags::UPDATE_ALL,
-                );
-                return;
-            }
-
-            let below_state = world.get_block_state(pos.below());
-            if below_state.blocks_motion()
-                || !below_state.get_fluid_state().is_empty()
-                || below_state.get_block().config.liquid
-            {
-                world.set_block(pos, Self::melts_into(), UpdateFlags::UPDATE_ALL);
-            }
-        }
+        Self::replace_after_player_destroy(world, pos, tool, Self::melts_into());
     }
+
     fn random_tick(&self, state: BlockStateId, world: &Arc<World>, pos: BlockPos) {
-        if world.light_value_at(LightLayer::Block, pos)
-            > BASE_MELT_LIGHT_LEVEL - state.get_light_dampening()
-        {
+        if Self::should_melt_from_block_light(state, world, pos) {
             Self::melt(state, world, pos);
         }
     }
